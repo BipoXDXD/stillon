@@ -69,6 +69,36 @@ type CheckRollup1h struct {
 	Max      *int32
 }
 
+type DiscordLink struct {
+	ID            uuid.UUID
+	DiscordID     string
+	UserID        uuid.UUID
+	DisplayName   string
+	GuildID       string
+	RoleID        string
+	Desired       string
+	Observed      string
+	ConfirmedAt   *time.Time
+	NextAttemptAt *time.Time
+	LastFailure   *string
+	PausedAt      *time.Time
+	Attempts      int32
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+type DiscordOauthAttempt struct {
+	ID          uuid.UUID
+	UserID      uuid.UUID
+	FamilyID    uuid.UUID
+	StateHash   []byte
+	BrowserHash []byte
+	ExpiresAt   time.Time
+	CreatedAt   time.Time
+	ConsumedAt  *time.Time
+	Result      *string
+}
+
 type Heartbeat struct {
 	ID             uuid.UUID
 	UserID         uuid.UUID
