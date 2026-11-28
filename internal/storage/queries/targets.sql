@@ -5,13 +5,15 @@
 -- titular do projeto, somando os projetos dele (funções cota_* da 00045).
 
 -- user_id é quem criou o alvo; project_id, o projeto em que ele vive,
--- obrigatório: todo chamador grava no escopo de projeto.
+-- obrigatório: todo chamador grava no escopo de projeto. A coluna user_id é
+-- anulável desde a 00055 (fica NULL quando o criador exclui a conta), mas a
+-- aplicação nunca grava NULL: o ::uuid mantém o parâmetro uuid.UUID.
 -- name: InsertTarget :exec
 INSERT INTO targets (id, user_id, name, url, method, interval_sec, timeout_ms,
                      expected_status, headers_enc, degraded_threshold_ms, enabled,
                      next_run_at, created_at, tls_warn, content_mode, content_value,
                      content_json_pointer, project_id)
-VALUES (sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(name), sqlc.arg(url), sqlc.arg(method),
+VALUES (sqlc.arg(id), sqlc.arg(user_id)::uuid, sqlc.arg(name), sqlc.arg(url), sqlc.arg(method),
         sqlc.arg(interval_sec), sqlc.arg(timeout_ms), sqlc.arg(expected_status),
         sqlc.arg(headers_enc), sqlc.arg(degraded_threshold_ms), sqlc.arg(enabled),
         sqlc.arg(next_run_at), sqlc.arg(created_at), sqlc.arg(tls_warn), sqlc.arg(content_mode),
@@ -237,3 +239,10 @@ SELECT cota_alvos_do_titular(sqlc.arg(project_id)::uuid)::bigint;
 -- name: ListTitularContentRuleTargetURLs :many
 SELECT r.id::uuid AS id, r.url::text AS url
   FROM cota_urls_com_regra_do_titular(sqlc.arg(project_id)::uuid) AS r;
+
+-- O aceite da transferência sobe ao mínimo do receptor os alvos do projeto
+-- (a mesma regra da 00056). Roda no InProjectTx do receptor, sob a trava de
+-- alvos dele.
+-- name: RaiseTargetIntervalsToMinimum :execrows
+UPDATE targets SET interval_sec = sqlc.arg(minimo)::int
+ WHERE project_id = sqlc.arg(project_id)::uuid AND interval_sec < sqlc.arg(minimo)::int;

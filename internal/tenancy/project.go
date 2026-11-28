@@ -17,6 +17,12 @@ var (
 	ErrProjectNameTooLong  = errors.New("nome do projeto longo demais")
 	ErrProjectNameInvalid  = errors.New("nome do projeto com caractere invisível ou de controle")
 	ErrProjectLimit        = errors.New("limite de projetos atingido")
+	// ErrDefaultProjectProtected: o Projeto padrão não é excluído enquanto
+	// existirem as rotas antigas, que dependem dele.
+	ErrDefaultProjectProtected = errors.New("o Projeto padrão não pode ser excluído")
+	// ErrConfirmationMismatch: o nome confirmado na exclusão não é o nome
+	// gravado do projeto (caixa e acentos contam).
+	ErrConfirmationMismatch = errors.New("o nome confirmado não é o do projeto")
 )
 
 // ParseProjectName apara o espaço das pontas e devolve o nome normalizado, ou

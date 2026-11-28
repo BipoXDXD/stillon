@@ -7,21 +7,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// Teto de membros de um projeto, ALÉM do titular, contado pelo titular: o
-// operador tem folga para administrar; os demais, uma equipe pequena.
-const (
-	MaxMembersPerProject  = 3
-	MaxMembersForOperator = 100
-)
-
-// MemberLimit diz quantos membros, além do titular, o projeto pode ter.
-func MemberLimit(titularIsOperator bool) int {
-	if titularIsOperator {
-		return MaxMembersForOperator
-	}
-	return MaxMembersPerProject
-}
-
 // MemberView é um membro do projeto como a equipe o vê.
 type MemberView struct {
 	UserID    uuid.UUID

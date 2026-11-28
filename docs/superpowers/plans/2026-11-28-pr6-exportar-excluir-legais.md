@@ -327,115 +327,232 @@ O visual é funcional, no padrão das telas públicas atuais. O acabamento fica 
 
 ### Sub-PR 6.2 — Expand e excluir projeto
 
+> **Revisado em 28/11 contra accb2fb4.** Depois disso o 6.4 (#473) entrou na `main` (`2b6e00ca`): rebase antes da Task 3 e refaça os `git grep` dos Passos 0. Pré-voo com os rulings: `.superpowers/sdd/2026-11-28-pr6-exportar-excluir-legais/preflight-6.2.md`.
+
+**Migration provisória `00055_exclusao_de_conta_expand.sql`** (o 5.2 fica com a 00054). A numeração é refeita antes do merge, contígua com o que estiver na `main`, e o nome do arquivo segue o número.
+
+**Ordem global das travas** (vale para o 6.2 e é o contrato que o 6.3 herda). Quem pega mais de uma segue esta ordem; ninguém pega uma de cima depois de uma de baixo.
+1. Sessões e família da conta: `LockUserSessions`, `travarFamiliaViva` (só o 6.3).
+2. `stillon.members:<projeto>` (`LockProjectMembers`, via `travarEReler`). Mais de uma: em ordem crescente de `project_id`.
+3. Linha de `projects`: `FOR UPDATE` (`ProjectTransferState`, `ProjectForDeletion`), `DELETE`, ou o `FOR KEY SHARE` das criações (`ProjectTitular`, a FK de `project_id`).
+4. Travas do titular: `stillon.projects:<titular>` → alvos → heartbeats → `LockUser` → canais.
+
+Quem já segue: `AcceptTransfer` (2 → 3 → 4), criação de projeto (só 4), criação de recurso (3 → 4), convites e membros (2 → 3 pela FK). A exclusão de projeto pega 2 → 3 e **não** pega a 4: excluir só diminui contagem, e uma criação que contou antes do commit só erra para o lado seguro (recusa e a pessoa tenta de novo).
+
+**Entrega ao 6.3** (não implementar aqui; anotar no plano do 6.3 quando ele for revisado):
+- O esboço atual da Task 6 pega `LockTitularProjects(user)` antes de `LockProjectMembers`. Isso inverte 2 e 4, e entra em deadlock com o `AcceptTransfer` da mesma pessoa noutra aba (ela aceita o projeto `p` e exclui a conta: o aceite segura `members:p` e quer `projects:U`; a exclusão segura `projects:U` e quer `members:p`). O Postgres derruba um dos dois com 40P01 depois de 1 s, e um deles vira 500. Ordem para o 6.3: família → `members` de todos os vínculos em ordem crescente → `projects:U` → relista os projetos de que é titular.
+- Um projeto que some entre a listagem e a trava (excluído pelo 6.2 nesse meio-tempo) dá `ErrProjectNotFound` no `entrar` e 0 linhas no `DeleteProject`: o 6.3 pula, não falha.
+
 #### Task 3: Migration M+1 e leitores de `user_id` anulável (esforço L)
+
+**Passo 0 — inventário (anote no PR):**
+- `ls internal/storage/migrations | tail -3`: o número livre.
+- `git grep -n "DELETE FROM users" -- internal`: em accb2fb4 são 8 lugares (lista abaixo). Lugar novo entra na mesma troca.
+- `git grep -n "UserID" -- internal/exportacao`: em `2b6e00ca` o pacote não lê o `user_id` de recurso (só `esc.UserID` e o `userID` da conta). Se passar a ler, entra na lista de leitores.
+- No banco de teste: `SELECT conname FROM pg_constraint WHERE contype = 'f' AND conrelid IN ('targets'::regclass, 'heartbeats'::regclass, 'notif_channels'::regclass, 'status_pages'::regclass, 'projects'::regclass) AND conname LIKE '%user_id%' OR conname = 'projects_titular_id_fkey'`. Esperado: `<t>_user_id_fkey` nas quatro e `projects_titular_id_fkey`.
+- No banco de teste: `SELECT polrelid::regclass, polname FROM pg_policy WHERE pg_get_expr(polqual, polrelid) ~ '(^|[^.])user_id' AND polrelid IN (…as quatro…)`. Esperado: nenhuma linha (a 00044 tirou as políticas de dono). Se houver, a política entra na lista de leitores.
+
+**Leitores de `user_id` (lista fechada, conferida com `sqlc generate` + `go build` + `go test -c` em accb2fb4)**
+
+| Leitor | O que acontece com NULL | O que fazer |
+|---|---|---|
+| Tipos gerados: `db.Target`, `db.Heartbeat`, `db.NotifChannel`, `db.StatusPage`, `db.ClaimDueNotificationsRow` | `UserID` vira `*uuid.UUID` | regenerar (`make sqlc`) |
+| `InsertTarget`, `InsertHeartbeat`, `InsertChannel`, `InsertStatusPage` (escritores) | o parâmetro viraria `*uuid.UUID` e quebraria `targets/service.go:434`, `heartbeat/service.go:219` e `:316`, `statuspage/service.go:83`, `notify/service.go:209` e testes | trocar `sqlc.arg(user_id)` por `sqlc.arg(user_id)::uuid` no `VALUES`: o parâmetro continua `uuid.UUID` (conferido). A aplicação nunca grava NULL. |
+| `DisableEmailChannelsCreatedBy` (`queries/channels.sql:97`) | idem no `WHERE` | `sqlc.arg(user_id)::uuid`. NULL nunca casa, que é o certo |
+| `internal/notify/dispatcher.go:575` (auditoria `notification.failed`) | `n.UserID` é o criador do **canal** | `UserID: n.UserID` (o campo de `audit_log` já é anulável). Canal sem criador grava a auditoria com `user_id` NULL |
+| `queries/incidents.sql:59` (`ListDeliverableChannelsForIncident`, ramo legado) | `c.user_id = COALESCE(t.user_id, h.user_id)` dá NULL e não casa | só comentário: recurso ou canal sem criador não casa pelo ramo legado (fail closed). O ramo é inalcançável desde o backfill da 00044 e sai no PR 7 |
+| `guardar_notificacao_no_projeto` (00043) | `recurso_dono IS NULL` descartaria o aviso do recurso cujo criador excluiu a conta (R1 do plano do PR 7) | trocar na 00055 (abaixo) |
+| `guard_user_id_imutavel` (00031) | o `SET NULL` da FK é um UPDATE e daria 42501 | trocar na 00055 (abaixo) |
+| `preencher_project_id_padrao` (00040, BEFORE INSERT) | lê `NEW.user_id`; ninguém insere NULL | nada (sai no PR 7) |
+| Testes que comparam `X.UserID != a` | não compilam | `filtro_dono_canais_test.go:39`, `filtro_dono_heartbeats_test.go:39`, `filtro_dono_paginas_test.go:162`, `filtro_dono_test.go:86` e `:376`, `notify_rls_test.go:288`: comparar `X.UserID == nil \|\| *X.UserID != a` |
+| Não são leitores | — | `projects.pending_titular_id` (4.3) já é anulável com `SET NULL`; `cota_do_receptor`/`cota_urls_com_regra_do_receptor` (00051) e as funções da 00045 contam por projeto; `internal/exportacao` (6.4) não lê; nenhum DTO da API expõe o criador |
 
 **Arquivos**
 - Criar:
-  - `internal/storage/migrations/<M+1>_exclusao_de_conta_expand.sql`;
+  - `internal/storage/migrations/00055_exclusao_de_conta_expand.sql`;
   - `internal/storage/testdb/usuario.go`;
-  - `internal/storage/exclusao_expand_test.go`.
+  - `internal/storage/exclusao_expand_test.go`;
+  - `internal/notify/canal_sem_criador_test.go`.
 - Alterar:
-  - os tipos gerados pelo sqlc (`user_id` vira `*uuid.UUID`);
-  - os leitores `internal/heartbeat/service.go:219`, `internal/notify/dispatcher.go:575` e `internal/statuspage/service.go:83`;
-  - `queries/incidents.sql:54`. O casamento legado `c.user_id = COALESCE(t.user_id, h.user_id)` passa a falhar com NULL, que é o esperado: recurso sem criador não casa canal legado de usuário. Documentar no comentário.
-- Trocar o `DELETE FROM users` direto por `testdb.ApagarUsuario` nestes testes:
-  - `internal/auth/provas_test.go:431`;
-  - `internal/httpapi/auth_lacunas_integration_test.go:230`;
-  - `risco6a10_internal_test.go:42`;
-  - `totp_prova_integration_test.go:290`;
-  - `internal/storage/heartbeat_rls_test.go:582`;
-  - `project_id_recursos_test.go:228`;
-  - `target_tls_test.go:245`.
+  - `internal/storage/queries/{targets,heartbeats,channels,statuspages}.sql` (os casts) e `incidents.sql` (o comentário); `make sqlc`;
+  - `internal/notify/dispatcher.go`;
+  - os seis testes da tabela acima;
+  - `internal/storage/guarda_notificacao_projeto_test.go` (dois testes novos da guarda).
+- Trocar o `DELETE FROM users` direto pelo helper:
+  - `testdb.ApagarUsuario`: `internal/auth/provas_test.go:431`, `internal/httpapi/auth_lacunas_integration_test.go:230`, `internal/storage/convites_rls_test.go:251`, `heartbeat_rls_test.go:582`, `target_tls_test.go:245`;
+  - `internal/storage/project_id_recursos_test.go:228` (`TestDeletingUserTakesDefaultProjectAlong`): usar `ApagarUsuario` e corrigir o comentário. Os recursos saem pela cascata do `project_id`; o caminho do `user_id` passou a `SET NULL`;
+  - `testdb.ApagarProjetosDoTitular` **antes** do `DELETE` que já existe: `internal/httpapi/risco6a10_internal_test.go:42` (o `DELETE` roda no tracer, noutra conexão) e `totp_prova_integration_test.go:290` (roda numa tx com `LOCK TABLE users`). Os dois apagam só a linha de `users`, que o `RESTRICT` deixa passar quando não sobrou projeto.
 
 **Interfaces**
-- Produz: `testdb.ApagarUsuario(t *testing.T, id uuid.UUID)`. Pela conexão de admin, apaga os projetos dos quais o usuário é titular e depois o usuário.
-- Produz: a política `projects_do_projeto_delete` (`FOR DELETE USING (id = current_setting('app.project_id', true)::uuid)`), que a Task 4 e a Task 6 usam.
+- Produz `internal/storage/testdb/usuario.go`, pelo pool `Admin(t)` (superusuário, fora da RLS):
+  - `ApagarProjetosDoTitular(t *testing.T, id uuid.UUID)`: `DELETE FROM projects WHERE titular_id = $1`;
+  - `ApagarUsuario(t *testing.T, id uuid.UUID)`: o de cima, e depois `DELETE FROM users WHERE id = $1`.
+- Produz a política `projects_do_projeto_delete`, que a Task 4 e a Task 6 usam.
+- Produz `projects_titular_id_fkey ... ON DELETE RESTRICT` e `<t>_user_id_fkey ... ON DELETE SET NULL`, que a Task 6 assume.
 
-**Esboço da migration M+1.** Confirme os nomes reais das constraints com `SELECT conname FROM pg_constraint WHERE conrelid = 'targets'::regclass`.
+**Esboço da 00055.** Um arquivo só, porque o goose roda cada arquivo numa transação. Sem `NOT VALID` + `VALIDATE`: na mesma transação o `ACCESS EXCLUSIVE` do `DROP CONSTRAINT` fica até o commit de qualquer jeito, e as tabelas são pequenas. Se o `lock_timeout` estourar (o sondador segura linhas de `targets`), a migration desiste inteira, o boot do binário novo cai, o anterior segue servindo e rodar de novo resolve.
 ```sql
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
--- para cada uma de targets, heartbeats, notif_channels, status_pages:
-ALTER TABLE targets ALTER COLUMN user_id DROP NOT NULL;
-ALTER TABLE targets DROP CONSTRAINT targets_user_id_fkey,
-  ADD CONSTRAINT targets_user_id_fkey FOREIGN KEY (user_id) REFERENCES users ON DELETE SET NULL NOT VALID;
-ALTER TABLE targets VALIDATE CONSTRAINT targets_user_id_fkey;
--- titular: segunda barreira
-ALTER TABLE projects DROP CONSTRAINT projects_titular_id_fkey,
-  ADD CONSTRAINT projects_titular_id_fkey FOREIGN KEY (titular_id) REFERENCES users ON DELETE RESTRICT NOT VALID;
-ALTER TABLE projects VALIDATE CONSTRAINT projects_titular_id_fkey;
--- a função da 00031 (guard_user_id_imutavel) recusa a troca, salvo:
---   NEW.user_id IS NULL AND NOT EXISTS (SELECT 1 FROM users WHERE id = OLD.user_id)
-CREATE OR REPLACE FUNCTION guard_user_id_imutavel() ...;
-CREATE POLICY projects_do_projeto_delete ON projects FOR DELETE
-  USING (id = current_setting('app.project_id', true)::uuid);
--- +goose Down
--- um bloco DO dá RAISE EXCEPTION se houver user_id NULL em qualquer das quatro tabelas;
--- depois restaura NOT NULL + CASCADE, a função original, o CASCADE do titular e remove a política.
-```
 
-- [ ] **Passo 1 — testes que falham:**
+-- 1. Quem criou o recurso pode excluir a conta: o recurso fica no projeto, com
+--    user_id NULL. A ação da FK é um UPDATE feito pelo dono da tabela e não
+--    passa pela RLS (nem com FORCE).
+ALTER TABLE targets ALTER COLUMN user_id DROP NOT NULL,
+    DROP CONSTRAINT targets_user_id_fkey,
+    ADD CONSTRAINT targets_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL;
+-- idem heartbeats, notif_channels, status_pages
+
+-- 2. Segunda barreira (B5): apagar o titular sem apagar antes os projetos dele dá 23503.
+ALTER TABLE projects DROP CONSTRAINT projects_titular_id_fkey,
+    ADD CONSTRAINT projects_titular_id_fkey FOREIGN KEY (titular_id) REFERENCES users(id) ON DELETE RESTRICT;
+
+-- 3. 00031: a troca de dono continua proibida; NULL só quando a conta já não
+--    existe (é a ação da FK). users não tem RLS: o NOT EXISTS vê qualquer conta.
+CREATE OR REPLACE FUNCTION guard_user_id_imutavel() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+    IF NEW.user_id IS DISTINCT FROM OLD.user_id
+       AND NOT (NEW.user_id IS NULL
+                AND NOT EXISTS (SELECT 1 FROM users WHERE id = OLD.user_id)) THEN
+        RAISE EXCEPTION 'O dono (user_id) de % não muda.', TG_TABLE_NAME USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+END $$;
+
+-- 4. 00043 (R1): "recurso escondido" passa a ser "nenhum de alvo/heartbeat
+--    casou" (recurso_id NULL), e não user_id NULL. IF NOT FOUND não serve: com o
+--    incidente visível, o LEFT JOIN devolve uma linha mesmo com o recurso
+--    escondido. No ramo legado (algum project_id NULL), recurso sem criador
+--    descarta: NULL IS DISTINCT FROM NULL é falso e entregaria o aviso.
+CREATE OR REPLACE FUNCTION guardar_notificacao_no_projeto() ... -- mesmo cabeçalho da 00043
+DECLARE recurso_id uuid; recurso_projeto uuid; recurso_dono uuid; canal_projeto uuid; canal_dono uuid;
+BEGIN
+    IF NEW.incident_id IS NULL THEN RETURN NEW; END IF;
+    SELECT COALESCE(t.id, h.id), COALESCE(t.project_id, h.project_id), COALESCE(t.user_id, h.user_id)
+      INTO recurso_id, recurso_projeto, recurso_dono
+      FROM incidents i
+      LEFT JOIN targets t    ON t.id = i.target_id
+      LEFT JOIN heartbeats h ON h.id = i.heartbeat_id
+     WHERE i.id = NEW.incident_id;
+    IF recurso_id IS NULL THEN
+        RAISE WARNING 'notificação descartada: canal % fora do projeto do incidente %', NEW.channel_id, NEW.incident_id;
+        RETURN NULL;
+    END IF;
+    SELECT c.project_id, c.user_id INTO canal_projeto, canal_dono FROM notif_channels c WHERE c.id = NEW.channel_id;
+    IF NOT FOUND
+       OR (recurso_projeto IS NOT NULL AND canal_projeto IS NOT NULL
+           AND recurso_projeto IS DISTINCT FROM canal_projeto)
+       OR ((recurso_projeto IS NULL OR canal_projeto IS NULL)
+           AND (recurso_dono IS NULL OR recurso_dono IS DISTINCT FROM canal_dono)) THEN
+        RAISE WARNING ...; RETURN NULL;   -- a mesma mensagem
+    END IF;
+    RETURN NEW;
+END $$;
+
+-- 5. Excluir projeto (Task 4) e os projetos da conta (Task 6), sob InProjectTx.
+CREATE POLICY projects_do_projeto_delete ON projects FOR DELETE
+    USING (id = NULLIF(current_setting('app.project_id', true), '')::uuid);
+
+-- +goose Down
+SET LOCAL lock_timeout = '5s';
+DROP POLICY projects_do_projeto_delete ON projects;
+-- corpos literais da 00043 e da 00031 (CREATE OR REPLACE)
+-- FK do titular de volta a ON DELETE CASCADE; FKs de user_id de volta a CASCADE;
+ALTER TABLE targets ALTER COLUMN user_id SET NOT NULL;   -- ×4, por último
+```
+- **Down com linha NULL:** sem bloco `DO`. A migration roda como dono das tabelas, sob `FORCE ROW LEVEL SECURITY`, e um `SELECT count(*)` sem escopo veria zero e deixaria passar. O `SET NOT NULL` varre a tabela sem RLS e falha sozinho com `column "user_id" of relation "<t>" contains null values` (23502). Como é tudo uma transação, nada fica pela metade. Escrever isso no comentário do Down.
+- **`status_pages`** não tem o gatilho da 00031, e continua sem ele (fora do escopo).
+- **`project_invitations.invited_by/accepted_by`** continuam `ON DELETE CASCADE`, de propósito: está no comentário da 00049 ("o convite de quem teve a conta apagada não sobrevive a ela").
+
+- [ ] **Passo 1 — testes que falham** (`internal/storage/exclusao_expand_test.go`, salvo indicação):
 
 | Teste | Afirma | Sabotagem |
 |---|---|---|
-| `TestExcluirUsuarioAnulaUserIDDosRecursos` | B (membro) criou alvo, heartbeat, canal e página no projeto de A. `ApagarUsuario(B)` roda **com o papel da aplicação, no escopo de B**. As quatro linhas continuam, com `user_id` NULL. Isso também prova que a ação da FK ignora a RLS com FORCE. | manter CASCADE (as linhas somem) |
-| `TestGuardaUserIDAindaRecusaTroca` | UPDATE para outro usuário existente dá 42501. UPDATE para NULL com o usuário ainda existente dá 42501. | aceitar qualquer NULL na função |
-| `TestTitularNaoSaiComProjetoCompartilhado` | `DELETE FROM users` do titular dá 23503 | manter CASCADE |
-| `TestDownDaExclusaoRecusaComNulos` | com uma linha NULL, o Down falha com a mensagem do RAISE. Siga o padrão de teste de Down que já existir em `internal/storage` (`git grep -n "goose.Down"`); se não houver, rode o SQL do Down via `testdb.Psql`. | remover o bloco DO |
-| `TestDispatcherComRecursoSemCriador` (`internal/notify`) | uma notificação de alvo com `user_id` NULL é entregue pelo canal do projeto, sem pânico | desreferenciar `*n.UserID` |
+| `TestExcluirUsuarioAnulaUserIDDosRecursos` | `p := testdb.NovoProjeto(t, A, "Equipe")`; B entra como `member` (`testdb.Membro`) e cria, em `InProjectTx(B, p)`, um alvo, um heartbeat, um canal e a página de status. `testdb.ApagarProjetosDoTitular(t, B)` e depois `DELETE FROM users WHERE id = B` **pelo pool da aplicação, sem escopo**. As quatro linhas continuam (relidas pelo `Admin`) com `user_id` NULL e `project_id = p`; a linha de B em `project_members` sumiu. Se a ação da FK passasse pela RLS, o UPDATE não veria nada e o DELETE daria 23503. | manter `ON DELETE CASCADE` numa das quatro (as linhas somem) |
+| `TestGuardaUserIDAindaRecusaTroca` | Em `InProjectTx(A, p)`, sobre o alvo criado por B (B existe): `UPDATE targets SET user_id = A` dá 42501; `SET user_id = NULL` dá 42501. Depois de `ApagarUsuario(t, B)`, `UPDATE ... SET user_id = A` sobre a linha NULL dá 42501 (NULL → valor continua proibido). | trocar a condição por `NEW.user_id IS NULL` (aceita qualquer NULL) |
+| `TestApagarTitularDiretoRecusa23503` | `DELETE FROM users WHERE id = A` pelo `Admin`, com o Projeto padrão de A vivo, dá 23503 com `ConstraintName = "projects_titular_id_fkey"`; o projeto e os recursos continuam. | manter `ON DELETE CASCADE` no titular |
+| `TestDownDaExclusaoExpand` | Banco vazio (`testdb.EmptyDatabase`) migrado até a 00055 (`versaoDaMigration(t, "exclusao_de_conta_expand")`, `storage.MigrateUpTo/DownTo`, como em `TestGuardaNotificacaoMigrationDownReverte`). Subteste "sem nulos": o Down volta `attnotnull`, `pg_get_constraintdef` das cinco FKs, o `prosrc` das duas funções e a lista de políticas de `projects` ao que eram na versão anterior. Subteste "com nulo": com um alvo de `user_id` NULL (gravado pelo `Admin`), o Down falha com `contains null values` e a coluna continua anulável. | Down sem o `SET NOT NULL` (o "sem nulos" vê a coluna anulável) |
+| `TestNotificacaoComCriadorApagadoPassa` (em `guarda_notificacao_projeto_test.go`) | Alvo com incidente aberto e canal verificado, os dois no projeto `p` de A e criados por B; `ApagarUsuario(t, B)`; o INSERT em `notifications` sob `InProberTx` entra (`count = 1`) | manter o `IF recurso_dono IS NULL` |
+| `TestNotificacaoLegadaSemProjetoESemCriadorDescarta` (idem) | Pelo `Admin` (com `app.project_id` ligado, para o gatilho da 00040 não preencher): alvo com incidente e canal, os dois com `project_id` NULL e `user_id` NULL. O INSERT sob `InProberTx` não grava nada. `TestNotificacaoLegadaSemProjetoPassaPeloCriador`, que já existe, continua verde. | tirar `recurso_dono IS NULL OR` do ramo legado |
+| `TestDispatcherComCanalSemCriador` (`internal/notify/canal_sem_criador_test.go`) | Canal de e-mail criado por B no projeto de A, com notificação pendente; `ApagarUsuario(t, B)`; uma entrega com falha definitiva grava `notification.failed` em `audit_log` com `user_id` NULL e `entity_id` = canal, sem pânico e sem erro no `persistir` | trocar por `UserID: &uuid.UUID{}` quando `n.UserID` é nil (a FK de `audit_log.user_id` dá 23503 e a auditoria não entra) |
 
-- [ ] **Passo 2:** rodar `go test ./internal/storage/ ./internal/notify/ -run 'ExcluirUsuario|GuardaUserID|Titular|DownDaExclusao|SemCriador'`. Esperado: FAIL.
-- [ ] **Passo 3:** implementar a migration, rodar `make sqlc` (ou o alvo de geração que já existir), corrigir os leitores e criar o helper.
+- [ ] **Passo 2:** `go test ./internal/storage/ ./internal/notify/ -run 'ExcluirUsuario|GuardaUserID|ApagarTitular|DownDaExclusao|CriadorApagado|SemProjetoESemCriador|CanalSemCriador'`. Esperado: FAIL (sem a migration, os testes falham no setup ou nas afirmações).
+- [ ] **Passo 3:** escrever a migration, os casts, `make sqlc`, o `dispatcher.go`, o helper, e trocar os oito `DELETE FROM users` e os seis comparadores.
 - [ ] **Passo 4:** `go build ./... && go vet ./... && make test`.
 - [ ] **Passo 5:** commit `feat(storage): exclusão de conta preserva recursos em projetos alheios`.
 
-**Correção levada do plano do PR 7 (risco R1):** a guarda `guardar_notificacao_no_projeto` (00043) trata `recurso_dono IS NULL` como recurso escondido e descarta o aviso. Com `user_id` anulável, o aviso de um recurso cujo criador excluiu a conta sumiria. A migration M+1 da Task 3 troca a função para resolver o projeto pelo `project_id` do recurso, e não pelo dono. Teste a mais na Task 3: `TestNotificacaoComCriadorApagadoPassa` (alvo e canal no projeto de A, criado por B, que excluiu a conta: o INSERT em `notifications` sob `InProberTx` entra). Sabotagem: manter o `IF recurso_dono IS NULL`.
+**Fica para depois:** a exclusão de conta em si (6.3); o `COMMENT ON COLUMN` e o `NOT NULL` de `project_id` (PR 7, que no Passo 0 da T3 acha a guarda já corrigida e só a simplifica, conforme o R1 dele).
 
 #### Task 4: `DELETE /api/v1/projects/{projectID}` (esforço M)
 
+**Regras (spec, linha 105 "owner: tudo + membros e papéis, renomear e excluir o projeto"; B8):**
+- Quem pode: **owner**, não só o titular (`PermManageProject`, a mesma do renomear). Trocar para "só o titular", se o dono pedir, é uma linha (`sc.UserID == titular`).
+- Projeto padrão: 409 `default_project_protected`, enquanto existirem as rotas antigas (o 7.3 decide).
+- Transferência pendente: não impede. A proposta some com a linha, e o pendente que tentar aceitar depois recebe 404.
+- Confirmação: `{"name": "..."}`, comparado com `strings.TrimSpace(name) == projects.name`, com caixa e acentos exatos (o nome gravado já vem aparado por `ParseProjectName`). Vazio ou diferente dá 400 `fields[name] = mismatch`.
+
 **Arquivos**
 - Alterar:
-  - `queries/projects.sql` (`DeleteProject :execrows`: `DELETE FROM projects WHERE id = sqlc.arg(id)`);
-  - `internal/tenancy/role.go`, `internal/tenancy/ports.go`, `internal/tenancy/service.go`, `internal/tenancy/pgstore/` (onde está o `Rename`);
-  - o handler de projetos (o arquivo do `PATCH /projects/{projectID}`);
-  - `routes.go`, `apierr/errors.go`, `api-falsa.ts`;
-  - `corposEstritos()` e `corpoMinimo`.
+  - `internal/storage/queries/projects.sql` e `make sqlc`;
+  - `internal/tenancy/project.go` (erros), `ports.go`, `service.go`, `service_test.go` (o repositório falso ganha `Delete`);
+  - `internal/tenancy/pgstore/members.go` (`Delete`, ao lado de `Rename`: arquivo que já abre `InProjectTx`, sem mudança no `guarda_escopo_test.go`);
+  - `internal/httpapi/projecthandlers.go`, `routes.go`;
+  - `internal/apierr/errors.go` e `web/src/test/api-falsa.ts` (`default_project_protected: 409`);
+  - contratos: `corposEstritos()` (`"ProjectHandlers.Delete": {handler: noProjetoPadrao(projetos.Delete), valido: `{"name":"Projeto"}`}`), `TestEveryResourceRouteRejectsRevokedFamily` (`{"DELETE /api/v1/projects/{projectID}", noProjeto, map[string]string{"name": "Revogado"}}`; a matriz exige), `TestProtectedRoutesRequireAuthentication` (`{http.MethodDelete, "/api/v1/projects/" + uuid.NewString()}`).
+  - **Não** entra em `corpoDaGemea`/`TestViewerGetsForbiddenOnEveryMutatingProjectRoute`: o prefixo das gêmeas é `/api/v1/projects/{projectID}/`, com a barra, e a rota não casa. O viewer é coberto pelo `TestExcluirProjetoSoOwner`. Não é POST que cria: fora do `TestContaNaoConfirmadaNaoCriaPorNenhumaRota`.
+- Criar: `internal/tenancy/pgstore/exclusao_test.go`, `internal/httpapi/projeto_exclusao_integration_test.go`.
 
 **Interfaces**
-- Produz:
-  - `tenancy.ErrDefaultProjectProtected`;
-  - `tenancy.ErrConfirmationMismatch`;
-  - `ProjectRepository.Delete(ctx context.Context, userID, projectID uuid.UUID, nomeConfirmado string) error`;
-  - `Service.Delete(...)` com a mesma assinatura;
-  - o código `default_project_protected`.
-- Ordem dentro da transação (`InProjectTx`):
-  1. `ActiveMembershipRole`;
-  2. `PermManageProject`;
-  3. `LockTitularProjects(titular)`;
-  4. `LockProjectMembers`;
-  5. relê `name` e `is_default`; padrão dá `ErrDefaultProjectProtected`;
-  6. nome diferente dá `ErrConfirmationMismatch`;
-  7. `DeleteProject`; 0 linhas dá `ErrProjectNotFound`;
-  8. auditoria `project.deleted`.
-- A ordem titular → membros é a mesma da exclusão de conta (Task 6) e da criação, para evitar deadlock.
-- Alvos apagados enquanto há um check em andamento: confira como o `DELETE` de alvo trata isso hoje no agendador e no prober, e reaproveite. O teste abaixo trava esse caso.
+- Queries novas:
+```sql
+-- name: ProjectForDeletion :one
+SELECT name, is_default FROM projects WHERE id = sqlc.arg(project_id) FOR UPDATE;
+-- name: DeleteProject :execrows
+DELETE FROM projects WHERE id = sqlc.arg(project_id);
+```
+- `tenancy.ErrDefaultProjectProtected`, `tenancy.ErrConfirmationMismatch` (em `project.go`).
+- `ProjectRepository.Delete(ctx context.Context, actorID, projectID uuid.UUID, nomeConfirmado string, now time.Time) error`.
+- `Service.Delete(ctx context.Context, actorID, projectID uuid.UUID, nomeConfirmado string) error`: apara o nome e passa `s.clk.Now()`.
+- `apierr.CodeDefaultProjectProtected ErrorCode = "default_project_protected"`, 409, "O Projeto padrão não pode ser excluído."
+- `DeleteProject` é consumida pela Task 6.
 
-- [ ] **Passo 1 — testes que falham:**
+**Ordem dentro do `InProjectTx` (`pgstore.Store.Delete`):**
+1. `InProjectTx`: `ActiveMembershipRole` (não membro → `ErrProjectNotFound`);
+2. `travarEReler` (`stillon.members:<p>` e o papel relido sob a trava). `ErrNotMember` aqui (outra exclusão comitou enquanto esperava) vira `ErrProjectNotFound`;
+3. `sc.Require(PermManageProject)` com o papel relido → `ErrForbidden`;
+4. `ProjectForDeletion` (`FOR UPDATE`: espera as criações em voo, que seguram `FOR KEY SHARE`, e o renomear). `pgx.ErrNoRows` → `ErrProjectNotFound`;
+5. `is_default` → `ErrDefaultProjectProtected`;
+6. nome diferente → `ErrConfirmationMismatch`;
+7. `DeleteProject`; `n != 1` é defeito (a linha está travada): `fmt.Errorf`;
+8. `InsertAuditEntry{UserID: &actorID, Action: "project.deleted", Entity: "project", EntityID: &projectID, At: now}`.
+
+Handler `ProjectHandlers.Delete`: `escopo` → `decodeJSON(projectRequest)` → `svc.Delete`. Respostas: 204; `ErrForbidden` 403 `forbidden`; `ErrProjectNotFound` 404 `not_found`; `ErrDefaultProjectProtected` 409; `ErrConfirmationMismatch` 400 `fields[name]=mismatch` (`campoInvalido(w, r, "name", "mismatch")`); o resto, `erroInterno`. Rota: `mux.Handle("DELETE /api/v1/projects/{projectID}", noProjeto(ph.Delete))`.
+
+**Check em voo:** apagar o projeto apaga os alvos pela cascata, que para o sondador é igual a `DeleteTarget`: o 42501/23503 da gravação cai em `alvoApagado` (`internal/prober/scheduler.go:743-766`), já coberto por `TestDesfechoComAlvoApagadoNoMeioDoCiclo`. Sem teste novo: ele seria idêntico e falharia com a mesma sabotagem.
+
+- [ ] **Passo 1 — testes que falham** (`projeto_exclusao_integration_test.go`, salvo indicação):
 
 | Teste | Afirma | Sabotagem |
 |---|---|---|
-| `TestExcluirProjetoSoOwner` | editor dá 403 `forbidden`; o viewer fica coberto pelo `corpoMinimo` | exigir `PermEditResources` |
-| `TestExcluirProjetoPadraoRecusa409` | 409 `default_project_protected`, e nada muda | tirar a checagem |
-| `TestExcluirProjetoExigeNomeConfirmado` | nome errado dá 400 `fields[name]=mismatch` | não comparar |
-| `TestExcluirProjetoLevaRecursosEConvites` | alvos, checks, canais, convites e membros somem; o outro projeto do mesmo titular fica intacto | remover a política de DELETE (dá 0 linhas e o teste vê 404) |
-| `TestExcluirProjetoDeOutroInquilino404` | quem não é membro recebe 404 | checar o papel depois do DELETE |
-| `TestExcluirProjetoLiberaCota` | com a cota cheia, excluir um projeto permite criar outro | (prova de comportamento) |
-| `TestExcluirProjetoComCheckEmVoo` | um resultado de check do alvo apagado é descartado sem derrubar o worker | tratar o erro de FK como fatal |
+| `TestExcluirProjetoSoOwner` | No projeto `p` de A (`testdb.NovoProjeto`), `viewer`, `member` e `manager` recebem 403 `forbidden` e `p` continua; um segundo `owner` (não titular) recebe 204 | `Require(PermEditMonitors)` (o `member` passa) |
+| `TestExcluirProjetoPadraoRecusa409` | o titular, com o nome certo, no Projeto padrão: 409 `default_project_protected`; a linha e os recursos continuam | tirar a checagem de `is_default` |
+| `TestExcluirProjetoExigeNomeConfirmado` | `{"name":"equipe"}` para "Equipe": 400 `fields[name]=mismatch`, nada muda; `{"name":"  Equipe  "}`: 204 | comparar com `strings.EqualFold` (o primeiro passa) |
+| `TestExcluirProjetoLevaRecursosEConvites` | `p` com alvo e checks, heartbeat e eventos, canal com notificação pendente, página de status, convite pendente e um membro: depois do 204, nada disso existe (contado pelo `Admin`); o Projeto padrão de A e os recursos dele ficam iguais; `audit_log` tem `project.deleted` com `entity_id = p` e `user_id = A` | tirar a política `projects_do_projeto_delete` (o `DELETE` dá 0 linhas e cai no `n != 1`: 500) |
+| `TestExcluirProjetoDeOutroInquilino404` | C, que não é membro, recebe 404 `not_found`, com o mesmo corpo de um projeto inexistente (`semTrace`) | trocar a ordem e chamar `Require` antes do `ActiveMembershipRole` (vira 403) |
+| `TestExcluirProjetoLiberaCota` | A no teto de projetos do plano grátis (`LimitesDe(false).Projetos`); `POST /api/v1/projects` dá 409 `project_limit_reached`; depois de excluir um, o `POST` dá 201 | pular o `DeleteProject` e devolver nil |
+| `TestExcluirProjetoComTransferenciaPendente` | A propõe a titularidade a O (owner); A exclui: 204; o `POST .../titular-transfer/accept` de O dá 404 | (prova de comportamento: a CHECK `projects_padrao_nao_transfere` e o gatilho `guard_projects_imutavel` não interferem no `DELETE`) |
+| `TestExcluirProjetoRelePapelSobATrava` (`pgstore/exclusao_test.go`) | O `Admin` segura `pg_advisory_lock(hashtextextended('stillon.members:'\|\|p, 0))` numa conexão; o `Delete` do owner O bloqueia (`testdb.EsperarBloqueados(t, pool, 1, fim)`); o `Admin` rebaixa O a `member` e solta; o `Delete` devolve `ErrForbidden` e `p` continua | usar o `sc.Role` do `InProjectTx` em vez do relido por `travarEReler` |
+| `TestExcluirProjetoSimultaneoUmSo` (`pgstore/exclusao_test.go`) | Com a mesma trava segura pelo `Admin`, dois `Delete` (A e O, ambos owners) bloqueiam (`EsperarBloqueados(…, 2, …)`); ao soltar, um devolve nil e o outro `ErrProjectNotFound` | não traduzir o `ErrNotMember` de `travarEReler` (o segundo devolve `ErrNotMember`) |
 
-- [ ] **Passo 2:** rodar `go test ./internal/tenancy/... ./internal/httpapi/ -run 'ExcluirProjeto|EveryMutatingProjectRoute'`. Esperado: FAIL.
-- [ ] **Passo 3:** implementar.
-- [ ] **Passo 4:** `go build ./... && go vet ./... && make test`.
+- [ ] **Passo 2:** `go test ./internal/tenancy/... ./internal/httpapi/ -run 'ExcluirProjeto|Estrito|RejectsRevokedFamily|ProtectedRoutesRequireAuthentication'`. Esperado: FAIL.
+- [ ] **Passo 3:** implementar; código novo em `apierr` e no `ERROS_DO_SERVIDOR`.
+- [ ] **Passo 4:** `go build ./... && go vet ./... && make test` e `cd web && npm test -- --run api-falsa` (a paridade dos códigos).
 - [ ] **Passo 5:** commit `feat(projetos): owner exclui projeto confirmando o nome`.
+
+**Fica para depois:**
+- Botão e diálogo no painel (6.5, D1). O zod do painel ainda não conhece `pending_titular`.
+- Uma criação de recurso que chega **durante** a exclusão espera o `FOR KEY SHARE` e, depois do commit, recebe `pgx.ErrNoRows` de `ProjectTitular` (`targets/service.go:148`, `heartbeat/service.go:236`, `notify/service.go:273`) ou 23503 da FK: hoje vira 500. Não há dado órfão, e a próxima tentativa dá 404. Traduzir para `ErrProjectNotFound` toca três serviços que o 5.2 está reescrevendo; fica para depois do 5.2 (risco aceito, anotado no PR).
 
 ### Sub-PR 6.3 — Excluir conta
 

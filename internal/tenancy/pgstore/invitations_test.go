@@ -103,6 +103,66 @@ func TestPendingInvitationsCountTowardLimit(t *testing.T) {
 	}
 }
 
+// O aceite não confere o teto (ruling R6): quem garante é a criação, que
+// reserva a vaga contando os pendentes. Aceitar todos os convites que a
+// criação deixou passar fica no teto, nunca acima.
+func TestAcceptingEveryPendingInviteStaysWithinMemberLimit(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	e := novoTimeConvite(t, pool)
+	st := pgstore.NewInvitations(pool)
+	teto := tenancy.LimitesDe(false).MembrosPorProjeto
+	removerPorFora := func(u uuid.UUID) {
+		t.Helper()
+		if _, err := testdb.Admin(t).Exec(ctx,
+			`DELETE FROM project_members WHERE project_id = $1 AND user_id = $2`, e.pa, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	membros := func() int {
+		t.Helper()
+		return contar(t, `SELECT count(*) FROM project_members WHERE project_id = $1 AND user_id <> $2`, e.pa, e.a)
+	}
+
+	removerPorFora(e.v) // fica M: um além do titular
+	x1 := usuarioComEmail(t, pool, "x1@y.com")
+	x2 := usuarioComEmail(t, pool, "x2@y.com")
+	h1, err := convidar(t, st, e.a, e.pa, "x1@y.com", tenancy.RoleMember, t0)
+	if err != nil {
+		t.Fatalf("convite de x1: %v", err)
+	}
+	h2, err := convidar(t, st, e.a, e.pa, "x2@y.com", tenancy.RoleMember, t0)
+	if err != nil {
+		t.Fatalf("convite de x2: %v", err)
+	}
+	if _, err := convidar(t, st, e.a, e.pa, "x3@y.com", tenancy.RoleMember, t0); !errors.Is(err, tenancy.ErrMemberLimit) {
+		t.Fatalf("convite de x3 com as vagas reservadas: %v; queria ErrMemberLimit", err)
+	}
+
+	for _, a := range []struct {
+		quem uuid.UUID
+		hash []byte
+	}{{x1, h1}, {x2, h2}} {
+		if _, err := st.Accept(ctx, a.quem, a.hash, t0.Add(time.Hour)); err != nil {
+			t.Fatalf("aceite: %v", err)
+		}
+	}
+	if n := membros(); n != teto {
+		t.Fatalf("membros além do titular = %d; queria %d (o teto)", n, teto)
+	}
+	if n := pendentes(t, e.pa); n != 0 {
+		t.Errorf("pendentes = %d; queria 0", n)
+	}
+
+	if _, err := convidar(t, st, e.a, e.pa, "x3@y.com", tenancy.RoleMember, t0); !errors.Is(err, tenancy.ErrMemberLimit) {
+		t.Fatalf("convite de x3 com o time cheio: %v; queria ErrMemberLimit", err)
+	}
+	removerPorFora(e.m)
+	if _, err := convidar(t, st, e.a, e.pa, "x3@y.com", tenancy.RoleMember, t0); err != nil {
+		t.Errorf("convite de x3 depois de abrir a vaga: %v; queria sem erro", err)
+	}
+}
+
 // Na última vaga, cinco convites simultâneos: exatamente um passa.
 func TestConcurrentInvitesAtLimitOnlyOnePasses(t *testing.T) {
 	pool := testdb.New(t)

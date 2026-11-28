@@ -111,6 +111,10 @@ func (repoFalso) Rename(context.Context, uuid.UUID, uuid.UUID, string) (tenancy.
 	return tenancy.ProjectSummary{}, errRepoFalso
 }
 
+func (repoFalso) Delete(context.Context, uuid.UUID, uuid.UUID, string, time.Time) error {
+	return errRepoFalso
+}
+
 // conferidorQueConfirma é a trava de e-mail dos testes sem banco: toda conta
 // conta como confirmada, para que a trava não esconda o que o teste olha.
 type conferidorQueConfirma struct{}

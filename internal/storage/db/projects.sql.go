@@ -111,6 +111,20 @@ func (q *Queries) CountTitularProjects(ctx context.Context, titularID uuid.UUID)
 	return count, err
 }
 
+const deleteProject = `-- name: DeleteProject :execrows
+DELETE FROM projects WHERE id = $1
+`
+
+// projects_do_projeto_delete (00055) só alcança o projeto do escopo; os
+// recursos, vínculos e convites saem pela cascata das FKs.
+func (q *Queries) DeleteProject(ctx context.Context, projectID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteProject, projectID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const ensureDefaultProject = `-- name: EnsureDefaultProject :exec
 
 INSERT INTO projects (id, name, titular_id, is_default, created_at)
@@ -366,22 +380,51 @@ func (q *Queries) LockTitularProjects(ctx context.Context, titularID uuid.UUID) 
 	return err
 }
 
-const projectTitular = `-- name: ProjectTitular :one
-SELECT titular_id FROM projects WHERE id = $1 FOR KEY SHARE
+const projectForDeletion = `-- name: ProjectForDeletion :one
+SELECT name, is_default FROM projects WHERE id = $1 FOR UPDATE
 `
 
-// O titular do projeto, para as cotas (trava e contagem). Roda sob
-// InProjectTx: projects_member_select deixa o membro ver o projeto, e
+type ProjectForDeletionRow struct {
+	Name      string
+	IsDefault bool
+}
+
+// Exclusão do projeto (PR 6.2), sob InProjectTx e depois da trava
+// stillon.members (LockProjectMembers). O FOR UPDATE espera as criações em
+// voo (ProjectTitularPlan, FOR KEY SHARE) e o renomear, e devolve o que a exclusão
+// confere: o Projeto padrão não sai, e o nome confirmado tem de ser o gravado.
+func (q *Queries) ProjectForDeletion(ctx context.Context, projectID uuid.UUID) (ProjectForDeletionRow, error) {
+	row := q.db.QueryRow(ctx, projectForDeletion, projectID)
+	var i ProjectForDeletionRow
+	err := row.Scan(&i.Name, &i.IsDefault)
+	return i, err
+}
+
+const projectTitularPlan = `-- name: ProjectTitularPlan :one
+SELECT p.titular_id, u.is_operator AS titular_is_operator
+  FROM projects p JOIN users u ON u.id = p.titular_id
+ WHERE p.id = $1
+   FOR KEY SHARE OF p
+`
+
+type ProjectTitularPlanRow struct {
+	TitularID         uuid.UUID
+	TitularIsOperator bool
+}
+
+// O titular do projeto e o plano dele, para as cotas (trava e contagem). Roda
+// sob InProjectTx: projects_member_select deixa o membro ver o projeto, e
 // projects_do_projeto_update (00048), que o FOR KEY SHARE também pede, só
 // alcança o projeto do escopo. O FOR KEY SHARE segura o titular lido até o
 // commit: o aceite da transferência (ProjectTransferState, FOR UPDATE) espera
 // a criação em voo terminar e a conta; e a criação que chega depois do aceite
-// espera ele e lê o titular novo, com a trava e a contagem dele.
-func (q *Queries) ProjectTitular(ctx context.Context, projectID uuid.UUID) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, projectTitular, projectID)
-	var titular_id uuid.UUID
-	err := row.Scan(&titular_id)
-	return titular_id, err
+// espera ele e lê o titular novo, com a trava e a contagem dele. users não tem
+// RLS.
+func (q *Queries) ProjectTitularPlan(ctx context.Context, projectID uuid.UUID) (ProjectTitularPlanRow, error) {
+	row := q.db.QueryRow(ctx, projectTitularPlan, projectID)
+	var i ProjectTitularPlanRow
+	err := row.Scan(&i.TitularID, &i.TitularIsOperator)
+	return i, err
 }
 
 const projectTransferState = `-- name: ProjectTransferState :one
@@ -404,7 +447,7 @@ type ProjectTransferStateRow struct {
 // (00051) é a barreira do banco.
 // O estado da titularidade, com a linha travada até o commit: serializa a
 // proposta, o cancelamento e o aceite com as criações em voo no projeto
-// (ProjectTitular, FOR KEY SHARE).
+// (ProjectTitularPlan, FOR KEY SHARE).
 func (q *Queries) ProjectTransferState(ctx context.Context, projectID uuid.UUID) (ProjectTransferStateRow, error) {
 	row := q.db.QueryRow(ctx, projectTransferState, projectID)
 	var i ProjectTransferStateRow

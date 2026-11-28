@@ -13,6 +13,7 @@ import (
 
 	"github.com/BipoXDXD/stillon/internal/storage/testdb"
 	"github.com/BipoXDXD/stillon/internal/targets"
+	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
 // encherAte cria n alvos do dono direto no banco (o Create inteiro, n vezes,
@@ -36,35 +37,37 @@ func (a ambiente) encherAte(t *testing.T, dono uuid.UUID, n int) {
 	}
 }
 
-// O 100º entra; o 101º é ErrLimitReached; o teto é por titular: o de um não
-// barra outro. A contagem (cota_alvos_do_titular) soma só os projetos do
+// Titular grátis: o 20º entra; o 21º é ErrLimitReached; o teto é por
+// titular: o de um não barra outro. A contagem (cota_alvos_do_titular) soma só os projetos do
 // titular do escopo; TestMemberQuotaCountsTitularProjects cobre os projetos
 // que ele tem além do padrão.
 func TestCreateStopsAtTheLimit(t *testing.T) {
 	a := novoAmbiente(t)
 	ctx := context.Background()
 	dono, outro := a.usuario(t), a.usuario(t)
-	a.encherAte(t, dono, int(targets.MaxTargetsPerUser)-1)
+	teto := tenancy.LimitesDe(false).Alvos
+	a.encherAte(t, dono, int(teto)-1)
 
 	if _, err := a.svc.Create(ctx, targets.EscopoDe(t, a.pool, dono), entrada()); err != nil {
-		t.Fatalf("o 100º alvo foi recusado: %v", err)
+		t.Fatalf("o %dº alvo foi recusado: %v", teto, err)
 	}
 	if _, err := a.svc.Create(ctx, targets.EscopoDe(t, a.pool, dono), entrada()); !errors.Is(err, targets.ErrLimitReached) {
-		t.Fatalf("o 101º alvo deu %v, queria ErrLimitReached", err)
+		t.Fatalf("o %dº alvo deu %v, queria ErrLimitReached", teto+1, err)
 	}
 	if _, err := a.svc.Create(ctx, targets.EscopoDe(t, a.pool, outro), entrada()); err != nil {
 		t.Errorf("o teto de um usuário barrou outro: %v", err)
 	}
 }
 
-// Dois POST simultâneos com 99 alvos: um entra, o outro bate no teto. O gancho
+// Dois POST simultâneos com 19 alvos (titular grátis): um entra, o outro bate no teto. O gancho
 // segura cada criação entre a contagem e a inserção até as duas chegarem ali,
 // ou por meio segundo: com a trava, a segunda nem conta antes de a primeira
-// comitar; sem ela, as duas contam 99 e as duas inserem.
+// comitar; sem ela, as duas contam 19 e as duas inserem.
 func TestConcurrentCreatesRespectTheLimit(t *testing.T) {
 	a := novoAmbiente(t)
 	dono := a.usuario(t)
-	a.encherAte(t, dono, int(targets.MaxTargetsPerUser)-1)
+	teto := int(tenancy.LimitesDe(false).Alvos)
+	a.encherAte(t, dono, teto-1)
 
 	var chegaram sync.WaitGroup
 	chegaram.Add(2)
@@ -94,8 +97,20 @@ func TestConcurrentCreatesRespectTheLimit(t *testing.T) {
 	if err := a.admin.QueryRow(context.Background(), `SELECT count(*) FROM targets WHERE user_id = $1`, dono).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if n != int(targets.MaxTargetsPerUser) {
-		t.Errorf("%d alvos depois de dois POST simultâneos (erros: %v), queria %d", n, erros, targets.MaxTargetsPerUser)
+	if n != teto {
+		t.Errorf("%d alvos depois de dois POST simultâneos (erros: %v), queria %d", n, erros, teto)
+	}
+	var ok, recusas int
+	for _, err := range erros {
+		switch {
+		case err == nil:
+			ok++
+		case errors.Is(err, targets.ErrLimitReached):
+			recusas++
+		}
+	}
+	if ok != 1 || recusas != 1 {
+		t.Errorf("erros = %v, queria um nil e um ErrLimitReached", erros)
 	}
 }
 
@@ -411,11 +426,11 @@ func TestPatchOnAnotherUsersTargetIs404BeforeTheCap(t *testing.T) {
 func TestTargetLimitComesBeforeTheHostCap(t *testing.T) {
 	a := novoAmbiente(t)
 	dono := a.usuario(t)
-	a.encherAte(t, dono, 95)
+	a.encherAte(t, dono, int(tenancy.LimitesDe(false).Alvos)-5)
 	a.encherComRegra(t, dono, "https://example.com", 5, true)
 
 	if _, err := a.svc.Create(context.Background(), targets.EscopoDe(t, a.pool, dono), comRegra("https://example.com/z")); !errors.Is(err, targets.ErrLimitReached) {
-		t.Fatalf("com 100 alvos e o host cheio, Create deu %v, queria ErrLimitReached", err)
+		t.Fatalf("com 20 alvos e o host cheio, Create deu %v, queria ErrLimitReached", err)
 	}
 }
 

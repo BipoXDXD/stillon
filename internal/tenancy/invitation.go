@@ -70,8 +70,9 @@ type InvitationEmail struct {
 type InvitationRepository interface {
 	// Create grava o convite: ErrForbidden pelo papel (AuthorizeInvite),
 	// ErrAlreadyMember se o e-mail já é membro, ErrMemberLimit se membros
-	// além do titular mais pendentes válidos já chegaram a MemberLimit. Um
-	// pendente anterior do mesmo e-mail é substituído (reenvio).
+	// além do titular mais pendentes válidos já chegaram ao teto do titular
+	// (LimitesDe(...).MembrosPorProjeto). Um pendente anterior do mesmo
+	// e-mail é substituído (reenvio).
 	Create(ctx context.Context, actorID, projectID uuid.UUID, inv NewInvitation) (Invitation, InvitationEmail, error)
 	// ListPending lista os pendentes não vencidos (PermInviteBasic).
 	ListPending(ctx context.Context, actorID, projectID uuid.UUID, now time.Time) ([]Invitation, error)

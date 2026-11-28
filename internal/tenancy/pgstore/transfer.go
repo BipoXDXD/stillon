@@ -98,8 +98,8 @@ func (s *Store) CancelTransfer(ctx context.Context, userID, projectID uuid.UUID)
 //     notify.ChannelService): as criações dele em outros projetos esperam;
 //  4. cota_do_receptor e cota_urls_com_regra_do_receptor (00051), com o
 //     projeto somado, contra os tetos de hoje (o de regras por host
-//     inclusive), e o teto de membros do receptor, que pode ser menor que o
-//     do titular;
+//     inclusive), os canais só do projeto (a cota de canais é por projeto),
+//     e o teto de membros do receptor, que pode ser menor que o do titular;
 //  5. AcceptTitularTransfer, o único UPDATE de titular_id que o gatilho aceita.
 //
 // A FK adiável projects_titular_e_owner confere no commit que o titular novo
@@ -127,6 +127,13 @@ func (s *Store) AcceptTransfer(ctx context.Context, userID, projectID uuid.UUID,
 		}
 		if err := s.conferirCotaDoReceptor(ctx, q, projectID, operador, now); err != nil {
 			return err
+		}
+		// R4: os alvos do projeto sobem ao mínimo do receptor (a regra da
+		// migration do intervalo mínimo). Para operador (30) não acha linha.
+		if _, err := q.RaiseTargetIntervalsToMinimum(ctx, db.RaiseTargetIntervalsToMinimumParams{
+			ProjectID: projectID, Minimo: tenancy.LimitesDe(operador).IntervaloMinimoSec,
+		}); err != nil {
+			return fmt.Errorf("subir os intervalos ao mínimo de quem recebe: %w", err)
 		}
 		l, err := q.AcceptTitularTransfer(ctx, db.AcceptTitularTransferParams{ProjectID: projectID, UserID: userID})
 		if err != nil {
@@ -169,7 +176,8 @@ func travarCotasDoReceptor(ctx context.Context, q *db.Queries, receptor uuid.UUI
 // conferirCotaDoReceptor compara a cota do receptor, já com o projeto somado,
 // com os tetos que valem hoje (os mesmos das criações, o de regras de
 // conteúdo por host inclusive, sob a trava de alvos já tomada). As contagens
-// incluem o projeto: passa no limite exato e recusa acima dele. O teto de
+// incluem o projeto: passa no limite exato e recusa acima dele. Canais contam
+// só o projeto (n_canais, a soma do receptor, fica sem uso). O teto de
 // membros é o do receptor: os membros além do titular continuam os mesmos (o
 // antigo titular fica no lugar de quem recebe), mais os convites pendentes
 // válidos em now, o relógio do serviço, como em conferirTetoDeMembros.
@@ -181,11 +189,16 @@ func (s *Store) conferirCotaDoReceptor(ctx context.Context, q *db.Queries, proje
 	switch {
 	case c.Projetos > int64(tenancy.LimitesDe(operador).Projetos):
 		return tenancy.ErrProjectLimit
-	case c.Alvos > targets.MaxTargetsPerUser:
+	case c.Alvos > tenancy.LimitesDe(operador).Alvos:
 		return targets.ErrLimitReached
-	case c.Heartbeats > heartbeat.MaxPerUser:
+	case c.Heartbeats > tenancy.LimitesDe(operador).Heartbeats:
 		return heartbeat.ErrLimitReached
-	case c.Canais > notify.MaxChannels:
+	}
+	canais, err := q.CountProjectChannels(ctx, projectID)
+	if err != nil {
+		return fmt.Errorf("contar os canais do projeto: %w", err)
+	}
+	if canais > tenancy.LimitesDe(operador).CanaisPorProjeto {
 		return notify.ErrLimitReached
 	}
 	regras, err := q.ListReceiverContentRuleTargetURLs(ctx, projectID)
@@ -207,7 +220,7 @@ func (s *Store) conferirCotaDoReceptor(ctx context.Context, q *db.Queries, proje
 	if err != nil {
 		return fmt.Errorf("contar convites pendentes: %w", err)
 	}
-	if membros+pendentes > int64(tenancy.MemberLimit(operador)) {
+	if membros+pendentes > int64(tenancy.LimitesDe(operador).MembrosPorProjeto) {
 		return tenancy.ErrMemberLimit
 	}
 	return nil

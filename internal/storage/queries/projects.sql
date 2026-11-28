@@ -57,15 +57,19 @@ RETURNING id, name, is_default, created_at;
 INSERT INTO project_members (project_id, user_id, role, created_at)
 VALUES (sqlc.arg(project_id), sqlc.arg(user_id), 'owner', sqlc.arg(now));
 
--- O titular do projeto, para as cotas (trava e contagem). Roda sob
--- InProjectTx: projects_member_select deixa o membro ver o projeto, e
+-- O titular do projeto e o plano dele, para as cotas (trava e contagem). Roda
+-- sob InProjectTx: projects_member_select deixa o membro ver o projeto, e
 -- projects_do_projeto_update (00048), que o FOR KEY SHARE também pede, só
 -- alcança o projeto do escopo. O FOR KEY SHARE segura o titular lido até o
 -- commit: o aceite da transferência (ProjectTransferState, FOR UPDATE) espera
 -- a criação em voo terminar e a conta; e a criação que chega depois do aceite
--- espera ele e lê o titular novo, com a trava e a contagem dele.
--- name: ProjectTitular :one
-SELECT titular_id FROM projects WHERE id = sqlc.arg(project_id) FOR KEY SHARE;
+-- espera ele e lê o titular novo, com a trava e a contagem dele. users não tem
+-- RLS.
+-- name: ProjectTitularPlan :one
+SELECT p.titular_id, u.is_operator AS titular_is_operator
+  FROM projects p JOIN users u ON u.id = p.titular_id
+ WHERE p.id = sqlc.arg(project_id)
+   FOR KEY SHARE OF p;
 
 -- Renomear (PR 4.1): sob InProjectTx, projects_do_projeto_update (00048) só
 -- alcança o projeto do escopo, e o gatilho guard_projects_imutavel recusa
@@ -92,7 +96,7 @@ SELECT p.id, p.name, p.is_default, m.role, p.created_at, t.is_operator AS titula
 
 -- O estado da titularidade, com a linha travada até o commit: serializa a
 -- proposta, o cancelamento e o aceite com as criações em voo no projeto
--- (ProjectTitular, FOR KEY SHARE).
+-- (ProjectTitularPlan, FOR KEY SHARE).
 -- name: ProjectTransferState :one
 SELECT titular_id, pending_titular_id, is_default
   FROM projects
@@ -133,3 +137,15 @@ RETURNING id, name, is_default, created_at;
 -- name: ListReceiverContentRuleTargetURLs :many
 SELECT r.id::uuid AS id, r.url::text AS url
   FROM cota_urls_com_regra_do_receptor(sqlc.arg(project_id)::uuid) AS r;
+
+-- Exclusão do projeto (PR 6.2), sob InProjectTx e depois da trava
+-- stillon.members (LockProjectMembers). O FOR UPDATE espera as criações em
+-- voo (ProjectTitularPlan, FOR KEY SHARE) e o renomear, e devolve o que a exclusão
+-- confere: o Projeto padrão não sai, e o nome confirmado tem de ser o gravado.
+-- name: ProjectForDeletion :one
+SELECT name, is_default FROM projects WHERE id = sqlc.arg(project_id) FOR UPDATE;
+
+-- projects_do_projeto_delete (00055) só alcança o projeto do escopo; os
+-- recursos, vínculos e convites saem pela cascata das FKs.
+-- name: DeleteProject :execrows
+DELETE FROM projects WHERE id = sqlc.arg(project_id);

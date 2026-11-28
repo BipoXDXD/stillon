@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/BipoXDXD/stillon/internal/targets"
+	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
 // Lacunas de cobertura de Service.Create deixadas de fora antes da refatoração
@@ -133,7 +134,7 @@ func TestCreateChamaODepoisDeContarUmaVezPorChamadaQueChegaAContar(t *testing.T)
 	invalida.URL = "http://127.0.0.1/"
 	conta("validação recusa", invalida, 0)
 
-	a.encherAte(t, dono, int(targets.MaxTargetsPerUser)-2)
+	a.encherAte(t, dono, int(tenancy.LimitesDe(false).Alvos)-2)
 	conta("teto recusa", entrada(), 1)
 }
 
@@ -142,7 +143,7 @@ func TestCreateChamaODepoisDeContarUmaVezPorChamadaQueChegaAContar(t *testing.T)
 func TestCreateDevolveOErroDoTetoSemEmbrulho(t *testing.T) {
 	a := novoAmbiente(t)
 	dono := a.usuario(t)
-	a.encherAte(t, dono, int(targets.MaxTargetsPerUser))
+	a.encherAte(t, dono, int(tenancy.LimitesDe(false).Alvos))
 
 	_, err := a.svc.Create(context.Background(), targets.EscopoDe(t, a.pool, dono), entrada())
 
@@ -158,7 +159,7 @@ func TestCreateComOsDoisTetosEstouradosDevolveOTetoDoUsuario(t *testing.T) {
 	a := novoAmbiente(t)
 	dono := a.usuario(t)
 	a.encherComRegra(t, dono, "https://example.com", targets.DefaultContentRulesPerHost, true)
-	a.encherAte(t, dono, int(targets.MaxTargetsPerUser)-targets.DefaultContentRulesPerHost)
+	a.encherAte(t, dono, int(tenancy.LimitesDe(false).Alvos)-targets.DefaultContentRulesPerHost)
 
 	_, err := a.svc.Create(context.Background(), targets.EscopoDe(t, a.pool, dono), comRegra("https://example.com/nova"))
 

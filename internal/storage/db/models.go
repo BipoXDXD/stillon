@@ -101,7 +101,7 @@ type DiscordOauthAttempt struct {
 
 type Heartbeat struct {
 	ID             uuid.UUID
-	UserID         uuid.UUID
+	UserID         *uuid.UUID
 	Name           string
 	PingTokenHash  []byte
 	PeriodSec      *int32
@@ -164,7 +164,7 @@ type IpRateLimit struct {
 
 type NotifChannel struct {
 	ID              uuid.UUID
-	UserID          uuid.UUID
+	UserID          *uuid.UUID
 	Kind            string
 	ConfigEnc       []byte
 	VerifiedAt      *time.Time
@@ -244,7 +244,7 @@ type SessionFamilyProof struct {
 
 type StatusPage struct {
 	ID        uuid.UUID
-	UserID    uuid.UUID
+	UserID    *uuid.UUID
 	Slug      string
 	Title     string
 	Published bool
@@ -261,7 +261,7 @@ type StatusPageItem struct {
 
 type Target struct {
 	ID                  uuid.UUID
-	UserID              uuid.UUID
+	UserID              *uuid.UUID
 	Name                string
 	URL                 string
 	Method              string
