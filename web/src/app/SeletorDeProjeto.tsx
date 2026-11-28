@@ -1,4 +1,4 @@
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, Users } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useAnunciar } from '@/components/Anunciador'
@@ -13,6 +13,7 @@ import {
   SeparadorDoMenu,
 } from '@/components/ui/menu'
 import { DialogoNovoProjeto } from '@/features/projetos/DialogoNovoProjeto'
+import { rotuloDoPapel } from '@/features/membros/rotulos'
 import { useProjetos } from '@/lib/api/consultas'
 import { mensagemDe } from '@/lib/api/mensagens'
 import { ATRASO_DO_SINAL_MS, useAposUmTempo } from '@/lib/atraso'
@@ -20,8 +21,8 @@ import { caminhoNoProjeto, useProjetoDaMoldura } from './projeto'
 
 // O projeto da moldura e a troca de projeto. O botão mostra o nome (Inter
 // 600, truncado em 12 rem no desktop) e o menu lista os projetos na ordem do
-// servidor, com o atual marcado, e o "Novo projeto". O papel e o selo
-// "Padrão" ficam para o PR 4, com as ações por papel e o renomear.
+// servidor, com o atual marcado e o papel de cada um, o "Equipe e projeto"
+// (D6-1) e o "Novo projeto".
 //
 // Estados do botão: a lista vindo (só fora das telas de projeto, como na
 // conta; nelas, a tela toda espera) guarda a largura e, passados 300 ms,
@@ -127,13 +128,29 @@ export function SeletorDeProjeto() {
                 <>
                   <GrupoDeOpcoesDoMenu value={atual?.id ?? ''} onValueChange={escolher}>
                     {items.map((p) => (
-                      <OpcaoDoMenu key={p.id} value={p.id}>
-                        <span className="min-w-0 break-words">{p.name}</span>
+                      <OpcaoDoMenu key={p.id} value={p.id} aria-describedby={`papel-${p.id}`}>
+                        <span className="min-w-0 flex-1 break-words">{p.name}</span>
+                        {/* O papel é a descrição da opção (aria-describedby lê o
+                            texto escondido): o nome continua o do projeto. */}
+                        <span id={`papel-${p.id}`} aria-hidden="true" className="shrink-0 text-meta text-suave">
+                          {rotuloDoPapel(p.role)}
+                        </span>
                       </OpcaoDoMenu>
                     ))}
                   </GrupoDeOpcoesDoMenu>
                   <SeparadorDoMenu />
                 </>
+              )}
+              {atual && (
+                <ItemDoMenu
+                  onSelect={() => {
+                    semDevolverFoco.current = true
+                    void navigate(`/projects/${encodeURIComponent(atual.id)}/members`)
+                  }}
+                >
+                  <Users aria-hidden="true" className="size-4 shrink-0" />
+                  Equipe e projeto
+                </ItemDoMenu>
               )}
               <ItemDoMenu
                 onSelect={() => {

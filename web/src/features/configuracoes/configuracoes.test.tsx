@@ -430,7 +430,7 @@ describe('2FA', () => {
 
   // Revisão final: o 2FA ligado em outra aba com o diálogo de ativar já
   // aberto. O enroll (e o confirm) respondem 403, que aparecia como
-  // "Operação não permitida.". Agora: o texto certo e o /me relido (que
+  // "Seu papel neste projeto não permite esta ação.". Agora: o texto certo e o /me relido (que
   // fecha o diálogo). Sabotagem: em aoJaAtivada, tirar o reler() → o
   // diálogo fica aberto com o botão "Ativar" na tela.
   for (const passo of ['enroll', 'confirm'] as const) {
@@ -452,7 +452,7 @@ describe('2FA', () => {
       expect((await screen.findAllByText('A verificação em duas etapas já está ativada.'))[0]).toBeInTheDocument()
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
       expect(await screen.findByRole('button', { name: 'Desativar' })).toBeInTheDocument()
-      expect(screen.queryByText('Operação não permitida.')).not.toBeInTheDocument()
+      expect(screen.queryByText('Seu papel neste projeto não permite esta ação.')).not.toBeInTheDocument()
       expect(screen.queryByText(/os códigos de recuperação desta ativação se perderam/)).not.toBeInTheDocument()
     })
   }
@@ -771,14 +771,14 @@ describe('troca de autenticador', () => {
     await r.usuario.click(within(dialogo).getByRole('button', { name: 'Continuar' }))
     expect((await screen.findAllByText('A verificação em duas etapas já está desativada.'))[0]).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(screen.queryByText('Operação não permitida.')).not.toBeInTheDocument()
+    expect(screen.queryByText('Seu papel neste projeto não permite esta ação.')).not.toBeInTheDocument()
     expect(r.falsa.chamadas(ROTATE)).toBe(1)
   })
 
   // 403 no confirm: a troca foi concluída ou cancelada em outra aba. O
   // diálogo volta ao passo 1, com o texto da spec, e recomeçar funciona.
   // Sabotagem: tratar o 403 do confirm como credencial (tirar o ramo do
-  // 403) → aparece "Operação não permitida." no passo 2.
+  // 403) → aparece "Seu papel neste projeto não permite esta ação." no passo 2.
   // Sabotagem: omitir a recuperação gasta do erro de 403 mantendo a volta
   // ao passo 1. Só a perna de recuperação deve ficar vermelha.
   it.each([

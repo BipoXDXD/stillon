@@ -35,6 +35,21 @@ func TestInvitationEmailSameForAnyRecipient(t *testing.T) {
 	}
 }
 
+// Os rótulos aprovados na T12 (D6-3), em minúsculas, os mesmos do painel
+// (web/src/features/membros/rotulos.ts); a frase segue a tabela de textos.
+func TestInvitationEmailApprovedRoleLabels(t *testing.T) {
+	for papel, rotulo := range map[string]string{
+		"owner": "administrador", "manager": "gestor", "member": "editor", "viewer": "leitor", "admin": "integrante",
+	} {
+		_, corpo := account.EmailDeConvite("Loja", "ana@x.com", papel, "L")
+		quer := "ana@x.com convidou você para o projeto Loja no StillOn, com o papel de " + rotulo +
+			". Para aceitar, abra o link e entre com este e-mail:\n\nL\n\nO convite vale por 7 dias e funciona uma vez.\n\n"
+		if !strings.Contains(corpo, quer) {
+			t.Errorf("%s: o corpo não traz o texto aprovado:\n%s", papel, corpo)
+		}
+	}
+}
+
 // Cada papel tem rótulo próprio em português; papel desconhecido não vaza.
 func TestInvitationEmailRoleLabels(t *testing.T) {
 	vistos := map[string]string{}

@@ -15,7 +15,8 @@ const porCodigo: Record<string, string> = {
   not_found: 'Não encontrado.',
   // O 405 da API vem no envelope, com código próprio.
   method_not_allowed: 'O servidor não aceita esta operação. O painel pode estar desatualizado: recarregue a página.',
-  forbidden: 'Operação não permitida.',
+  // Diz o porquê (decisoes.md, "Sem permissão e modo leitura").
+  forbidden: 'Seu papel neste projeto não permite esta ação.',
   unauthorized: 'Sua sessão terminou. Entre de novo.',
   invalid_session: 'Sua sessão terminou. Entre de novo.',
   invalid_credentials: 'E-mail ou senha incorretos.',
@@ -40,12 +41,14 @@ const porCodigo: Record<string, string> = {
   email_not_verified: 'Confirme seu e-mail para criar recursos. Use o link que enviamos ou peça outro.',
   turnstile_failed: 'A verificação de segurança falhou. Faça a verificação de novo e envie.',
   token_invalid: 'Link inválido ou vencido. Peça outro.',
-  // A equipe (PR 4). Texto provisório: o final sai com o design da tela.
-  titular_protected: 'O titular do projeto não sai nem perde o papel. Transfira a titularidade antes.',
-  member_limit_reached: 'Limite de membros deste projeto atingido. Convites pendentes também contam.',
-  already_member: 'Esta pessoa já faz parte do projeto.',
+  // A equipe (PR 4), com os textos da T12. member_limit_reached é o de quem
+  // convida; quem recebe a titularidade vê outro (PedidoDeTransferencia).
+  titular_protected: 'O titular não pode sair nem perder o papel de Administrador. Transfira a titularidade antes.',
+  member_limit_reached: 'Todas as vagas da equipe estão em uso. Convites pendentes também ocupam vaga.',
+  already_member: 'Esta pessoa já faz parte da equipe.',
   invitation_other_account: 'Este convite foi enviado para outro e-mail. Saia e entre com a conta desse e-mail.',
-  titular_transfer_target: 'A titularidade só vai para quem já é dono do projeto, e o projeto padrão não é transferível.',
+  titular_transfer_target:
+    'A titularidade só pode ir para um Administrador deste projeto. O Projeto padrão não é transferível.',
 }
 
 function duracao(segundos: number): string {
@@ -123,7 +126,7 @@ const porCampo: Record<string, Record<string, string>> = {
     outdated: 'Os termos mudaram depois que esta página abriu. Recarregue a página, leia a versão nova e marque de novo.',
   },
   role: { invalid: 'Escolha um papel.' },
-  user_id: { invalid: 'Escolha um dono do projeto.' },
+  user_id: { invalid: 'Escolha um Administrador do projeto.' },
   content_rule: { forbidden: 'Para verificar o conteúdo, use GET ou POST e tire os headers Accept-Encoding e Range.' },
   'content_rule.value': { too_long: LIMITE_DA_REGRA, invalid: CONTROLE_NA_REGRA },
   'content_rule.json_pointer': {

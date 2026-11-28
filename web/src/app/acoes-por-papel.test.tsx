@@ -21,6 +21,10 @@ function comPapel(papel: PapelConhecido, preparar?: (f: ApiFalsa) => void) {
   }
 }
 
+// Os avisos de modo leitura (decisoes.md, "Sem permissão e modo leitura").
+const CANAIS_SO_LEITURA = 'Só Gestores e Administradores alteram os canais deste projeto.'
+const STATUS_SO_LEITURA = 'Só Gestores e Administradores alteram a status page.'
+
 const botao = (nome: string | RegExp) => screen.queryByRole('button', { name: nome })
 const link = (nome: string | RegExp) => screen.queryByRole('link', { name: nome })
 
@@ -153,6 +157,7 @@ describe('canais', () => {
   it('member vê a lista sem Novo canal, Reenviar, Pausar e Apagar', async () => {
     await renderizarPainel(`${P}/channels`, { antes: comPapel('member', comCanal) })
     expect(await screen.findByText('discord.com/…/abcd')).toBeInTheDocument()
+    expect(screen.getByText(CANAIS_SO_LEITURA)).toBeInTheDocument()
     expect(botao('Novo canal')).not.toBeInTheDocument()
     expect(botao(/^Reenviar verificação/)).not.toBeInTheDocument()
     expect(botao(/^Pausar o canal/)).not.toBeInTheDocument()
@@ -168,6 +173,7 @@ describe('canais', () => {
   it('manager vê as ações', async () => {
     await renderizarPainel(`${P}/channels`, { antes: comPapel('manager', comCanal) })
     expect(await screen.findByText('discord.com/…/abcd')).toBeInTheDocument()
+    expect(screen.queryByText(CANAIS_SO_LEITURA)).not.toBeInTheDocument()
     expect(botao('Novo canal')).toBeInTheDocument()
     expect(botao(/^Reenviar verificação/)).toBeInTheDocument()
     expect(botao(/^Pausar o canal/)).toBeInTheDocument()
@@ -184,6 +190,7 @@ describe('status page', () => {
   it('member vê os campos desabilitados, sem Salvar, e a prévia', async () => {
     await renderizarPainel(`${P}/status-pages`, { antes: comPapel('member', comPagina) })
     expect(await screen.findByRole('textbox', { name: 'Título' })).toBeDisabled()
+    expect(screen.getByText(STATUS_SO_LEITURA)).toBeInTheDocument()
     expect(screen.getByRole('textbox', { name: 'Endereço (slug)' })).toBeDisabled()
     expect(screen.getByRole('textbox', { name: 'Nome de exibição de API' })).toBeDisabled()
     expect(botao('Salvar')).not.toBeInTheDocument()
@@ -201,6 +208,7 @@ describe('status page', () => {
     expect(await screen.findByRole('textbox', { name: 'Título' })).toBeEnabled()
     expect(screen.getByRole('textbox', { name: 'Nome de exibição de API' })).toBeEnabled()
     expect(botao('Salvar')).toBeInTheDocument()
+    expect(screen.queryByText(STATUS_SO_LEITURA)).not.toBeInTheDocument()
   })
 })
 
@@ -211,7 +219,9 @@ describe('rota direta de cadastro sem edit_monitors', () => {
   ])('viewer em %s vê "Sem permissão" e nada é enviado', async (rota, post) => {
     const r = await renderizarPainel(`${P}${rota}`, { antes: comPapel('viewer') })
     expect(await screen.findByRole('heading', { level: 1, name: 'Sem permissão' })).toBeInTheDocument()
-    expect(screen.getByText('Seu papel neste projeto não permite esta ação.')).toBeInTheDocument()
+    expect(screen.getByText('Seu papel em Padrão é Leitor, que não cadastra nem edita monitores.')).toBeInTheDocument()
+    expect(screen.getByText('Para mudar o papel, fale com um Administrador do projeto.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Voltar ao painel' })).toHaveAttribute('href', `${P}/`)
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     expect(botao('Cadastrar')).not.toBeInTheDocument()
     expect(r.falsa.chamadas(post)).toBe(0)
