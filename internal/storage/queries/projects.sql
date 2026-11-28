@@ -65,6 +65,14 @@ VALUES (sqlc.arg(project_id), sqlc.arg(user_id), 'owner', sqlc.arg(now));
 -- name: ProjectTitular :one
 SELECT titular_id FROM projects WHERE id = sqlc.arg(project_id) FOR KEY SHARE;
 
+-- O titular e o plano dele, com o mesmo FOR KEY SHARE de ProjectTitular (o
+-- aceite da transferência espera a criação em voo). users não tem RLS.
+-- name: ProjectTitularPlan :one
+SELECT p.titular_id, u.is_operator AS titular_is_operator
+  FROM projects p JOIN users u ON u.id = p.titular_id
+ WHERE p.id = sqlc.arg(project_id)
+   FOR KEY SHARE OF p;
+
 -- Renomear (PR 4.1): sob InProjectTx, projects_do_projeto_update (00048) só
 -- alcança o projeto do escopo, e o gatilho guard_projects_imutavel recusa
 -- mudar qualquer coluna além do nome.

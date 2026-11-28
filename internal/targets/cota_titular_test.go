@@ -44,7 +44,7 @@ func TestMemberQuotaCountsTitularProjects(t *testing.T) {
 	if _, err := a.admin.Exec(ctx, `
 		INSERT INTO targets (id, user_id, project_id, name, url, method, interval_sec, timeout_ms, expected_status, next_run_at)
 		SELECT gen_random_uuid(), $1, $2, 'alvo ' || i, 'https://exemplo.com/' || i, 'GET', 60, 10000, 200, now()
-		  FROM generate_series(1, $3::int) i`, u, pb, targets.MaxTargetsPerUser); err != nil {
+		  FROM generate_series(1, $3::int) i`, u, pb, tenancy.LimitesDe(false).Alvos); err != nil {
 		t.Fatal(err)
 	}
 	m := a.usuario(t)

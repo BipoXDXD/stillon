@@ -181,7 +181,7 @@ func (s *Store) conferirCotaDoReceptor(ctx context.Context, q *db.Queries, proje
 	switch {
 	case c.Projetos > int64(tenancy.LimitesDe(operador).Projetos):
 		return tenancy.ErrProjectLimit
-	case c.Alvos > targets.MaxTargetsPerUser:
+	case c.Alvos > tenancy.LimitesDe(operador).Alvos:
 		return targets.ErrLimitReached
 	case c.Heartbeats > heartbeat.MaxPerUser:
 		return heartbeat.ErrLimitReached

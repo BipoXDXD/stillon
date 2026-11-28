@@ -322,7 +322,7 @@ func TestAcceptRefusedOverReceiverLimits(t *testing.T) {
 			testdb.NovoProjeto(t, c.b, "B3")
 		}, tenancy.ErrProjectLimit},
 		{"alvos", func(t *testing.T, _ *pgxpool.Pool, c cessao) {
-			encher(t, encherAlvos, c.b, c.padraoB, targets.MaxTargetsPerUser)
+			encher(t, encherAlvos, c.b, c.padraoB, tenancy.LimitesDe(false).Alvos)
 			encher(t, encherAlvos, c.a, c.pa, 1)
 		}, targets.ErrLimitReached},
 		{"heartbeats", func(t *testing.T, _ *pgxpool.Pool, c cessao) {
@@ -372,7 +372,7 @@ func TestAcceptAtExactLimitPasses(t *testing.T) {
 	c := novaCessao(t, pool)
 	st := pgstore.New(pool)
 	testdb.NovoProjeto(t, c.b, "B2") // B fica com 3 contando PA
-	encher(t, encherAlvos, c.b, c.padraoB, targets.MaxTargetsPerUser-1)
+	encher(t, encherAlvos, c.b, c.padraoB, tenancy.LimitesDe(false).Alvos-1)
 	encher(t, encherAlvos, c.a, c.pa, 1)
 	propor(t, st, c.a, c.pa, c.b)
 
@@ -675,7 +675,7 @@ func TestConcurrentAcceptAndCreateRespectQuota(t *testing.T) {
 		ctx := context.Background()
 		c := novaCessao(t, pool)
 		st := pgstore.New(pool)
-		encher(t, encherAlvos, c.b, c.padraoB, targets.MaxTargetsPerUser-1)
+		encher(t, encherAlvos, c.b, c.padraoB, tenancy.LimitesDe(false).Alvos-1)
 		propor(t, st, c.a, c.pa, c.b)
 
 		tx, err := pool.Begin(ctx)

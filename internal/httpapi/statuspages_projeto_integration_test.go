@@ -24,7 +24,7 @@ func TestPublicPageUnchangedAfterProjectScope(t *testing.T) {
 	noProjeto := "/api/v1/projects/" + projeto.String()
 	var alvo alvoJSON
 	lerCorpo(t, chamar(t, a, http.MethodPost, noProjeto+"/targets", tok, map[string]any{
-		"name": "api-interna", "url": "https://interno.exemplo.com/health", "interval_sec": 60,
+		"name": "api-interna", "url": "https://interno.exemplo.com/health", "interval_sec": 300,
 	}), &alvo)
 	var pagina paginaJSON
 	resp := chamar(t, a, http.MethodPost, noProjeto+"/status-pages", tok, map[string]any{

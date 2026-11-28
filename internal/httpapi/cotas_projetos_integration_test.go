@@ -12,6 +12,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/notify"
 	"github.com/BipoXDXD/stillon/internal/storage/testdb"
 	"github.com/BipoXDXD/stillon/internal/targets"
+	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
 // As cotas são do titular, somando os projetos dele (spec §Cotas): com A, o
@@ -34,7 +35,7 @@ func TestQuotaCountsSeeEveryProjectOfTheUser(t *testing.T) {
 			INSERT INTO targets (id, user_id, project_id, name, url, method, interval_sec, timeout_ms,
 			                     expected_status, next_run_at)
 			SELECT gen_random_uuid(), $1, $2, 'alvo ' || i, 'https://exemplo.com/' || i, 'GET', 60, 10000, 200, now()
-			  FROM generate_series(1, $3::int) i`, targets.MaxTargetsPerUser},
+			  FROM generate_series(1, $3::int) i`, tenancy.LimitesDe(false).Alvos},
 		{"heartbeats", "heartbeats", "heartbeats", "heartbeat_limit_reached", corpoDePeriodo, `
 			INSERT INTO heartbeats (id, user_id, project_id, name, ping_token_hash, period_sec, grace_sec,
 			                        enabled, created_at, deadline_at, description, ping_resumes)

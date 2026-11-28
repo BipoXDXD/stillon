@@ -380,6 +380,27 @@ func (q *Queries) ProjectTitular(ctx context.Context, projectID uuid.UUID) (uuid
 	return titular_id, err
 }
 
+const projectTitularPlan = `-- name: ProjectTitularPlan :one
+SELECT p.titular_id, u.is_operator AS titular_is_operator
+  FROM projects p JOIN users u ON u.id = p.titular_id
+ WHERE p.id = $1
+   FOR KEY SHARE OF p
+`
+
+type ProjectTitularPlanRow struct {
+	TitularID         uuid.UUID
+	TitularIsOperator bool
+}
+
+// O titular e o plano dele, com o mesmo FOR KEY SHARE de ProjectTitular (o
+// aceite da transferência espera a criação em voo). users não tem RLS.
+func (q *Queries) ProjectTitularPlan(ctx context.Context, projectID uuid.UUID) (ProjectTitularPlanRow, error) {
+	row := q.db.QueryRow(ctx, projectTitularPlan, projectID)
+	var i ProjectTitularPlanRow
+	err := row.Scan(&i.TitularID, &i.TitularIsOperator)
+	return i, err
+}
+
 const projectTransferState = `-- name: ProjectTransferState :one
 
 SELECT titular_id, pending_titular_id, is_default
