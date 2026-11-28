@@ -556,91 +556,275 @@ Handler `ProjectHandlers.Delete`: `escopo` → `decodeJSON(projectRequest)` → 
 
 ### Sub-PR 6.3 — Excluir conta
 
+> **Revisado em 28/11 contra accb2fb4** (e contra b3765b99, a `main` com o 5.3 e o 6.4) **mais o plano revisado do 6.2 (`f9378323`)**. A branch parte de `f9378323`, que ainda não tem o 5.3: rebase na `main` antes da Task 5, e de novo na branch do 6.2 quando o código dele existir (a Task 6 consome `DeleteProject`, a política `projects_do_projeto_delete` e as FKs da 00055). Pré-voo com os rulings: `.superpowers/sdd/2026-11-28-pr6-exportar-excluir-legais/preflight-6.3.md`.
+
+**Sem migration.** Tudo o que o 6.3 precisa no banco vem da 00055 do 6.2 (`SET NULL` nos recursos, `RESTRICT` no titular, política de DELETE em `projects`). Queries novas só. Se a revisão pedir migration, ela pega a 00057 provisória (renumerada antes do merge, contígua).
+
+**Pré-requisito de deploy:** o 6.2 **publicado** (run do `Coolify release` verde) antes do merge do 6.3. O binário anterior ao 6.2 não lê `user_id` NULL, e o 6.3 é o primeiro a produzir NULL. O R1 do PR 7 foi resolvido no 6.2 (`recurso_id IS NULL`): o 7.2 deixou de ser pré-requisito.
+
+**Ordem das travas da exclusão** (herdada da "Entrega ao 6.3" do 6.2; a ordem antiga, titular antes dos membros, entra em deadlock com o `AcceptTransfer` da mesma pessoa):
+1. `LockUserSessions(U)` e a família viva (`travarFamiliaViva`).
+2. `LockProjectMembers(p)` de **todos** os vínculos dela, em ordem crescente de `project_id`, inclusive os projetos de que é titular (o titular é sempre membro owner: FK `projects_titular_e_owner`, 00048).
+3. `LockTitularProjects(U)`: congela o conjunto de projetos dela. `CreateProject` e `AcceptTransfer` para ela pegam essa trava.
+4. **Relista** os vínculos sob as travas. Um vínculo que não estava na lista do passo 2 (projeto criado em outra aba nesse meio-tempo) faz a transação recomeçar (`errRefazerExclusao`, até 3 vezes). A trava de membros dele não pode ser tomada depois da 3.
+5. Linhas de `projects` (o `DELETE` de cada projeto dela) **depois** da 3. É a única exceção à ordem global (3 antes de 4). Ela é segura porque ninguém segura a linha de um projeto cujo titular é U enquanto espera `projects:U`:
+   - criar recurso pega `FOR KEY SHARE` na linha e depois as travas de alvos, heartbeats e canais, nunca `projects:<titular>`. O plano revisado do 5.2 mantém isso;
+   - o `AcceptTransfer` pega `projects:<receptor>`, e o receptor nunca é o titular;
+   - o `CreateProject` não trava linha de projeto.
+
+   Anotar no PR: quem passar a pegar `projects:<titular>` depois da linha de um projeto quebra essa garantia.
+6. O `DELETE FROM users` por último. Ele pega a linha de `users` com `FOR UPDATE` e espera os `FOR KEY SHARE` das FKs em voo, que nunca esperam uma trava da exclusão.
+
+**Destino de cada tabela ligada à conta** (schema da `main` em b3765b99 + 00055; quem faz é a FK, salvo indicação):
+
+| Tabela.coluna | Ação | Por quê |
+|---|---|---|
+| `sessions.user_id` | CASCADE | as sessões morrem; o access token em voo dá 401 no `viva` |
+| `totp_recovery_codes.user_id` | CASCADE | segredo da conta |
+| `session_family_proofs.user_id` | CASCADE | contador de provas; o `Succeed`/`Release` do handler depois do commit acham 0 linhas (inofensivo) |
+| `account_tokens.user_id` | CASCADE | links pendentes de confirmação/redefinição morrem; o `Preparar` do e-mail na fila descarta |
+| `project_members.user_id` | CASCADE | vínculos nos projetos alheios (os dos projetos dela saem com o projeto) |
+| `project_invitations.invited_by` | CASCADE | convites que ela mandou, pendentes e aceitos (00049, de propósito) |
+| `project_invitations.accepted_by` | CASCADE | convites que ela aceitou |
+| `account_email_daily_by_user.user_id` (5.3) | CASCADE | **a linha sai** (ruling R3 do pré-voo): conta nova é id novo, então anonimizar não protege nada; o teto global continua |
+| `audit_log.user_id` | SET NULL | D3 = A; o `ip_hash` das linhas antigas fica |
+| `projects.pending_titular_id` (4.3) | SET NULL | proposta feita **a ela** some; o gatilho `guard_projects_imutavel` (00051) deixa limpar |
+| `targets/heartbeats/notif_channels/status_pages.user_id` | SET NULL (00055) | recursos ficam no projeto alheio |
+| `projects.titular_id` | RESTRICT (00055) | B5: a aplicação apaga os projetos dela antes (passo 8 abaixo) |
+| `notif_channels` de e-mail criados por ela em projeto alheio | **aplicação** (D4 = B) | apaga os que têm o e-mail da conta; desliga os outros |
+| `users` (e-mail, hash, segredo TOTP, aceite) | DELETE | a linha |
+
+Fica, sem FK e de propósito:
+- `ip_rate_limits`: HMAC do id nos baldes por usuário. Sai pela limpeza oportunista.
+- Convites **para** o e-mail dela mandados por outros: são dado de quem convidou e vencem em 7 dias.
+- Canais com o e-mail dela criados por outros: o D4 trata só os criados por ela.
+- `audit_log.entity_id` = id dela em linhas de outros: id pseudônimo, que sai com a retenção de 12 meses.
+
+**Conta titular de projeto com outros membros (B3, conferido contra a 4.3)**
+- Bloqueia, mesmo havendo outro owner.
+- Proposta pendente **feita por ela** (`pending_titular_id` = O no projeto dela): bloqueia, porque O é membro. O caminho é O aceitar, e então ela passa a owner comum e pode excluir.
+  - A prévia marca `transfer_pending: true`.
+  - O aceite e a exclusão disputam `members:p`, e quem chega depois relê (teste da Task 6).
+- Proposta pendente **feita a ela** (ela é owner do projeto de A): não bloqueia. A FK anula a proposta.
+  - Se ela aceitar em outra aba antes, a exclusão relista sob as travas, vê que agora ela é titular de `p` com A dentro e bloqueia.
+- **Projeto padrão com membros:** bloqueia. A transferência não serve, porque a CHECK `projects_padrao_nao_transfere` recusa. O caminho é remover os membros.
+  - A prévia marca `is_default: true` para o painel trocar o texto.
+  - Depois do contract do PR 7 (D4 = A), excluir o projeto também resolve.
+- Convite pendente no projeto dela, sem membro: não bloqueia. O convite morre com o projeto.
+
 #### Task 5: Escopo `InAccountDeletionTx` (esforço S)
 
 **Arquivos**
-- Alterar: `internal/storage/scope.go`.
-- Teste: `internal/storage/scope_exclusao_test.go`.
+- Alterar:
+  - `internal/storage/scope.go`;
+  - `internal/storage/queries/scope.sql` (query nova) e `make sqlc`;
+  - `internal/storage/guarda_escopo_test.go`.
+- Criar: `internal/storage/scope_exclusao_test.go`.
 
 **Interfaces**
-- Produz:
 ```go
-type EntrarNoProjeto func(ctx context.Context, projectID uuid.UUID) (role string, err error)
+// EntrarNoProjeto liga app.project_id num projeto de que o usuário da
+// transação é membro. Sem vínculo: tenancy.ErrNotMember, sem tocar no GUC.
+type EntrarNoProjeto func(ctx context.Context, projectID uuid.UUID) error
+
 func InAccountDeletionTx(ctx context.Context, b Beginner, userID uuid.UUID,
     fn func(q *db.Queries, entrar EntrarNoProjeto) error) error
 ```
-- Abre no escopo do usuário (`ScopeToUser`).
-- `entrar` roda `ActiveMembershipRole` e só depois `ScopeToProject`. Se ela não for membro, devolve `tenancy.ErrNotMember` sem tocar no GUC.
+- `uuid.Nil` dá `ErrNoUser`. Abre a transação, `ScopeToUser(userID)` e chama `fn`. Commit se `fn` devolver nil.
+- `entrar`:
+  - `uuid.Nil` dá `ErrNoProject`;
+  - roda `MembershipRoleForAccountDeletion` e, só com a linha, `ScopeToProject`. Pode ser chamada várias vezes na mesma transação (troca de projeto).
+- Query nova em `scope.sql`, rodando no escopo do usuário (`project_members_own_select`):
+```sql
+-- A pertença para a exclusão da conta: SEM o filtro de suspensão de
+-- ActiveMembershipRole. Quem exclui a conta tem sessão viva (não está
+-- suspensa), e o projeto de um titular suspenso ainda tem os canais dela (D4).
+-- name: MembershipRoleForAccountDeletion :one
+SELECT role FROM project_members WHERE project_id = sqlc.arg(project_id) AND user_id = sqlc.arg(user_id);
+```
+- Contratos:
+  - `guarda_escopo_test.go` passa a enxergar o identificador `InAccountDeletionTx` (acrescentar ao `if no.Name == ...` de `usosDeEscopo`);
+  - lista nova `chamadoresDeInAccountDeletionTx = map[string]string{"internal/storage/scope.go": "definição", "internal/account/exclusao.go": "exclusão de conta e a prévia (Task 6)"}`;
+  - teste `TestInAccountDeletionTxOnlyInKnownCallers` no molde do `TestInProjectPgxTxOnlyInKnownCallers`, com a prova de que a varredura achou o uso em `scope.go`.
+- `ScopeToProject` continua só em `scope.go`.
 
-- [ ] **Passo 1 — teste:** `TestEscopoDeExclusaoSoEntraEmProjetoDoUsuario`.
-  - `entrar` num projeto alheio devolve `ErrNotMember`.
-  - Depois disso, um `SELECT` em `targets` ainda não enxerga nada daquele projeto.
-  - Sabotagem: chamar `ScopeToProject` antes da checagem.
-- [ ] **Passo 2:** o teste falha.
+- [ ] **Passo 1 — testes que falham** (`scope_exclusao_test.go`):
+
+| Teste | Afirma | Sabotagem |
+|---|---|---|
+| `TestEscopoDeExclusaoSoEntraEmProjetoDoUsuario` | Os projetos: `pa` de A, com um alvo, e `pb` de B. Em `InAccountDeletionTx(B)`: <br>• `entrar(pa)` devolve `tenancy.ErrNotMember`; <br>• `current_setting('app.project_id', true)` continua `''`; <br>• `SELECT count(*) FROM targets WHERE project_id = pa` dá 0; <br>• `entrar(pb)` dá nil e o GUC vira `pb`; <br>• `entrar(pa)` de novo dá `ErrNotMember` e o GUC continua `pb`. | chamar `ScopeToProject` antes da conferência (o GUC vira `pa` e o alvo aparece) |
+| `TestEscopoDeExclusaoEntraEmProjetoDeTitularSuspenso` | A é titular de `p` e B é `member`; `testdb.Suspender(t, A)`. `entrar(p)` dá nil, e `ActiveMembershipRole` para o mesmo par dá `pgx.ErrNoRows` (a diferença é de propósito). | usar `ActiveMembershipRole` em `entrar` |
+| `TestInAccountDeletionTxOnlyInKnownCallers` | uso fora da lista reprova; a varredura acha o de `scope.go` | tirar `"internal/account/exclusao.go"` da lista depois da Task 6 (reprova) / tirar o identificador da varredura (reprova pela prova de enxergar) |
+
+- [ ] **Passo 2:** `go test ./internal/storage/ -run 'EscopoDeExclusao|InAccountDeletionTx|OnlyScope|InUserTx|InProjectPgxTx'`. Esperado: FAIL (não compila).
 - [ ] **Passo 3:** implementar.
-- [ ] **Passo 4:** o teste passa, e o `guarda_escopo_test` continua verde.
+- [ ] **Passo 4:** os testes passam, e o `guarda_escopo_test` inteiro continua verde.
 - [ ] **Passo 5:** commit `feat(storage): escopo da exclusão de conta`.
 
 #### Task 6: `account.ExcluirConta` e `PreviaDaExclusao` (esforço L)
 
+> **Leia antes o preâmbulo do Sub-PR 6.3** (ordem das travas, tabela de destinos, regras do B3): esta task o implementa, e o `task-brief` não o extrai.
+
 **Arquivos**
-- Criar: `internal/account/exclusao.go`, `internal/account/exclusao_test.go`, `internal/storage/queries/exclusao.sql`.
-  - `ListTitularProjectsForDeletion :many`: `id, name` com `titular_id = $1`, `ORDER BY id`.
-  - `ListNonTitularMemberships :many`.
-  - `DeleteUserAccount :execrows`.
-  - A query de canais de e-mail conforme o D4.
+- Criar:
+  - `internal/account/exclusao.go`;
+  - `internal/account/exclusao_test.go` (integração; pacote `account_test`, que pode importar `tenancy/pgstore`);
+  - `internal/storage/queries/exclusao.sql` e `make sqlc`;
+  - `internal/storage/exclusao_fks_test.go`.
+- Alterar:
+  - `internal/account/emails.go` (texto do aviso, D8);
+  - `internal/account/export_test.go` (gancho, abaixo);
+  - `internal/storage/teto_emails_conta.go` e `teto_emails_conta_test.go` (o 23503, abaixo).
+
+**Por que um tipo novo, e não métodos em `account.Service`:** a regra D4 abre o `config_enc` dos canais e precisa do `*crypto.Box`. `account.NewService` tem 30 chamadores (CLI e testes), e nenhum precisa do cofre. `Exclusao` reaproveita os campos de `Service` (mesmo pacote: `pool`, `users`, `totp`, `verifyPassword`, `clk`).
 
 **Interfaces**
-- Consome: `InAccountDeletionTx` (Task 5), `DeleteProject` (Task 4), `CountMembersBesidesTitular`, `LockUserSessions`, `LockTitularProjects`, `LockProjectMembers`, `travarFamiliaViva`, `provarSegundoFator`.
+- Consome:
+  - `storage.InAccountDeletionTx` (Task 5);
+  - do 6.2: `db.DeleteProject` (Task 4), a política `projects_do_projeto_delete` e as FKs da 00055 (Task 3);
+  - `CountMembersBesidesTitular`, `LockProjectMembers`, `LockTitularProjects`, `UserIsOperator`, `GetAccount`, `DeleteChannel`, `DisableEmailChannelsCreatedBy`, `InsertAuditEntry`;
+  - `travarFamiliaViva`, `provarSegundoFator`, `Service.FamilyIsLive`;
+  - `notify.DestinoExportavel` (6.4: abre o selo e devolve o endereço do canal de e-mail);
+  - `AccountMailer`.
 - Produz:
 ```go
-type ProjetoResumo struct { ID uuid.UUID; Nome string }
-type PreviaDaExclusao struct { Bloqueantes, Apagados []ProjetoResumo }
-type ErroDeExclusaoBloqueada struct { Projetos []ProjetoResumo } // implementa error
+type ProjetoResumo struct{ ID uuid.UUID; Nome string }
+type ProjetoBloqueante struct {
+    ID uuid.UUID; Nome string
+    Padrao bool                // remédio: remover os membros (o padrão não se transfere)
+    TransferenciaPendente bool // ela já propôs; falta o outro aceitar
+}
+type PreviaDaExclusao struct {
+    Operador    bool
+    Bloqueantes []ProjetoBloqueante
+    Apagados    []ProjetoResumo
+}
+type ErroDeExclusaoBloqueada struct{ Projetos []ProjetoBloqueante } // Error() fixo, sem nomes
 var ErrContaDoOperador = errors.New("account: a conta do operador não se exclui pela API")
-func (s *Service) PreviaDaExclusao(ctx context.Context, userID uuid.UUID) (PreviaDaExclusao, error)
-func (s *Service) ExcluirConta(ctx context.Context, userID, familyID uuid.UUID,
-    senha, codigo string, ipHash []byte) (emailAntigo string, err error)
+
+type Exclusao struct{ contas *Service; cofre *crypto.Box; mailer AccountMailer }
+func NovaExclusao(contas *Service, cofre *crypto.Box, mailer AccountMailer) *Exclusao // nil em qualquer um: panic
+func (e *Exclusao) Previa(ctx context.Context, userID uuid.UUID) (PreviaDaExclusao, error)
+func (e *Exclusao) Excluir(ctx context.Context, userID, familyID uuid.UUID, senha, codigo string) error
+```
+- Erros de `Excluir`:
+  - `ErrSessionGone`;
+  - `ErrInvalidCredentials`;
+  - `ErroDeExclusaoBloqueada`;
+  - `ErrContaDoOperador`;
+  - `auth.ErrArgon2Busy` (via `verifyPassword`);
+  - o resto é erro interno.
+- Sem `ipHash`: o D3 grava a auditoria sem IP. Com `contas.totp == nil`, `Excluir` recusa como o `ChangePassword`.
+- Queries novas (`exclusao.sql`):
+```sql
+-- Os vínculos da pessoa, para a prévia e a exclusão da conta. Escopo do
+-- usuário: project_members_own_select e projects_member_select. Sem o filtro
+-- de suspensão do titular (ver MembershipRoleForAccountDeletion).
+-- name: ListMembershipsForAccountDeletion :many
+SELECT p.id, p.name, p.is_default,
+       (p.titular_id = m.user_id)::boolean AS is_titular,
+       (p.pending_titular_id IS NOT NULL)::boolean AS transfer_pending
+  FROM project_members m JOIN projects p ON p.id = m.project_id
+ WHERE m.user_id = sqlc.arg(user_id)
+ ORDER BY p.id;
+
+-- D4: os canais de e-mail que ela criou no projeto do escopo.
+-- name: ListEmailChannelsCreatedBy :many
+SELECT id, config_enc FROM notif_channels
+ WHERE project_id = sqlc.arg(project_id)::uuid AND user_id = sqlc.arg(user_id)::uuid AND kind = 'email';
+
+-- CAS da senha e a remoção numa linha só: 0 linhas = a senha mudou depois de
+-- verificada. users não tem RLS.
+-- name: DeleteUserAccount :execrows
+DELETE FROM users WHERE id = sqlc.arg(id) AND password_hash = sqlc.arg(password_hash);
 ```
 
-**Ordem do `ExcluirConta`** (espelha o `ChangePassword`):
+**`Previa`.** Roda numa `InAccountDeletionTx` só de leitura e sem travas:
+- `UserIsOperator` → `Operador`;
+- `ListMembershipsForAccountDeletion`;
+- para cada projeto de que é titular, `entrar` e depois `CountMembersBesidesTitular`:
+  - com algum membro, vai para `Bloqueantes`;
+  - sem membro, vai para `Apagados`;
+- as listas saem vazias, nunca nil.
+
+**Ordem do `Excluir`** (espelha o `ChangePassword`)
 
 *Antes da transação*
-1. `FamilyIsLive`.
-2. `PreviaDaExclusao`: se houver bloqueantes, `ErroDeExclusaoBloqueada` (B12).
-3. Lê o hash.
-4. `verifyPassword`.
+1. `contas.FamilyIsLive`. Morta → `ErrSessionGone`.
+2. `Previa` (B12, só leitura):
+   - `Operador` → `ErrContaDoOperador`;
+   - algum bloqueante → `ErroDeExclusaoBloqueada`.
+
+   Nenhum código de recuperação é gasto nesses casos.
+3. `contas.users.ByID` → hash. `auth.ErrNotFound` → `ErrSessionGone`.
+4. `verifyPassword`. Falso → `ErrInvalidCredentials`.
 5. `provarSegundoFator`.
 
-*Dentro da `InAccountDeletionTx`*
-1. `LockUserSessions`, `travarFamiliaViva`.
-2. Relê o hash e compara com o verificado; se mudou, `ErrInvalidCredentials`.
-3. `UserIsOperator` dá `ErrContaDoOperador`.
-4. `LockTitularProjects(user)`.
-5. Para cada projeto de que é titular: `entrar` + `LockProjectMembers` + contagem. Se houver bloqueantes, `ErroDeExclusaoBloqueada` (rollback).
-6. Para cada um: `entrar` + `DeleteProject`.
-7. Para cada vínculo em que não é titular: `entrar` + `LockProjectMembers` + canais (D4).
-8. `DeleteUserAccount`, que precisa afetar exatamente 1 linha.
-9. Auditoria `user.deleted` com `user_id` NULL e `entity_id` = id antigo (D3).
+*Dentro da `InAccountDeletionTx`* (laço de até 3 tentativas, só para `errRefazerExclusao`; na 3ª, `fmt.Errorf` com "a lista de projetos mudou durante a exclusão")
+1. `travarFamiliaViva`. Morta → `ErrSessionGone`.
+2. `UserIsOperator` → `ErrContaDoOperador` (a checagem que vale).
+3. `GetAccount` → e-mail (para o D4 e o D8).
+4. `ListMembershipsForAccountDeletion` → `travados`. `LockProjectMembers` de cada um, em ordem crescente.
+5. `LockTitularProjects(U)`.
+6. `ListMembershipsForAccountDeletion` de novo → `atual`. Algum id fora de `travados` → `errRefazerExclusao`.
+7. Para cada titular em `atual`: `entrar` + `CountMembersBesidesTitular`. Com algum bloqueante → `ErroDeExclusaoBloqueada` (rollback).
+8. Para cada titular em `atual`:
+   - `entrar`;
+   - `DeleteProject`. `n != 1` é defeito (a trava de membros impede o 6.2 de apagar em paralelo);
+   - auditoria `project.deleted` com `UserID: nil` e `entity_id` = projeto.
+9. Para cada vínculo **não** titular em `atual`:
+   - `entrar`;
+   - `ListEmailChannelsCreatedBy`;
+   - abrir cada um com `notify.DestinoExportavel(e.cofre, id, "email", sealed)`. Erro de selo → erro interno, porque apagar às cegas não serve;
+   - endereço com `strings.EqualFold(endereco, email)` → `DeleteChannel`;
+   - depois, `DisableEmailChannelsCreatedBy` desliga os que sobraram (D4 = B).
+10. `DeleteUserAccount(id, hash verificado no passo 3)`:
+    - 0 linhas → `ErrInvalidCredentials` (CAS; rollback de tudo);
+    - 23503 aqui é defeito (sobrou projeto dela).
+11. Auditoria `user.deleted`: `UserID: nil`, `Entity: "user"`, `EntityID: &userID`, `IpHash: nil` (D3).
 
-O e-mail de aviso (D8) sai no handler, depois do commit.
+*Depois do commit* (D8):
+- `enviarEmailDeConta(ctx, e.mailer, email, assunto, corpo, EntregaDeEmail{})`.
+- `Conta` = `uuid.Nil`: a conta já não existe, então só o teto global vale. Com conta, a reserva daria 23503.
+- Falha no enfileiramento só vai para o log. A exclusão já aconteceu.
 
-- [ ] **Passo 1 — testes que falham (integração):**
+Texto (`emailDeContaExcluida()` em `emails.go`; o dono pode revisar no D1):
+- Assunto: "Sua conta no StillOn foi excluída".
+- Corpo: "Olá,\n\nA sua conta no StillOn foi excluída agora, junto com os projetos que eram só seus. O pedido veio de uma sessão aberta com a sua senha.\n\nSe não foi você, alguém sabia a sua senha: troque-a nos outros serviços em que a usa.\n\nStillOn\n".
+
+**Gancho de teste** (`export_test.go`): `func (e *Exclusao) SetAntesDaTransacao(fn func())` roda entre o passo 5 de fora e a transação. É ele que permite trocar o hash (CAS) e montar a corrida do projeto novo.
+
+**5.3: conta apagada com e-mail na fila.**
+- Hoje `ReserveAccountEmailForUser` com o id de uma conta apagada dá 23503. O `liberar` loga "teto de e-mails de conta falhou" e descarta.
+- O caso: uma verificação de canal que ela pediu e ainda está na fila.
+- Correção: em `TetoDeEmailsDeConta.Reservar`, 23503 na reserva da conta vira `RecusaConta`, sem erro.
+
+- [ ] **Passo 1 — testes que falham** (`exclusao_test.go`, salvo indicação). Senhas com o verificador rápido (`SetPasswordVerifier`), como nos testes de troca de senha.
 
 | Teste | Afirma | Sabotagem |
 |---|---|---|
-| `TestExcluirContaApagaProjetosSoDela` | projetos, alvos e checks dela somem; a linha em `users` some; `InsertSignupUser` com o mesmo e-mail funciona (e-mail liberado) | pular o `DeleteProject` (o RESTRICT dá 23503) |
-| `TestExcluirContaBloqueiaTitularDeProjetoCompartilhado` | `errors.As(err, &ErroDeExclusaoBloqueada{})` com o projeto listado, mesmo havendo outro owner; nada é apagado | pular a contagem (o erro vira 23503, não o tipo) |
-| `TestExcluirContaDeMembroPreservaRecursosNoProjetoAlheio` | os recursos dela no projeto de A ficam com `user_id` NULL e o projeto de A continua | apagar os recursos por `user_id` |
-| `TestExcluirContaCorreComAceiteDeConvite` | o admin segura `stillon.members:<p>`; a exclusão bloqueia (`testdb.EsperarBloqueados`); o aceite de convite grava um membro; ao soltar, a exclusão devolve `ErroDeExclusaoBloqueada` e o projeto continua. Antes, confira que o aceite do 4.2 pega `LockProjectMembers`. | contar antes de travar |
-| `TestExcluirContaExigeSenhaE2FA` | senha errada dá `ErrInvalidCredentials`; com 2FA ligado e sem código, o erro do `ChangePassword`; um código de recuperação é aceito e fica consumido | não chamar `provarSegundoFator` |
-| `TestExcluirContaCASDaSenha` | o hash trocado entre a verificação e a transação dá `ErrInvalidCredentials` | não reler o hash |
-| `TestExcluirContaRecusaOperador` | `ErrContaDoOperador` | tirar a checagem |
-| `TestExcluirContaAnulaTransferenciaPendente` | `pending_titular_id` (4.3) que apontava para ela vira NULL | (prova de FK) |
-| `TestExcluirContaTrataCanaisDeEmailConformeD4` | segue a opção escolhida no D4 | inverter a regra |
-| `TestExcluirContaGravaAuditoriaSemDadoPessoal` | `user.deleted` com `entity_id` certo, sem e-mail e sem `ip_hash` (D3) | gravar o `ipHash` |
+| `TestExcluirContaApagaProjetosSoDela` | Setup: U com o Projeto padrão e "Solo", alvo com checks, heartbeat com eventos, canal com notificação pendente, página de status, convite pendente que ela mandou em "Solo". Depois de `Excluir` (nil): <br>• pelo `Admin`, 0 linhas em `projects WHERE titular_id = U`, nos recursos desses projetos e em `users WHERE id = U`; <br>• `contas.CreateUser(ctx, mesmoEmail, senha)` funciona (e-mail liberado). | pular o passo 8 (o `RESTRICT` dá 23503 no passo 10) |
+| `TestExcluirContaLimpaAsTabelasDaConta` | Setup: U com 2FA ligado (códigos de recuperação), duas sessões, uma prova de família, um `account_tokens` pendente, uma linha em `account_email_daily_by_user` (reserva com conta U), membro do projeto de A, e uma linha de `audit_log` com `ip_hash`. Depois: 0 linhas em `sessions`, `totp_recovery_codes`, `session_family_proofs`, `account_tokens`, `account_email_daily_by_user`, `project_members` com `user_id = U`; a linha antiga de auditoria fica com `user_id` NULL e o mesmo `ip_hash` (D3 = A). | (prova de FK: tirar o passo 10 faz todas falharem) |
+| `TestExcluirContaBloqueiaTitularDeProjetoCompartilhado` | "Equipe" de U com O (`owner`). `errors.As(err, &ErroDeExclusaoBloqueada{})`, com "Equipe" listado e `Padrao=false`; nada muda (projetos, `users`, sessões). O código de recuperação passado **não** é consumido (B12). | pular a contagem (o erro vira 23503) / checar o bloqueio só dentro da transação (o código é consumido) |
+| `TestExcluirContaBloqueiaPadraoComMembro` | X (`viewer`) no Projeto padrão de U: bloqueado com `Padrao=true`; `Previa` igual | `Padrao` fixo em false |
+| `TestExcluirContaComPropostaFeitaPorEla` | U titular de "Equipe" propôs a O (`pending_titular_id = O`): bloqueado com `TransferenciaPendente=true`. O aceita (`pgstore.Store.AcceptTransfer`); agora `Excluir` dá nil, "Equipe" continua com O titular e U fora | `TransferenciaPendente` fixo em false |
+| `TestExcluirContaAnulaPropostaFeitaAEla` | A titular de "Equipe" propôs a U (owner). `Excluir` dá nil; "Equipe" tem `pending_titular_id` NULL e `titular_id = A`, e o gatilho não recusou | (prova de FK e do gatilho da 00051) |
+| `TestExcluirContaNaoTravaComAceiteDeTransferencia` | Foco da ordem das travas. A titular de `p` propôs a U. O `Admin` segura `stillon.members:p`. `AcceptTransfer(U, p)` numa goroutine; `EsperarBloqueados(…, 1, …)`. `Excluir(U)` noutra; `EsperarBloqueados(…, 2, …)`. Solta. O aceite (primeiro da fila) devolve nil; a exclusão devolve `ErroDeExclusaoBloqueada` com `p` (relistou e viu U titular com A dentro). Nenhum erro tem SQLSTATE 40P01, e os dois voltam em menos de 5 s. | pegar `LockTitularProjects(U)` antes das travas de membros (a exclusão segura `projects:U`, o aceite quer essa trava segurando `members:p`: 40P01 em ~1 s) |
+| `TestExcluirContaCorreComAceiteDeConvite` | Foco 2. "Solo" de U com convite pendente para X. O `Admin` segura `members:Solo`. <br>• Subteste "aceite primeiro": `Invitations.Accept(X)` bloqueia (1), depois `Excluir(U)` bloqueia (2). Solta. O aceite dá nil; a exclusão dá `ErroDeExclusaoBloqueada`, e "Solo" continua com X. <br>• Subteste "exclusão primeiro": a ordem inversa. A exclusão dá nil; o aceite dá `tenancy.ErrInvitationInvalid`, e nada sobra. | contar com a `Previa` de fora (ou antes das travas) e não de novo no passo 7 (o "aceite primeiro" apaga "Solo" com X dentro) |
+| `TestExcluirContaRelistaSobAsTravas` | O `Admin` segura `members:<padrão de U>`; `Excluir(U)` bloqueia (o gancho `SetAntesDaTransacao` não interfere). Enquanto isso, `pgstore.Store.Create` cria "Nova" para U (pega só `projects:U`, livre). Solta. A exclusão dá nil, os dois projetos somem, e `users` também. | usar a lista do passo 4 no lugar da relistagem do passo 6 ("Nova" sobra e o passo 10 dá 23503) |
+| `TestExcluirContaDeMembroPreservaRecursosNoProjetoAlheio` | U `member` do projeto `p` de A cria ali alvo, heartbeat, canal Discord e página de status. Depois: as quatro linhas existem com `user_id` NULL e `project_id = p`; `p` continua; o Discord continua `enabled` | apagar por `user_id` no passo 9 |
+| `TestExcluirContaTrataCanaisDeEmailConformeD4` | Conta `ana@exemplo.com` cria no projeto de A um canal `Ana@Exemplo.com` (outra caixa) e outro `equipe@exemplo.com`, os dois verificados. Depois: o primeiro some (com as notificações e o `channel_health`, pela cascata); o segundo fica com `enabled=false` e `user_id` NULL | inverter a regra / comparar com `==` (o de caixa diferente fica) / pular o `DisableEmailChannelsCreatedBy` |
+| `TestExcluirContaExigeSenhaE2FA` | Senha errada → `ErrInvalidCredentials`. Com 2FA, código vazio → `ErrInvalidCredentials`. Com um código de recuperação → nil, e o código não existe mais (a linha some com a conta; confira que `Verify` foi chamado pelo erro do subteste anterior) | não chamar `provarSegundoFator` |
+| `TestExcluirContaCASDaSenha` | `SetAntesDaTransacao` troca o hash pelo `Admin`. `ErrInvalidCredentials`; nada é apagado; o mailer falso recebeu 0 avisos | `DeleteUserAccount` sem `AND password_hash` |
+| `TestExcluirContaFamiliaMortaNoMeio` | `SetAntesDaTransacao` revoga a família (`RevokeSession`). `ErrSessionGone`; nada é apagado | não chamar `travarFamiliaViva` dentro |
+| `TestExcluirContaRecusaOperador` | `testdb.Operador(t, U)`. `ErrContaDoOperador` antes de verificar a senha (com a senha errada, o erro continua `ErrContaDoOperador`); `Previa.Operador == true` | tirar a checagem de fora (o erro vira `ErrInvalidCredentials`) |
+| `TestExcluirContaGravaAuditoriaSemDadoPessoal` | Uma linha `user.deleted` com `user_id` NULL, `entity = 'user'`, `entity_id = U` e `ip_hash` NULL; uma `project.deleted` por projeto apagado, com `user_id` NULL; nenhuma linha traz o e-mail (`action`/`entity` não o contêm) | gravar `user.deleted` com `UserID: &userID` (23503 depois do passo 10) / `EntityID: nil` |
+| `TestExcluirContaEnviaAvisoDepoisDoCommit` | Mailer falso: sucesso dá 1 aviso ao e-mail antigo, com `EntregaDeEmail.Conta == uuid.Nil`; bloqueada dá 0 | enviar antes da transação (o caso do CAS acima vê 1) / `Conta: userID` |
+| `TestPreviaSeparaBloqueantesEApagados` | U com padrão (só), "Solo" e "Equipe" (com O): `Apagados` = padrão e "Solo" em ordem de id; `Bloqueantes` = "Equipe". Sem projetos compartilhados, `Bloqueantes` é `[]` e não nil | inverter as listas |
+| `TestTodaFKParaUsersTemDestinoDecidido` (`internal/storage/exclusao_fks_test.go`) | `pg_constraint` (`contype='f' AND confrelid='users'::regclass`) dá exatamente a tabela acima: `(tabela, coluna, confdeltype)`. São 14 linhas: <br>• `c` em `sessions`, `totp_recovery_codes`, `session_family_proofs`, `account_tokens`, `project_members`, `project_invitations` (2), `account_email_daily_by_user`; <br>• `n` em `audit_log`, `projects.pending_titular_id`, `targets`, `heartbeats`, `notif_channels`, `status_pages`; <br>• `r` em `projects.titular_id`. <br>Uma FK nova para `users` reprova até alguém decidir o destino dela. | tirar uma linha da lista esperada |
+| `TestReservarComContaApagadaRecusa` (`teto_emails_conta_test.go`) | `Reservar(ctx, idQueNaoExiste)` dá `RecusaConta`, sem erro; o global não muda | tirar a tradução do 23503 |
 
-- [ ] **Passo 2:** rodar `go test ./internal/account/ -run 'ExcluirConta|Previa'`. Esperado: FAIL.
+- [ ] **Passo 2:** `go test ./internal/account/ ./internal/storage/ -run 'ExcluirConta|Previa|FKParaUsers|ContaApagadaRecusa'`. Esperado: FAIL.
 - [ ] **Passo 3:** implementar.
 - [ ] **Passo 4:** `go build ./... && go vet ./... && make test`.
 - [ ] **Passo 5:** commit `feat(conta): exclusão de conta com prévia e bloqueio do titular`.
@@ -648,27 +832,86 @@ O e-mail de aviso (D8) sai no handler, depois do commit.
 #### Task 7: Rotas `GET /me/deletion-preview` e `DELETE /me` (esforço M)
 
 **Arquivos**
-- Criar: `internal/httpapi/exclusaohandlers.go`, `internal/httpapi/exclusao_integration_test.go`.
-- Alterar: `routes.go`, `apierr/errors.go` (`account_deletion_blocked`, `operator_account`), `api-falsa.ts`, `corposEstritos()`, `TestProtectedRoutesRequireAuthentication`.
+- Criar:
+  - `internal/httpapi/exclusaohandlers.go`;
+  - `internal/httpapi/exclusao_integration_test.go`.
+- Alterar:
+  - `internal/httpapi/routes.go` (campo `Deps.Exclusao`, rotas);
+  - `cmd/stillon/main.go` (`account.NovaExclusao(contas, box, mailerDeConta(enviador))`);
+  - `internal/apierr/errors.go`;
+  - `web/src/test/api-falsa.ts`.
+  - Contratos: `dto_estrito_internal_test.go`, `rotas_protegidas_test.go`, `recursos_sessao_viva_integration_test.go`, `provas_familia_integration_test.go`, `totp_limite_conta_integration_test.go`, `erro_forcado_sem_banco_test.go` (o `apiSemBanco` ganha `Exclusao`).
 
 **Interfaces**
-- Consome: `ExcluirConta`, `PreviaDaExclusao` (Task 6); `provasDaFamilia` (`reservar`, `errou`, `Succeed`); `apagarCookieDeRefresh`; o `AccountMailer` para o aviso (D8, sem bloquear a resposta).
-- Corpo estrito: `{password string, totp_code string}`.
+```go
+// Excluidor é a exclusão de conta: *account.Exclusao em produção. Obrigatório.
+type Excluidor interface {
+    Previa(ctx context.Context, userID uuid.UUID) (account.PreviaDaExclusao, error)
+    Excluir(ctx context.Context, userID, familyID uuid.UUID, senha, codigo string) error
+}
+```
+- `apierr`:
+  - `CodeAccountDeletionBlocked = "account_deletion_blocked"`: 409, "Transfira a titularidade ou remova os membros dos projetos compartilhados antes de excluir a conta.";
+  - `CodeOperatorAccount = "operator_account"`: 409, "A conta do operador não pode ser excluída pela API.";
+  - os dois entram também no `ERROS_DO_SERVIDOR`, com 409.
+- Rotas:
+  - `mux.Handle("GET /api/v1/me/deletion-preview", protegida(xh.Previa))`;
+  - `mux.Handle("DELETE /api/v1/me", autenticadaComLimite(xh.Excluir))`, a mesma instância `limiteConta` da troca de senha e do 2FA.
+- `GET /me/deletion-preview` → 200:
+```json
+{"operator": false,
+ "blocking_projects": [{"id": "…", "name": "…", "is_default": false, "transfer_pending": true}],
+ "projects_to_delete": [{"id": "…", "name": "…"}]}
+```
+  Arrays sempre presentes (`[]`).
+- `DELETE /me`, corpo estrito `{"password": string, "totp_code": string}` (`totp_code` opcional). Ordem do handler (molde de `ChangePassword`):
+  1. `decodeJSON`;
+  2. `provas.reservar` (nil → já respondeu);
+  3. `defer res.Release()`;
+  4. `svc.Excluir`.
+- Mapeamento das respostas:
+  - `ErrSessionGone` → 401 `unauthorized`;
+  - `ErrInvalidCredentials` → `provas.errou(…, CodeInvalidCredentials)`;
+  - `ErroDeExclusaoBloqueada` → 409 `account_deletion_blocked` (B11: sem a lista);
+  - `ErrContaDoOperador` → 409 `operator_account`;
+  - o resto → `erroInterno` (o mesmo caminho do `ChangePassword` para o `ErrArgon2Busy`);
+  - nil → `res.Succeed()`, `apagarCookieDeRefresh(w, secure)` e 204.
+- O 409 não conta prova: `Release` devolve a reserva.
 
-- [ ] **Passo 1 — testes que falham:**
+- [ ] **Passo 1 — testes que falham** (`exclusao_integration_test.go`, salvo indicação):
 
 | Teste | Afirma | Sabotagem |
 |---|---|---|
-| `TestExcluirContaPelaAPI` | 204; `Set-Cookie` de refresh com `Max-Age=0`; o **mesmo access token** em `GET /api/v1/me` dá 401 (o `viva` não acha a sessão) | não apagar o cookie |
-| `TestExcluirContaProvaErradaContaNaFamilia` | 4 senhas erradas dão 401 cada; a 5ª revoga a família e o refresh falha | não chamar `errou` |
-| `TestExcluirContaBloqueada409` | 409 `account_deletion_blocked`; a prévia lista o projeto em `blocking_projects` | mapear para 500 |
-| `TestPreviaDaExclusaoSeparaBloqueantesEApagados` | os dois arrays com `id` e `name` | inverter as listas |
-| `TestExcluirContaEnviaAvisoDepoisDoCommit` | o mailer falso recebe 1 aviso; com a exclusão bloqueada, recebe 0 (D8) | enviar antes do commit |
+| `TestExcluirContaPelaAPI` | 204; `Set-Cookie` de refresh com `Max-Age=0`; o **mesmo access token** em `GET /api/v1/me` dá 401 `unauthorized`; o refresh com o cookie antigo falha; o mailer falso da API recebeu o aviso | não apagar o cookie |
+| `TestExcluirContaBloqueada409` | "Equipe" com outro membro: 409 `account_deletion_blocked`, e o corpo não traz o nome do projeto; `GET /me/deletion-preview` lista "Equipe" em `blocking_projects`; o contador de provas da família continua em 0 | mapear para 500 / chamar `errou` |
+| `TestExcluirContaDoOperador409` | `operator_account` 409 | mapear para 500 |
+| `TestPreviaDaExclusaoPelaAPI` | os dois arrays com `id` e `name`, `is_default` e `transfer_pending`; sem projeto compartilhado, `"blocking_projects":[]` literal | `omitempty` nos arrays (vira ausente) |
+| caso "exclusão de conta" em `TestFifthWrongProofDropsTheFamily` (`provas_familia_integration_test.go`) | Foco 3: 4 senhas erradas dão 401 `invalid_credentials`; a 5ª derruba a família (401 `unauthorized`, `GET /sessions` recusa, `session.proof_limit` na auditoria). O helper `postEProva` passa a aceitar o método (`pedirEProva(metodo, rota, corpo)`) | não chamar `errou` |
+| `DELETE /api/v1/me` em `rotasDaConta` (`totp_limite_conta_integration_test.go`) | a rota divide o balde por conta com a troca de senha e o 2FA (`pedirComCorpo` ganha o método) | registrar com `protegida` (sem `limiteConta`) |
+| `TestProtectedRoutesRequireAuthentication` | `{GET, /api/v1/me/deletion-preview}` e `{DELETE, /api/v1/me}`: 401 `unauthorized` | — (a matriz) |
+| `TestProtectedMutationsPassThroughTheChain` | `{DELETE, /api/v1/me}` sem `X-Requested-With`: 403 | — |
+| `TestEveryResourceRouteRejectsRevokedFamily` | `{"GET /api/v1/me/deletion-preview", …, nil}` e `{"DELETE /api/v1/me", "/api/v1/me", map[string]string{"password": testPass}}`: 401; a conta continua (a matriz exige toda rota `/api/v1/` fora de `/auth/`) | — |
+| `corposEstritos()` | `"ExclusaoHandlers.Excluir": {handler: (&ExclusaoHandlers{}).Excluir, valido: `{"password":"x","totp_code":""}`}` | — |
+| `TestBancoForaNaoVazaNadaEmNenhumaRota` | `corpos["DELETE /api/v1/me"]` com o canário na senha e no código; 500 `internal_error` sem o canário | — |
 
-- [ ] **Passo 2:** rodar `go test ./internal/httpapi/ -run 'ExcluirConta|PreviaDaExclusao|ProtectedRoutes|TodoHandlerComCorpo'`. Esperado: FAIL.
-- [ ] **Passo 3:** implementar.
-- [ ] **Passo 4:** `go build ./... && go vet ./... && make test`.
+- [ ] **Passo 2:** `go test ./internal/httpapi/ -run 'ExcluirConta|PreviaDaExclusao|FifthWrongProof|ProtectedRoutes|ProtectedMutations|RejectsRevokedFamily|Estrito|BancoFora|LimiteConta'`. Esperado: FAIL.
+- [ ] **Passo 3:** implementar; os códigos novos em `apierr` e no `ERROS_DO_SERVIDOR`.
+- [ ] **Passo 4:** `go build ./... && go vet ./... && make test` e `cd web && npm test -- --run api-falsa` (a paridade dos códigos).
 - [ ] **Passo 5:** commit `feat(api): rotas da exclusão de conta`.
+
+**Entrega ao 6.5 (painel):**
+- A prévia não carrega a exportação: o diálogo de exclusão mostra antes o botão "Exportar meus dados" (`GET /me/export`, 6.4). A prévia de verdade só existe enquanto a conta existe.
+- O texto do bloqueio muda conforme a flag:
+  - `is_default`: "remova os membros";
+  - `transfer_pending`: "aguardando o aceite de …";
+  - nenhuma: "transfira a titularidade".
+- O zod ganha o schema da prévia.
+
+**Fica para depois:**
+- `stillon user delete` (a CLI do operador).
+- Lista dos projetos de que ela sai (não titular) na prévia.
+- O e-mail de aviso com o texto final do D1.
+- A criação de recurso que chega durante a exclusão e recebe `pgx.ErrNoRows`/23503 vira 500 (o mesmo risco aceito no 6.2).
 
 ### Sub-PR 6.4 — Exportar
 
