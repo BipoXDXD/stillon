@@ -26,6 +26,8 @@ var (
 	ErrNoProject = errors.New("transação de projeto sem projeto")
 	ErrNoToken   = errors.New("transação sem hash de token")
 	ErrNoSlug    = errors.New("transação pública sem slug")
+	// ErrNoAttempt: a prova dupla do callback do Discord não acha tentativa.
+	ErrNoAttempt = errors.New("callback do Discord sem tentativa da prova")
 )
 
 // InUserTx roda fn numa transação em que a RLS só enxerga as linhas de userID.
@@ -201,6 +203,55 @@ func InPingTx(ctx context.Context, b Beginner, tokenHash []byte, fn func(*db.Que
 		return ErrNoToken
 	}
 	return inTx(ctx, b, `SELECT set_config('app.ping_token_hash', $1, true)`, hex.EncodeToString(tokenHash), fn)
+}
+
+// InDiscordCallbackTx roda fn no escopo do callback do OAuth do Discord, que
+// chega sem sessão. Liga os hashes do state e do cookie de ponte (a política
+// do callback só deixa LER a tentativa em que os dois batem), acha o dono da
+// tentativa e só então liga o escopo dele: a reserva e o resto de fn passam
+// pelas políticas do dono. Sem tentativa, ErrNoAttempt, e fn não roda. É o
+// único lugar do código que liga app.discord_state_hash e
+// app.discord_browser_hash.
+func InDiscordCallbackTx(ctx context.Context, b Beginner, stateHash, browserHash []byte,
+	fn func(q *db.Queries, owner uuid.UUID) error) error {
+	if len(stateHash) != sha256.Size || len(browserHash) != sha256.Size {
+		return ErrNoToken
+	}
+	tx, err := b.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transação: %w", err)
+	}
+	defer tx.Rollback(ctx) // no-op depois de Commit
+
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.discord_state_hash', $1, true), set_config('app.discord_browser_hash', $2, true)`,
+		hex.EncodeToString(stateHash), hex.EncodeToString(browserHash)); err != nil {
+		return fmt.Errorf("definir escopo da RLS: %w", err)
+	}
+	q := db.New(tx)
+	owner, err := q.DiscordAttemptOwnerByHashes(ctx, db.DiscordAttemptOwnerByHashesParams{
+		StateHash: stateHash, BrowserHash: browserHash,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNoAttempt
+	}
+	if err != nil {
+		return fmt.Errorf("achar a tentativa: %w", err)
+	}
+	if err := q.ScopeToUser(ctx, owner); err != nil {
+		return fmt.Errorf("definir escopo da RLS: %w", err)
+	}
+	if err := fn(q, owner); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// InDiscordWorkerTx roda fn no escopo do worker do Discord: lê, concilia e
+// apaga vínculos de todas as contas, e lê e apaga tentativas, mas não cria
+// nada (políticas discord_*_worker_*). É o único lugar do código que liga
+// esse escopo.
+func InDiscordWorkerTx(ctx context.Context, b Beginner, fn func(*db.Queries) error) error {
+	return inTx(ctx, b, `SELECT set_config('app.scope', $1, true)`, "discord_worker", fn)
 }
 
 // InPublicTx roda fn no escopo público da status page (GET /p/{slug}): a
