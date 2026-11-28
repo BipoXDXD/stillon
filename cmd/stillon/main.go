@@ -278,6 +278,12 @@ func run(ctx context.Context, cfg *config.Config) error {
 			// forgot dão 404; a confirmação e a redefinição seguem no ar.
 			CadastroPublico: httpapi.ConfigCadastro{Habilitado: cfg.SignupEnabled(), SiteKey: cfg.TurnstileSiteKey},
 		}
+		// O worker da vinculação Discord acompanha a API: concilia o cargo e
+		// limpa as tentativas vencidas. Desligada, as linhas ficam paradas.
+		if cfg.DiscordEnabled() {
+			worker := discordlink.NewWorker(pool, discordAPI, clk)
+			g.Go(func() error { return worker.Run(gctx) })
+		}
 		apiParou := servir(gctx, g, httpapi.NewServer(cfg, httpapi.Routes(gctx, cfg, deps)), "api", cfg.ShutdownGrace)
 		if enviador != nil {
 			rodarFilaDeConta(gctx, g, enviador, apiParou, cfg.ShutdownGrace)

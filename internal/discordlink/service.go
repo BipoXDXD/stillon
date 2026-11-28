@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"net/url"
 	"time"
@@ -26,9 +25,6 @@ const (
 	bytesAleatorios = 32
 	tamanhoDoValor  = 43
 )
-
-// errAindaNaoImplementado marca Check e Unlink, que chegam com o worker.
-var errAindaNaoImplementado = errors.New("discordlink: operação ainda não implementada")
 
 // LinkService vincula uma identidade do Discord à sessão autenticada. Com
 // Options.Enabled falso, nenhum método além de HasLink toca o banco ou a API.
@@ -67,7 +63,7 @@ func (s *LinkService) Get(ctx context.Context, p Principal) (Status, error) {
 		st.State = estadoDaLinha(l)
 		st.DisplayName = l.DisplayName
 		st.ConfirmedAt = l.ConfirmedAt
-		st.RetryAt = l.NextAttemptAt
+		st.RetryAt = retryAtDaLinha(l)
 	}
 	return st, nil
 }
@@ -82,11 +78,11 @@ func estadoDaLinha(l linha) State {
 		return StateRemovalPending
 	}
 	switch l.Observed {
-	case "awaiting_member":
+	case observadoAguardandoMembro:
 		return StateAwaitingMember
-	case "awaiting_screening":
+	case observadoAguardandoTriagem:
 		return StateAwaitingScreening
-	case "present":
+	case observadoPresente:
 		return StateConfirmed
 	default:
 		return StateRolePending
@@ -156,20 +152,31 @@ func (s *LinkService) Complete(ctx context.Context, c Callback) error {
 		crypto.HashIP(s.ipKey, c.Meta.IP), s.clk.Now())
 }
 
-// Check reconfere a participação no servidor.
-func (s *LinkService) Check(_ context.Context, _ Principal) (Status, error) {
+// Check é Verificar participação: agenda a reconferência quando o vínculo
+// não tem trabalho ativo, ou retoma o pausado depois de 15 min da pausa e do
+// prazo guardado. Trabalho ativo não muda, e sem vínculo nada acontece. A
+// leitura do membro é do worker; Check devolve o estado atual.
+func (s *LinkService) Check(ctx context.Context, p Principal) (Status, error) {
 	if !s.opts.Enabled {
 		return Status{}, ErrUnavailable
 	}
-	return Status{}, errAindaNaoImplementado
+	if err := s.store.verificar(ctx, p.UserID, s.clk.Now()); err != nil {
+		return Status{}, err
+	}
+	return s.Get(ctx, p)
 }
 
-// Unlink pede a remoção do vínculo e do cargo.
-func (s *LinkService) Unlink(_ context.Context, _ Principal) (Status, error) {
+// Unlink pede a remoção do vínculo e do cargo: desired=absent, tentativas
+// abertas canceladas e auditoria, numa transação. O worker retira o cargo e
+// apaga a linha. Repetir, ou não ter vínculo, é sucesso sem efeito.
+func (s *LinkService) Unlink(ctx context.Context, p Principal) (Status, error) {
 	if !s.opts.Enabled {
 		return Status{}, ErrUnavailable
 	}
-	return Status{}, errAindaNaoImplementado
+	if err := s.store.desvincular(ctx, p.UserID, crypto.HashIP(s.ipKey, p.Meta.IP), s.clk.Now()); err != nil {
+		return Status{}, err
+	}
+	return s.Get(ctx, p)
 }
 
 // HasLink diz se a conta tem vínculo em qualquer estado. Lê o banco mesmo com

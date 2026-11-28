@@ -56,6 +56,19 @@ func (q *Queries) DiscordAttemptCancelOpenForUser(ctx context.Context, arg Disco
 	return result.RowsAffected(), nil
 }
 
+const discordAttemptDeleteExpired = `-- name: DiscordAttemptDeleteExpired :execrows
+DELETE FROM discord_oauth_attempts WHERE expires_at < $1::timestamptz
+`
+
+// Limpeza das tentativas, consumidas ou não, vencidas antes do corte.
+func (q *Queries) DiscordAttemptDeleteExpired(ctx context.Context, cutoff time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, discordAttemptDeleteExpired, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const discordAttemptExpireOpenForFamily = `-- name: DiscordAttemptExpireOpenForFamily :execrows
 UPDATE discord_oauth_attempts SET expires_at = $1::timestamptz
  WHERE user_id = $2 AND family_id = $3
@@ -248,10 +261,131 @@ func (q *Queries) DiscordLinkByUser(ctx context.Context, userID uuid.UUID) (Disc
 	return i, err
 }
 
+const discordLinkCheck = `-- name: DiscordLinkCheck :execrows
+UPDATE discord_links
+   SET next_attempt_at = $1::timestamptz,
+       attempts = CASE WHEN paused_at IS NULL THEN attempts ELSE 0 END,
+       paused_at = NULL,
+       updated_at = $1::timestamptz
+ WHERE user_id = $2
+   AND ((paused_at IS NULL AND next_attempt_at IS NULL)
+        OR (paused_at IS NOT NULL
+            AND paused_at + interval '15 minutes' <= $1::timestamptz
+            AND COALESCE(next_attempt_at, $1::timestamptz) <= $1::timestamptz))
+`
+
+type DiscordLinkCheckParams struct {
+	Now    time.Time
+	UserID uuid.UUID
+}
+
+// Verificar participação (escopo do dono). Só agenda o que não tem trabalho:
+// uma linha sem prazo e sem pausa vai para agora; uma pausada só retoma
+// depois de 15 min da pausa e do prazo guardado, com orçamento novo. Trabalho
+// ativo não muda: o clique não antecipa backoff nem Retry-After.
+func (q *Queries) DiscordLinkCheck(ctx context.Context, arg DiscordLinkCheckParams) (int64, error) {
+	result, err := q.db.Exec(ctx, discordLinkCheck, arg.Now, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const discordLinkConfirm = `-- name: DiscordLinkConfirm :execrows
+UPDATE discord_links
+   SET observed = 'present', confirmed_at = $1::timestamptz, next_attempt_at = NULL,
+       attempts = 0, last_failure = NULL, updated_at = $1::timestamptz
+ WHERE id = $2 AND desired = 'present'
+`
+
+type DiscordLinkConfirmParams struct {
+	Now time.Time
+	ID  uuid.UUID
+}
+
+// Cargo confirmado pela releitura: zera a agenda, o contador e o erro.
+func (q *Queries) DiscordLinkConfirm(ctx context.Context, arg DiscordLinkConfirmParams) (int64, error) {
+	result, err := q.db.Exec(ctx, discordLinkConfirm, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const discordLinkDeleteRemoved = `-- name: DiscordLinkDeleteRemoved :execrows
+DELETE FROM discord_links WHERE id = $1 AND desired = 'absent'
+`
+
+// A remoção confirmada apaga a linha; só a de desired absent.
+func (q *Queries) DiscordLinkDeleteRemoved(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, discordLinkDeleteRemoved, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const discordLinkDue = `-- name: DiscordLinkDue :many
+SELECT id, user_id, discord_id, guild_id, role_id, desired, observed, attempts
+  FROM discord_links
+ WHERE next_attempt_at <= $1::timestamptz AND paused_at IS NULL
+ ORDER BY next_attempt_at, id
+ LIMIT $2
+`
+
+type DiscordLinkDueParams struct {
+	Now     time.Time
+	MaxRows int32
+}
+
+type DiscordLinkDueRow struct {
+	ID        uuid.UUID
+	UserID    uuid.UUID
+	DiscordID string
+	GuildID   string
+	RoleID    string
+	Desired   string
+	Observed  string
+	Attempts  int32
+}
+
+// Worker (storage.InDiscordWorkerTx). O lote: vencidas e não pausadas, na
+// ordem do prazo. Sem índice de fila: a tabela tem uma linha por conta
+// vinculada, e as rodadas não se sobrepõem.
+func (q *Queries) DiscordLinkDue(ctx context.Context, arg DiscordLinkDueParams) ([]DiscordLinkDueRow, error) {
+	rows, err := q.db.Query(ctx, discordLinkDue, arg.Now, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DiscordLinkDueRow
+	for rows.Next() {
+		var i DiscordLinkDueRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.DiscordID,
+			&i.GuildID,
+			&i.RoleID,
+			&i.Desired,
+			&i.Observed,
+			&i.Attempts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const discordLinkInsert = `-- name: DiscordLinkInsert :execrows
-INSERT INTO discord_links (id, discord_id, user_id, display_name, guild_id, role_id, desired, created_at, updated_at)
+INSERT INTO discord_links (id, discord_id, user_id, display_name, guild_id, role_id, desired, next_attempt_at,
+                           created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5,
-        $6, $7, $8, $9)
+        $6, $7, $8::timestamptz, $8, $9)
 ON CONFLICT DO NOTHING
 `
 
@@ -270,6 +404,8 @@ type DiscordLinkInsertParams struct {
 // Sem alvo no ON CONFLICT: DO UPDATE sob RLS vira erro de política quando a
 // linha em conflito é de outra conta (invisível), e DO NOTHING devolve zero
 // linhas tanto para o DiscordID alheio quanto para o segundo vínculo da conta.
+// O vínculo nasce agendado para agora: o worker concede o cargo na rodada
+// seguinte, sem esperar um clique em Verificar participação.
 func (q *Queries) DiscordLinkInsert(ctx context.Context, arg DiscordLinkInsertParams) (int64, error) {
 	result, err := q.db.Exec(ctx, discordLinkInsert,
 		arg.ID,
@@ -286,4 +422,93 @@ func (q *Queries) DiscordLinkInsert(ctx context.Context, arg DiscordLinkInsertPa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const discordLinkMarkAwaiting = `-- name: DiscordLinkMarkAwaiting :execrows
+UPDATE discord_links
+   SET observed = $1, next_attempt_at = NULL, attempts = 0, last_failure = NULL,
+       updated_at = $2::timestamptz
+ WHERE id = $3 AND desired = $4
+`
+
+type DiscordLinkMarkAwaitingParams struct {
+	Observed string
+	Now      time.Time
+	ID       uuid.UUID
+	Desired  string
+}
+
+// O membro fora do servidor ou na triagem: nada agendado até a próxima
+// verificação explícita. confirmed_at fica com a última confirmação. Toda
+// gravação do worker é condicional ao desired lido: um desvínculo durante a
+// chamada faz a escrita afetar 0 linhas.
+func (q *Queries) DiscordLinkMarkAwaiting(ctx context.Context, arg DiscordLinkMarkAwaitingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, discordLinkMarkAwaiting,
+		arg.Observed,
+		arg.Now,
+		arg.ID,
+		arg.Desired,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const discordLinkRecordFailure = `-- name: DiscordLinkRecordFailure :execrows
+UPDATE discord_links
+   SET attempts = $1, next_attempt_at = $2::timestamptz,
+       last_failure = $3, paused_at = $4::timestamptz,
+       updated_at = $5::timestamptz
+ WHERE id = $6 AND desired = $7
+`
+
+type DiscordLinkRecordFailureParams struct {
+	Attempts      int32
+	NextAttemptAt time.Time
+	LastFailure   *string
+	PausedAt      *time.Time
+	Now           time.Time
+	ID            uuid.UUID
+	Desired       string
+}
+
+func (q *Queries) DiscordLinkRecordFailure(ctx context.Context, arg DiscordLinkRecordFailureParams) (int64, error) {
+	result, err := q.db.Exec(ctx, discordLinkRecordFailure,
+		arg.Attempts,
+		arg.NextAttemptAt,
+		arg.LastFailure,
+		arg.PausedAt,
+		arg.Now,
+		arg.ID,
+		arg.Desired,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const discordLinkUnlink = `-- name: DiscordLinkUnlink :one
+UPDATE discord_links
+   SET desired = 'absent', paused_at = NULL, attempts = 0,
+       next_attempt_at = GREATEST(next_attempt_at, $1::timestamptz),
+       updated_at = $1::timestamptz
+ WHERE user_id = $2 AND desired = 'present'
+RETURNING id
+`
+
+type DiscordLinkUnlinkParams struct {
+	Now    time.Time
+	UserID uuid.UUID
+}
+
+// Desvincular (escopo do dono): absent, sem pausa nem contador, e a remoção
+// agendada sem antecipar um prazo já informado (GREATEST ignora o NULL).
+// Repetir não acha linha present e não muda nada.
+func (q *Queries) DiscordLinkUnlink(ctx context.Context, arg DiscordLinkUnlinkParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, discordLinkUnlink, arg.Now, arg.UserID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
