@@ -95,7 +95,7 @@ type DiscordAttemptInsertParams struct {
 	CreatedAt   time.Time
 }
 
-// Vinculação com o Discord (00055). As tentativas de OAuth rodam no escopo do
+// Vinculação com o Discord (00057). As tentativas de OAuth rodam no escopo do
 // dono (storage.InUserTx) ou no do callback (storage.InDiscordCallbackTx, que
 // acha o dono pela prova dupla e liga o escopo dele). Toda query que parte de
 // um usuário filtra também por user_id: o WHERE e a RLS são duas barreiras.
