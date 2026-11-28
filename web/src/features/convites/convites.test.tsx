@@ -157,6 +157,11 @@ describe('tela de aceite', () => {
     expect(main).toHaveTextContent('Peça um convite novo a quem convidou você. Cada convite vale por 7 dias e funciona uma vez.')
     expect(within(main).getByRole('link', { name: 'Ir para o painel' })).toHaveAttribute('href', '/')
     expect(within(main).queryByRole('button', { name: 'Aceitar convite' })).not.toBeInTheDocument()
+    // O token morto sai: voltar ao aceite na mesma aba não mostra o "pronto".
+    expect(sessionStorage.getItem(CHAVE_DO_CONVITE)).toBeNull()
+    cleanup()
+    await renderizarPainel('/invite/accept')
+    expect(await screen.findByRole('heading', { name: 'Convite indisponível', level: 1 })).toBeInTheDocument()
   })
 
   it('invitation_other_account mostra a tela de outra conta, e o Sair leva ao login com o token guardado', async () => {

@@ -40,7 +40,11 @@ export function PaginaAceitarConvite() {
       try {
         projeto = await api.aceitarConvite(t)
       } catch (e) {
-        if (e instanceof ApiError && e.code === 'token_invalid') setTela('indisponivel')
+        if (e instanceof ApiError && e.code === 'token_invalid') {
+          // O token morto não volta a mostrar "Aceitar convite" nesta aba.
+          esquecerConvite()
+          setTela('indisponivel')
+        }
         else if (e instanceof ApiError && e.code === 'invitation_other_account') setTela('outra-conta')
         else setErro(mensagemDe(e))
         return

@@ -7,17 +7,16 @@ import { useLocation, useNavigate } from 'react-router'
 export const CHAVE_DO_CONVITE = 'stillon.convite'
 
 // Sem sessionStorage (modo privado estrito, cota cheia, storage bloqueado), o
-// token fica só aqui: vale até a página recarregar, e a tela avisa.
+// token fica só aqui: vale até a página recarregar, e a tela avisa. É só a
+// reserva: com o storage funcionando, ela fica vazia, e quem lê é o storage.
 let naMemoria: string | null = null
-let soNaMemoria = false
 
 export function guardarConvite(token: string) {
-  naMemoria = token
   try {
     sessionStorage.setItem(CHAVE_DO_CONVITE, token)
-    soNaMemoria = false
+    naMemoria = null
   } catch {
-    soNaMemoria = true
+    naMemoria = token
   }
 }
 
@@ -32,12 +31,11 @@ export function lerConvite(): string | null {
 
 // O token só na memória: recarregar a página o perde.
 export function conviteSoNaMemoria(): boolean {
-  return soNaMemoria && naMemoria !== null
+  return naMemoria !== null
 }
 
 export function esquecerConvite() {
   naMemoria = null
-  soNaMemoria = false
   try {
     sessionStorage.removeItem(CHAVE_DO_CONVITE)
   } catch {

@@ -28,7 +28,7 @@ export function PaginaMembros() {
   const { nome, papel } = useProjeto()
   const membros = useMembros()
   return (
-    <div className="space-y-10">
+    <div className="space-y-8">
       <header className="space-y-1">
         <Titulo aba="Equipe e projeto">Equipe e projeto</Titulo>
         <p className="text-suave">{nome}</p>
