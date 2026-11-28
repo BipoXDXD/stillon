@@ -10,6 +10,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/account"
 	"github.com/BipoXDXD/stillon/internal/apierr"
 	"github.com/BipoXDXD/stillon/internal/auth"
+	"github.com/BipoXDXD/stillon/internal/discordlink"
 	"github.com/BipoXDXD/stillon/internal/httpapi/middleware"
 )
 
@@ -20,14 +21,17 @@ type Excluidor interface {
 }
 
 // ExclusaoHandlers serve GET /api/v1/me/deletion-preview e DELETE /api/v1/me.
+// discord responde se a conta tem vínculo Discord; lê o banco mesmo com a
+// função desligada.
 type ExclusaoHandlers struct {
 	svc          Excluidor
+	discord      *discordlink.LinkService
 	secureCookie bool
 	provas       *provasDaFamilia
 }
 
-func NewExclusaoHandlers(svc Excluidor, secureCookie bool, provas *provasDaFamilia) *ExclusaoHandlers {
-	return &ExclusaoHandlers{svc: svc, secureCookie: secureCookie, provas: provas}
+func NewExclusaoHandlers(svc Excluidor, discord *discordlink.LinkService, secureCookie bool, provas *provasDaFamilia) *ExclusaoHandlers {
+	return &ExclusaoHandlers{svc: svc, discord: discord, secureCookie: secureCookie, provas: provas}
 }
 
 type projetoBloqueanteResponse struct {
@@ -96,6 +100,11 @@ func (h *ExclusaoHandlers) Previa(w http.ResponseWriter, r *http.Request) {
 // bloqueio (titular de projeto compartilhado) e a conta do operador são 409 e
 // não contam prova: o Release devolve a reserva. O 409 do bloqueio não traz a
 // lista; o painel a lê na prévia.
+//
+// O vínculo Discord (vivo ou com a remoção pendente) é 409
+// discord_link_active ANTES da reserva: não gasta senha, código nem
+// contador. O vínculo criado depois dessa pergunta bate na FK dentro da
+// transação e volta como ErrVinculoDiscordAtivo, o mesmo 409.
 func (h *ExclusaoHandlers) Excluir(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.UserID(r.Context())
 	familyID, okF := middleware.FamilyID(r.Context())
@@ -107,13 +116,22 @@ func (h *ExclusaoHandlers) Excluir(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	vinculado, err := h.discord.HasLink(r.Context(), userID)
+	if err != nil {
+		erroInterno(w, r, "excluir conta: ler o vínculo Discord", err)
+		return
+	}
+	if vinculado {
+		apierr.WriteError(w, r, apierr.CodeDiscordLinkActive)
+		return
+	}
 	res := h.provas.reservar(w, r, userID, familyID)
 	if res == nil {
 		return
 	}
 	defer res.Release()
 
-	err := h.svc.Excluir(r.Context(), userID, familyID, req.Password, req.TOTPCode)
+	err = h.svc.Excluir(r.Context(), userID, familyID, req.Password, req.TOTPCode)
 	var bloqueada account.ErroDeExclusaoBloqueada
 	switch {
 	case errors.Is(err, account.ErrSessionGone):
@@ -124,6 +142,8 @@ func (h *ExclusaoHandlers) Excluir(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteError(w, r, apierr.CodeAccountDeletionBlocked)
 	case errors.Is(err, account.ErrContaDoOperador):
 		apierr.WriteError(w, r, apierr.CodeOperatorAccount)
+	case errors.Is(err, account.ErrVinculoDiscordAtivo):
+		apierr.WriteError(w, r, apierr.CodeDiscordLinkActive)
 	case errors.Is(err, auth.ErrArgon2Busy):
 		argon2Ocupado(w, r, "excluir conta")
 	case err != nil:

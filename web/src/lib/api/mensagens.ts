@@ -32,6 +32,9 @@ const porCodigo: Record<string, string> = {
   // A exclusão de conta (PR 6.3).
   account_deletion_blocked: 'Transfira a titularidade ou remova os membros dos projetos compartilhados antes de excluir a conta.',
   operator_account: 'A conta do operador não pode ser excluída pela API.',
+  // A vinculação com o Discord.
+  discord_already_linked: 'Esta conta já está vinculada a uma conta do Discord.',
+  discord_link_active: 'Desvincule a conta do Discord e aguarde a remoção antes de excluir a conta.',
   channel_not_pending: 'O canal não está mais aguardando verificação.',
   delivery_failed: 'Não conseguimos entregar a mensagem de teste. Confira o endereço.',
   status_page_exists: 'Este projeto já tem uma status page.',

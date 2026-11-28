@@ -14,6 +14,7 @@ import (
 
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/config"
+	"github.com/BipoXDXD/stillon/internal/discordlink"
 	"github.com/BipoXDXD/stillon/internal/httpapi"
 	"github.com/BipoXDXD/stillon/internal/httpapi/middleware"
 	"github.com/BipoXDXD/stillon/internal/notify"
@@ -94,6 +95,12 @@ var rotasLimitadas = []rotaLimitada{
 		fixos: map[string]string{"X-Requested-With": "stillon"}, rajada: 5,
 		dentro: http.StatusUnauthorized, umaFicha: 3 * time.Second, retryAfter: "3",
 	},
+	// A vinculação sai desligada na bancada: o callback responde 303 de dentro
+	// do limite, sem tocar no banco.
+	{
+		nome: "callback do Discord", metodo: http.MethodGet, caminho: "/api/v1/oauth/discord/callback?state=s&code=c",
+		rajada: 10, dentro: http.StatusSeeOther, umaFicha: 3 * time.Second, retryAfter: "3",
+	},
 }
 
 // bancada são as rotas registradas de verdade, com o relógio parado: nenhuma
@@ -130,6 +137,8 @@ func novaBancada(t *testing.T, ajustar func(*config.Config)) *bancada {
 		LimitesIP:  middleware.NovosOrcamentosEmMemoria(ctx, clk),
 		Exportacao: exportadorSemBanco{},
 		Exclusao:   excluidorSemBanco{},
+		// Desligada: o callback responde 303 sem tocar no banco.
+		Discord: discordlink.NewService(nil, discordlink.Options{}, nil, clk, cfg.IPHashKey),
 	}
 	return &bancada{rotas: httpapi.Routes(ctx, cfg, deps), clk: clk}
 }

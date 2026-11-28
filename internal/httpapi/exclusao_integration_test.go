@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -295,4 +296,44 @@ func TestPreviaDaExclusaoPelaAPI(t *testing.T) {
 			t.Errorf("projects_to_delete = %+v, queria só Solo", p.ProjectsToDelete)
 		}
 	})
+}
+
+// Com vínculo Discord vivo (present) ou com a remoção do cargo pendente
+// (absent), DELETE /me é 409 discord_link_active ANTES da prova: o contador
+// da família não muda, o código de recuperação não é gasto e nada é apagado.
+// Sabotagem: perguntar HasLink depois da senha e do segundo fator (o 409 sai
+// pela FK, mas o código de recuperação já foi consumido).
+func TestExcluirContaComVinculoDiscordDa409(t *testing.T) {
+	for _, desired := range []string{"present", "absent"} {
+		t.Run(desired, func(t *testing.T) {
+			a := newAPI(t)
+			token, _, familia := familiaComRefresh(t, a)
+			ligarPelaSessao(t, a, token)
+			solo := testdb.NovoProjeto(t, a.userID, "Solo")
+			vincularPorFora(t, a, a.userID, "123456789012345678", "Dono no Discord")
+			if _, err := testdb.Admin(t).Exec(context.Background(),
+				`UPDATE discord_links SET desired = $2 WHERE user_id = $1`, a.userID, desired); err != nil {
+				t.Fatal(err)
+			}
+			codigos := contarComoAdmin(t, `SELECT count(*) FROM totp_recovery_codes WHERE user_id = $1`, a.userID)
+
+			resp, corpo := excluirConta(t, a, http.DefaultClient, token,
+				map[string]string{"password": testPass, "totp_code": a.recuperacao[0]})
+			if codigo := codigoDoCorpoBruto(t, corpo); resp.StatusCode != http.StatusConflict || codigo != "discord_link_active" {
+				t.Fatalf("DELETE /me com vínculo %s: %d %s, queria 409 discord_link_active", desired, resp.StatusCode, corpo)
+			}
+			if n := provasDaFamiliaNoBanco(t, familia); n != 0 {
+				t.Errorf("o 409 contou %d provas na família, queria 0", n)
+			}
+			if n := contarComoAdmin(t, `SELECT count(*) FROM totp_recovery_codes WHERE user_id = $1`, a.userID); n != codigos {
+				t.Errorf("códigos de recuperação: %d, eram %d: o 409 gastou a prova", n, codigos)
+			}
+			if contarComoAdmin(t, `SELECT count(*) FROM users WHERE id = $1`, a.userID) != 1 {
+				t.Error("a conta sumiu com o vínculo Discord")
+			}
+			if contarComoAdmin(t, `SELECT count(*) FROM projects WHERE id = $1`, solo) != 1 {
+				t.Error("o projeto só dela sumiu com o vínculo Discord")
+			}
+		})
+	}
 }

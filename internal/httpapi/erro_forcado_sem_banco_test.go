@@ -25,6 +25,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/config"
 	"github.com/BipoXDXD/stillon/internal/crypto"
+	"github.com/BipoXDXD/stillon/internal/discordlink"
 	"github.com/BipoXDXD/stillon/internal/exportacao"
 	"github.com/BipoXDXD/stillon/internal/heartbeat"
 	"github.com/BipoXDXD/stillon/internal/httpapi"
@@ -101,6 +102,7 @@ func apiSemBanco(t *testing.T) (*httptest.Server, *clock.Fake) {
 		LimitesIP:  storage.NewOrcamentosPorIP(pool, clk),
 		Exportacao: exportacao.Novo(pool, box, clk),
 		Exclusao:   account.NovaExclusao(contas, box, &mailerDeContaFalso{}),
+		Discord:    discordlink.NewService(pool, discordlink.Options{}, nil, clk, cfg.IPHashKey),
 	}))
 	t.Cleanup(srv.Close)
 	return srv, clk

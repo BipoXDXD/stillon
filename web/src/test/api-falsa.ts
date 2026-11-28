@@ -107,6 +107,9 @@ export const ERROS_DO_SERVIDOR = {
   // Os códigos da exclusão de conta (PR 6.3).
   account_deletion_blocked: 409,
   operator_account: 409,
+  // Os códigos da vinculação com o Discord.
+  discord_already_linked: 409,
+  discord_link_active: 409,
 } as const
 
 type ErrosDoServidor = typeof ERROS_DO_SERVIDOR

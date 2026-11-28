@@ -1,12 +1,15 @@
 // Package exportacao escreve os dados da conta em JSON versionado
-// ("stillon-export", versão 1): a conta, as sessões vivas, a auditoria, os
-// vínculos com projetos e, dos projetos em que a pessoa é owner, os recursos.
+// ("stillon-export", versão 1): a conta, as sessões vivas, a auditoria, o
+// vínculo com o Discord (ou null), os vínculos com projetos e, dos projetos
+// em que a pessoa é owner, os recursos.
 //
 // Nunca entram: hash de senha, segredo TOTP, códigos de recuperação, hashes
 // de token, ip_hash, a URL do webhook (vai só o hint), os valores dos headers
 // (vão só os nomes, com o valor "[omitido]"), o token de ping e os checks
-// brutos. Os DTOs são deste pacote: um campo novo numa query não entra na
-// exportação sem passar por aqui.
+// brutos. Do vínculo Discord saem só o DiscordID, o nome e as datas: nunca o
+// servidor, o cargo, a falha do worker nem o contador. Os DTOs são deste
+// pacote: um campo novo numa query não entra na exportação sem passar por
+// aqui.
 package exportacao
 
 import (
@@ -74,6 +77,16 @@ type conta struct {
 	CreatedAt       time.Time  `json:"created_at"`
 	TermsVersion    *string    `json:"terms_version"`
 	TermsAcceptedAt *time.Time `json:"terms_accepted_at"`
+}
+
+// vinculoDiscord é o vínculo da conta com o Discord. RemovalPending: ela
+// desvinculou e o cargo ainda não foi retirado.
+type vinculoDiscord struct {
+	DiscordID       string     `json:"discord_id"`
+	DisplayName     string     `json:"display_name"`
+	LinkedAt        time.Time  `json:"linked_at"`
+	RoleConfirmedAt *time.Time `json:"role_confirmed_at"`
+	RemovalPending  bool       `json:"removal_pending"`
 }
 
 type sessao struct {
@@ -206,6 +219,7 @@ type pessoal struct {
 	conta     conta
 	sessoes   []sessao
 	auditoria []auditoria
+	discord   *vinculoDiscord // nil sem vínculo: sai null
 	pertencas []pertenca
 	donoDe    []uuid.UUID
 	geradoEm  time.Time
@@ -245,6 +259,8 @@ func (s *Servico) Escrever(ctx context.Context, userID uuid.UUID, ipHash []byte,
 	e.valor(p.sessoes)
 	e.bruto(`,"audit":`)
 	e.valor(p.auditoria)
+	e.bruto(`,"discord":`)
+	e.valor(p.discord)
 	e.bruto(`,"memberships":`)
 	e.valor(p.pertencas)
 	e.bruto(`,"projects":[`)
@@ -275,7 +291,8 @@ func (s *Servico) Escrever(ctx context.Context, userID uuid.UUID, ipHash []byte,
 func (s *Servico) lerPessoal(ctx context.Context, userID uuid.UUID, ipHash []byte) (pessoal, error) {
 	p := pessoal{geradoEm: s.clk.Now().UTC()}
 	// users e audit_log não têm RLS (o filtro por id é a barreira); sessions
-	// (00029) e project_members abrem pelo app.user_id do escopo do usuário.
+	// (00029), discord_links e project_members abrem pelo app.user_id do
+	// escopo do usuário.
 	err := storage.InUserTx(ctx, s.pool, userID, func(q *db.Queries) error {
 		r, err := q.GetAccount(ctx, userID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -313,6 +330,18 @@ func (s *Servico) lerPessoal(ctx context.Context, userID uuid.UUID, ipHash []byt
 		p.auditoria = make([]auditoria, 0, len(registros))
 		for _, a := range registros {
 			p.auditoria = append(p.auditoria, auditoria{Action: a.Action, Entity: a.Entity, EntityID: a.EntityID, At: a.At})
+		}
+
+		v, err := q.DiscordLinkForExport(ctx, userID)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			return fmt.Errorf("ler vínculo Discord: %w", err)
+		default:
+			p.discord = &vinculoDiscord{
+				DiscordID: v.DiscordID, DisplayName: v.DisplayName, LinkedAt: v.CreatedAt,
+				RoleConfirmedAt: v.ConfirmedAt, RemovalPending: v.Desired == "absent",
+			}
 		}
 
 		projetos, err := q.ListMyProjects(ctx, userID)

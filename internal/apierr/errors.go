@@ -57,6 +57,9 @@ const (
 	// A exclusão de conta (PR 6.3).
 	CodeAccountDeletionBlocked ErrorCode = "account_deletion_blocked"
 	CodeOperatorAccount        ErrorCode = "operator_account"
+	// A vinculação com o Discord.
+	CodeDiscordAlreadyLinked ErrorCode = "discord_already_linked"
+	CodeDiscordLinkActive    ErrorCode = "discord_link_active"
 	// #nosec G101 -- o regex do gosec bate no NOME da constante ("Token"); o valor é um código de erro da API, não um segredo.
 	CodeTokenInvalid ErrorCode = "token_invalid"
 )
@@ -136,6 +139,12 @@ var errorTable = map[ErrorCode]struct {
 	CodeAccountDeletionBlocked: {http.StatusConflict, "Transfira a titularidade ou remova os membros dos projetos compartilhados antes de excluir a conta."},
 	// Sem a conta do operador, ninguém administra a instância pelo CLI.
 	CodeOperatorAccount: {http.StatusConflict, "A conta do operador não pode ser excluída pela API."},
+	// A conta já tem vínculo com o Discord, em qualquer estado: o início
+	// novo é recusado até a remoção terminar. Não diz qual identidade.
+	CodeDiscordAlreadyLinked: {http.StatusConflict, "Esta conta já está vinculada a uma conta do Discord."},
+	// A exclusão de conta espera o vínculo com o Discord sair: desvincule e
+	// aguarde a remoção do cargo.
+	CodeDiscordLinkActive: {http.StatusConflict, "Desvincule a conta do Discord e aguarde a remoção antes de excluir a conta."},
 }
 
 // FieldError aponta o campo culpado de um 400. Field e Reason vêm de

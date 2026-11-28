@@ -110,6 +110,10 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 		{"GET /api/v1/me/export", "/api/v1/me/export", nil},
 		{"GET /api/v1/me/deletion-preview", "/api/v1/me/deletion-preview", nil},
 		{"DELETE /api/v1/me", "/api/v1/me", map[string]string{"password": testPass}},
+		{"GET /api/v1/me/discord", "/api/v1/me/discord", nil},
+		{"POST /api/v1/me/discord/authorize", "/api/v1/me/discord/authorize", nil},
+		{"POST /api/v1/me/discord/check", "/api/v1/me/discord/check", nil},
+		{"DELETE /api/v1/me/discord", "/api/v1/me/discord", nil},
 		{"GET /api/v1/sessions", "/api/v1/sessions", nil},
 		{"DELETE /api/v1/sessions/{id}", "/api/v1/sessions/" + familiaDe(t, dono, a).String(), nil},
 		{"GET /api/v1/projects", "/api/v1/projects", nil},
@@ -195,7 +199,10 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 	}
 	for _, rota := range rotasRegistradas(t) {
 		_, caminho, _ := strings.Cut(rota, " ")
-		if strings.HasPrefix(caminho, "/api/v1/") && !strings.HasPrefix(caminho, "/api/v1/auth/") {
+		// O callback do OAuth não tem sessão: a credencial é a prova dupla de
+		// state e cookie (rotasPublicas).
+		if strings.HasPrefix(caminho, "/api/v1/") && !strings.HasPrefix(caminho, "/api/v1/auth/") &&
+			!strings.HasPrefix(caminho, "/api/v1/oauth/") {
 			registradas = append(registradas, rota)
 		}
 	}

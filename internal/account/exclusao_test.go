@@ -939,3 +939,65 @@ func TestPreviaSeparaBloqueantesEApagados(t *testing.T) {
 		t.Error("Operador = true")
 	}
 }
+
+// vincularDiscordPorFora grava, por fora da RLS, o vínculo Discord da conta
+// com o desired dado.
+func vincularDiscordPorFora(t *testing.T, ctx context.Context, user uuid.UUID, desired string) {
+	t.Helper()
+	if _, err := testdb.Admin(t).Exec(ctx, `
+		INSERT INTO discord_links (id, discord_id, user_id, display_name, guild_id, role_id, desired, created_at, updated_at)
+		VALUES ($1, '123456789012345678', $2, 'Dono no Discord', '611111111111111111', '722222222222222222', $3, now(), now())`,
+		uuid.New(), user, desired); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// O vínculo criado depois da pré-checagem do handler (a corrida) bate na FK
+// RESTRICT dentro da transação: o erro é ErrVinculoDiscordAtivo, nunca o
+// 23503 cru (um 500), e nada fica apagado.
+// Sabotagem: devolver o erro do DeleteUserAccount sem traduzir.
+func TestExcluirContaMapeiaFKDoVinculo(t *testing.T) {
+	c := montarExclusao(t)
+	solo := testdb.NovoProjeto(t, c.user, "Solo")
+	c.exc.SetAntesDaTransacao(func() { vincularDiscordPorFora(t, context.Background(), c.user, "present") })
+
+	err := c.excluir(senha, "")
+	if !errors.Is(err, account.ErrVinculoDiscordAtivo) {
+		t.Fatalf("err = %v, queria ErrVinculoDiscordAtivo", err)
+	}
+	if !contaExiste(t, c.user) {
+		t.Error("a conta sumiu com o vínculo Discord vivo")
+	}
+	if n := contar(t, `SELECT count(*) FROM projects WHERE id = ANY($1)`, []uuid.UUID{c.padrao, solo}); n != 2 {
+		t.Errorf("%d dos 2 projetos dela ficaram: a transação não voltou inteira", n)
+	}
+	if n := contar(t, `SELECT count(*) FROM audit_log WHERE action IN ('user.deleted', 'project.deleted')`); n != 0 {
+		t.Errorf("%d auditorias da exclusão ficaram, queria 0", n)
+	}
+	if n := len(c.carta.avisos()); n != 0 {
+		t.Errorf("%d avisos enviados, queria 0", n)
+	}
+}
+
+// As tentativas de OAuth da conta (abertas ou não) somem com ela pela cascata.
+// Sabotagem: trocar o CASCADE de discord_oauth_attempts_user_id_fkey por RESTRICT.
+func TestExcluirContaSemVinculoApagaTentativas(t *testing.T) {
+	c := montarExclusao(t)
+	for i := range 2 {
+		estado := make([]byte, 32)
+		estado[0] = byte(i + 1)
+		if _, err := testdb.Admin(t).Exec(c.ctx, `
+			INSERT INTO discord_oauth_attempts (id, user_id, family_id, state_hash, browser_hash, expires_at, created_at)
+			VALUES ($1, $2, $3, $4, $4, now() + interval '5 minutes', now())`,
+			uuid.New(), c.user, c.atual, estado); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := c.excluir(senha, ""); err != nil {
+		t.Fatalf("Excluir: %v", err)
+	}
+	if n := contar(t, `SELECT count(*) FROM discord_oauth_attempts WHERE user_id = $1`, c.user); n != 0 {
+		t.Errorf("%d tentativas de OAuth da conta apagada sobraram", n)
+	}
+}
