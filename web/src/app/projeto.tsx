@@ -56,7 +56,7 @@ function ComProjeto({ projeto }: { projeto: Projeto }) {
 export function NoProjeto({ projeto, children }: { projeto: Projeto; children: ReactNode }) {
   const { id, name, role, is_default } = projeto
   const intervaloMinimo = intervaloMinimoDo(projeto)
-  const transferenciaPendente = projeto.pending_titular ?? false
+  const transferenciaPendente = projeto.pending_titular
   const atual = useMemo<ProjetoAtual>(
     () => ({ id, nome: name, papel: role, padrao: is_default, intervaloMinimo, transferenciaPendente }),
     [id, name, role, is_default, intervaloMinimo, transferenciaPendente],
