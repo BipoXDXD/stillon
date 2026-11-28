@@ -46,8 +46,9 @@ func InUserTx(ctx context.Context, b Beginner, userID uuid.UUID, fn func(*db.Que
 // InProjectTx roda fn no escopo do projeto projectID, agindo como userID. Na
 // MESMA transação, liga app.user_id, confere a pertença (membro com a conta
 // ativa, titular com a conta ativa) e só então liga app.project_id: com
-// InProjectPgxTx, que ela embrulha, é o ÚNICO caminho do código que liga
-// app.project_id, e nunca antes da conferência.
+// InProjectPgxTx, que ela embrulha, e InAccountDeletionTx (a exclusão de
+// conta), são os ÚNICOS caminhos do código que ligam app.project_id, e nunca
+// antes da conferência.
 //
 // Sem pertença, o erro é tenancy.ErrProjectNotFound, o mesmo de um projeto
 // inexistente, para a API não revelar que o projeto existe; fn não roda. fn
@@ -98,6 +99,59 @@ func InProjectPgxTx(ctx context.Context, b Beginner, userID, projectID uuid.UUID
 		return fmt.Errorf("definir escopo do projeto: %w", err)
 	}
 	if err := fn(tx, tenancy.ProjectScope{ProjectID: projectID, UserID: userID, Role: papel}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// EntrarNoProjeto liga app.project_id num projeto de que o usuário da
+// transação é membro. Sem vínculo: tenancy.ErrNotMember, sem tocar no GUC.
+type EntrarNoProjeto func(ctx context.Context, projectID uuid.UUID) error
+
+// InAccountDeletionTx roda fn na transação da exclusão da conta de userID: liga
+// app.user_id e entrega a fn, além das queries, entrar, que passa a transação
+// para um projeto de que a pessoa é membro. entrar pode ser chamada várias
+// vezes (troca de projeto) e só liga app.project_id depois de conferir o
+// vínculo na mesma transação, como InProjectTx.
+//
+// A diferença para InProjectTx é de propósito: a conferência
+// (MembershipRoleForAccountDeletion) não filtra a suspensão. Quem exclui a
+// conta tem sessão viva, e o projeto de um titular suspenso ainda guarda os
+// canais dela, que a exclusão desliga (D4).
+func InAccountDeletionTx(ctx context.Context, b Beginner, userID uuid.UUID,
+	fn func(q *db.Queries, entrar EntrarNoProjeto) error) error {
+	if userID == uuid.Nil {
+		return ErrNoUser
+	}
+	tx, err := b.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transação: %w", err)
+	}
+	defer tx.Rollback(ctx) // no-op depois de Commit
+
+	q := db.New(tx)
+	if err := q.ScopeToUser(ctx, userID); err != nil {
+		return fmt.Errorf("definir escopo da RLS: %w", err)
+	}
+	entrar := func(ctx context.Context, projectID uuid.UUID) error {
+		if projectID == uuid.Nil {
+			return ErrNoProject
+		}
+		_, err := q.MembershipRoleForAccountDeletion(ctx, db.MembershipRoleForAccountDeletionParams{
+			ProjectID: projectID, UserID: userID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return tenancy.ErrNotMember
+		}
+		if err != nil {
+			return fmt.Errorf("conferir a pertença ao projeto: %w", err)
+		}
+		if err := q.ScopeToProject(ctx, projectID); err != nil {
+			return fmt.Errorf("definir escopo do projeto: %w", err)
+		}
+		return nil
+	}
+	if err := fn(q, entrar); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
