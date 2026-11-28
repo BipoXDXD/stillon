@@ -38,28 +38,6 @@ func (q *Queries) DiscordAttemptCancelByProof(ctx context.Context, arg DiscordAt
 	return result.RowsAffected(), nil
 }
 
-const discordAttemptCancelOpenForFamily = `-- name: DiscordAttemptCancelOpenForFamily :execrows
-UPDATE discord_oauth_attempts SET consumed_at = $1::timestamptz, result = 'cancelled'
- WHERE user_id = $2 AND family_id = $3
-   AND consumed_at IS NULL AND expires_at > $1::timestamptz
-`
-
-type DiscordAttemptCancelOpenForFamilyParams struct {
-	Now      time.Time
-	UserID   uuid.UUID
-	FamilyID uuid.UUID
-}
-
-// Um início novo invalida as tentativas abertas da mesma família: só o
-// callback da última vincula. As vencidas ficam como estão (expired).
-func (q *Queries) DiscordAttemptCancelOpenForFamily(ctx context.Context, arg DiscordAttemptCancelOpenForFamilyParams) (int64, error) {
-	result, err := q.db.Exec(ctx, discordAttemptCancelOpenForFamily, arg.Now, arg.UserID, arg.FamilyID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const discordAttemptCancelOpenForUser = `-- name: DiscordAttemptCancelOpenForUser :execrows
 UPDATE discord_oauth_attempts SET consumed_at = $1::timestamptz, result = 'cancelled'
  WHERE user_id = $2 AND consumed_at IS NULL AND expires_at > $1::timestamptz
@@ -72,6 +50,29 @@ type DiscordAttemptCancelOpenForUserParams struct {
 
 func (q *Queries) DiscordAttemptCancelOpenForUser(ctx context.Context, arg DiscordAttemptCancelOpenForUserParams) (int64, error) {
 	result, err := q.db.Exec(ctx, discordAttemptCancelOpenForUser, arg.Now, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const discordAttemptExpireOpenForFamily = `-- name: DiscordAttemptExpireOpenForFamily :execrows
+UPDATE discord_oauth_attempts SET expires_at = $1::timestamptz
+ WHERE user_id = $2 AND family_id = $3
+   AND consumed_at IS NULL AND expires_at > $1::timestamptz
+`
+
+type DiscordAttemptExpireOpenForFamilyParams struct {
+	Now      time.Time
+	UserID   uuid.UUID
+	FamilyID uuid.UUID
+}
+
+// Um início novo vence as tentativas abertas da mesma família (expires_at =
+// now, sem consumo nem result): só o callback da última vincula, e a aba
+// anterior lê expired, não cancelled, que é a recusa no Discord.
+func (q *Queries) DiscordAttemptExpireOpenForFamily(ctx context.Context, arg DiscordAttemptExpireOpenForFamilyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, discordAttemptExpireOpenForFamily, arg.Now, arg.UserID, arg.FamilyID)
 	if err != nil {
 		return 0, err
 	}
@@ -112,22 +113,30 @@ func (q *Queries) DiscordAttemptInsert(ctx context.Context, arg DiscordAttemptIn
 	return err
 }
 
-const discordAttemptLatestForUser = `-- name: DiscordAttemptLatestForUser :one
+const discordAttemptLatestClosedForUser = `-- name: DiscordAttemptLatestClosedForUser :one
 SELECT expires_at, consumed_at, result FROM discord_oauth_attempts
  WHERE user_id = $1
+   AND (consumed_at IS NOT NULL OR expires_at <= $2::timestamptz)
  ORDER BY created_at DESC, id DESC
  LIMIT 1
 `
 
-type DiscordAttemptLatestForUserRow struct {
+type DiscordAttemptLatestClosedForUserParams struct {
+	UserID uuid.UUID
+	Now    time.Time
+}
+
+type DiscordAttemptLatestClosedForUserRow struct {
 	ExpiresAt  time.Time
 	ConsumedAt *time.Time
 	Result     *string
 }
 
-func (q *Queries) DiscordAttemptLatestForUser(ctx context.Context, userID uuid.UUID) (DiscordAttemptLatestForUserRow, error) {
-	row := q.db.QueryRow(ctx, discordAttemptLatestForUser, userID)
-	var i DiscordAttemptLatestForUserRow
+// A última tentativa encerrada (consumida ou vencida): uma aberta ainda no
+// prazo não apaga o desfecho da anterior.
+func (q *Queries) DiscordAttemptLatestClosedForUser(ctx context.Context, arg DiscordAttemptLatestClosedForUserParams) (DiscordAttemptLatestClosedForUserRow, error) {
+	row := q.db.QueryRow(ctx, discordAttemptLatestClosedForUser, arg.UserID, arg.Now)
+	var i DiscordAttemptLatestClosedForUserRow
 	err := row.Scan(&i.ExpiresAt, &i.ConsumedAt, &i.Result)
 	return i, err
 }

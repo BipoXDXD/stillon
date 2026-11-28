@@ -36,7 +36,7 @@ const (
 
 // criarTentativa abre a tentativa da família de p. Uma conta com vínculo, em
 // qualquer estado, não começa outra; as tentativas abertas da mesma família
-// são canceladas, e só o callback da última vincula.
+// vencem agora (a aba anterior lê expired), e só o callback da última vincula.
 func (s *store) criarTentativa(ctx context.Context, p Principal, stateHash, browserHash []byte,
 	expiresAt, now time.Time) error {
 	id, err := uuid.NewV7()
@@ -52,10 +52,10 @@ func (s *store) criarTentativa(ctx context.Context, p Principal, stateHash, brow
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("ler o vínculo: %w", err)
 		}
-		if _, err := q.DiscordAttemptCancelOpenForFamily(ctx, db.DiscordAttemptCancelOpenForFamilyParams{
+		if _, err := q.DiscordAttemptExpireOpenForFamily(ctx, db.DiscordAttemptExpireOpenForFamilyParams{
 			Now: now, UserID: p.UserID, FamilyID: p.FamilyID,
 		}); err != nil {
-			return fmt.Errorf("cancelar as tentativas abertas da família: %w", err)
+			return fmt.Errorf("vencer as tentativas abertas da família: %w", err)
 		}
 		if err := q.DiscordAttemptInsert(ctx, db.DiscordAttemptInsertParams{
 			ID: id, UserID: p.UserID, FamilyID: p.FamilyID, StateHash: stateHash, BrowserHash: browserHash,
@@ -188,13 +188,13 @@ func (s *store) linhaDoUsuario(ctx context.Context, userID uuid.UUID) (linha, bo
 	return l, ok, err
 }
 
-// ultimoResultado é o desfecho da tentativa mais recente da conta: o result
-// gravado; consumida sem result, failed; vencida sem consumo, expired; aberta
-// ou inexistente, vazio.
+// ultimoResultado é o desfecho da tentativa encerrada mais recente da conta
+// (uma aberta no prazo não conta): o result gravado; consumida sem result,
+// failed; vencida sem consumo, expired; nenhuma encerrada, vazio.
 func (s *store) ultimoResultado(ctx context.Context, userID uuid.UUID, now time.Time) (LastResult, error) {
 	var res LastResult
 	err := storage.InUserTx(ctx, s.pool, userID, func(q *db.Queries) error {
-		r, err := q.DiscordAttemptLatestForUser(ctx, userID)
+		r, err := q.DiscordAttemptLatestClosedForUser(ctx, db.DiscordAttemptLatestClosedForUserParams{UserID: userID, Now: now})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

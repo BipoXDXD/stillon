@@ -219,7 +219,7 @@ func TestBeginComVinculoDa409(t *testing.T) {
 func TestSegundoInicioInvalidaOCallbackDoPrimeiro(t *testing.T) {
 	pool := testdb.New(t)
 	api := novaAPI(discordIDDeA)
-	s, clk := novoServico(t, pool, api)
+	s, _ := novoServico(t, pool, api)
 	p := novoPrincipal(t, pool)
 
 	primeira := comecar(t, s, p)
@@ -231,17 +231,30 @@ func TestSegundoInicioInvalidaOCallbackDoPrimeiro(t *testing.T) {
 	if n := api.numTrocas(); n != 0 {
 		t.Errorf("%d trocas, queria 0", n)
 	}
-	if got := status(t, s, p); got.State != StateUnlinked || got.LastResult == LastResultLinked {
-		t.Errorf("logo depois: %+v, queria unlinked e nunca linked", got)
-	}
-	// A segunda aba foi abandonada: vencida, o último resultado é expired.
-	clk.Advance(6 * time.Minute)
-	got := status(t, s, p)
-	if got.State != StateUnlinked || (got.LastResult != LastResultExpired && got.LastResult != LastResultFailed) {
-		t.Errorf("depois do prazo: %+v, queria unlinked com expired ou failed", got)
+	// Na hora, sem avançar o relógio: a primeira aba lê expired, nunca linked.
+	if got := status(t, s, p); got.State != StateUnlinked || got.LastResult != LastResultExpired {
+		t.Errorf("depois do callback da primeira aba: %+v, queria unlinked com expired", got)
 	}
 	if n := vinculos(t, p.UserID); n != 0 {
 		t.Errorf("%d vínculos, queria 0", n)
+	}
+}
+
+// Uma tentativa nova, ainda aberta, não apaga o desfecho da anterior: o
+// painel continua mostrando o cancelamento até a nova se encerrar.
+func TestTentativaAbertaNaoApagaUltimoResultado(t *testing.T) {
+	pool := testdb.New(t)
+	s, _ := novoServico(t, pool, novaAPI(discordIDDeA))
+	p := novoPrincipal(t, pool)
+	cb := retorno(t, comecar(t, s, p))
+	cb.Code, cb.ProviderError = "", "access_denied"
+	if err := s.Complete(context.Background(), cb); err != nil {
+		t.Fatalf("cancelar no provedor: %v", err)
+	}
+	comecar(t, s, p)
+
+	if got := status(t, s, p); got.LastResult != LastResultCancelled {
+		t.Errorf("LastResult = %q com a nova aberta, queria cancelled", got.LastResult)
 	}
 }
 

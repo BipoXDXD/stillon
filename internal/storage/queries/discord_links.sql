@@ -8,10 +8,11 @@ INSERT INTO discord_oauth_attempts (id, user_id, family_id, state_hash, browser_
 VALUES (sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(family_id), sqlc.arg(state_hash), sqlc.arg(browser_hash),
         sqlc.arg(expires_at), sqlc.arg(created_at));
 
--- Um início novo invalida as tentativas abertas da mesma família: só o
--- callback da última vincula. As vencidas ficam como estão (expired).
--- name: DiscordAttemptCancelOpenForFamily :execrows
-UPDATE discord_oauth_attempts SET consumed_at = sqlc.arg(now)::timestamptz, result = 'cancelled'
+-- Um início novo vence as tentativas abertas da mesma família (expires_at =
+-- now, sem consumo nem result): só o callback da última vincula, e a aba
+-- anterior lê expired, não cancelled, que é a recusa no Discord.
+-- name: DiscordAttemptExpireOpenForFamily :execrows
+UPDATE discord_oauth_attempts SET expires_at = sqlc.arg(now)::timestamptz
  WHERE user_id = sqlc.arg(user_id) AND family_id = sqlc.arg(family_id)
    AND consumed_at IS NULL AND expires_at > sqlc.arg(now)::timestamptz;
 
@@ -43,9 +44,12 @@ UPDATE discord_oauth_attempts SET result = 'linked'
  WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id)
    AND consumed_at IS NOT NULL AND result IS NULL;
 
--- name: DiscordAttemptLatestForUser :one
+-- A última tentativa encerrada (consumida ou vencida): uma aberta ainda no
+-- prazo não apaga o desfecho da anterior.
+-- name: DiscordAttemptLatestClosedForUser :one
 SELECT expires_at, consumed_at, result FROM discord_oauth_attempts
  WHERE user_id = sqlc.arg(user_id)
+   AND (consumed_at IS NOT NULL OR expires_at <= sqlc.arg(now)::timestamptz)
  ORDER BY created_at DESC, id DESC
  LIMIT 1;
 
