@@ -328,6 +328,23 @@ for (const tema of ['claro', 'escuro'] as const) {
   })
 }
 
+// A faixa da proposta de titularidade (D6-6): superfície com acento índigo,
+// escolhida pelo contraste da borda do botão secundário no escuro.
+for (const tema of ['claro', 'escuro'] as const) {
+  test(`faixa da proposta de titularidade: axe e CSP, tema ${tema}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: tema === 'escuro' ? 'dark' : 'light' })
+    await imitarApi(page, { propostaEm: 'proj-padrao' })
+    await page.goto(`${P}/`)
+    const faixa = page.getByRole('region', { name: 'Proposta de titularidade' })
+    await expect(faixa).toBeVisible()
+    await expect(faixa.getByRole('button', { name: 'Aceitar titularidade' })).toBeVisible()
+    await expect(page.locator('html')).toHaveClass(tema === 'escuro' ? /dark/ : /^(?!.*dark)/)
+    const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
+    expect(r.violations.map((v) => `faixa: ${v.id} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`)).toEqual([])
+    await controlePositivo(page, 'faixa da proposta')
+  })
+}
+
 test('a tela de login, sem sessão', async ({ page }) => {
   await page.route('**/api/v1/auth/refresh', (route) =>
     route.fulfill({ status: 401, json: { error: { code: 'invalid_session', message: '' }, trace_id: 't' } }),

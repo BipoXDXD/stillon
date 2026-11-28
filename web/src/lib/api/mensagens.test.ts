@@ -73,6 +73,10 @@ describe('regra de conteúdo', () => {
     expect(mensagemDoCampo(campo, motivo)).toBe(texto)
   })
 
+  it('o 403 forbidden diz que é o papel (decisoes.md, modo leitura)', () => {
+    expect(mensagemDe(new ApiError(403, 'forbidden', ''))).toBe('Seu papel neste projeto não permite esta ação.')
+  })
+
   it('o 409 do teto de regras por host tem texto próprio, sem o host', () => {
     expect(mensagemDe(new ApiError(409, 'content_rule_host_limit_reached', ''))).toBe(
       'Limite de regras de conteúdo para este host atingido.',

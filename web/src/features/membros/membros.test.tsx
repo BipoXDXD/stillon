@@ -422,17 +422,23 @@ describe('pedido de titularidade (quem recebe)', () => {
     expect(screen.getByRole('region', { name: 'Proposta de titularidade' })).toBeInTheDocument()
   })
 
-  it('Recusar uma proposta que já morreu (404) avisa e relê os projetos', async () => {
+  // O caso real: o titular cancelou antes do clique. A releitura tira a
+  // faixa, e o aviso tem de sobreviver a ela (fica nos avisos, não na faixa).
+  it.each([
+    ['Recusar', 'DELETE /projects/:projectId/titular-transfer'],
+    ['Aceitar titularidade', 'POST /projects/:projectId/titular-transfer/accept'],
+  ])('%s numa proposta que já morreu (404) relê, a faixa some e o aviso fica', async (acao, rotaChave) => {
     const { falsa, usuario } = await renderizarPainel(MEMBROS, {
-      antes: proposta((f) =>
-        f.estado.forcar.set('DELETE /projects/:projectId/titular-transfer', { status: 404, code: 'not_found' }),
-      ),
+      antes: proposta((f) => f.estado.forcar.set(rotaChave, { status: 404, code: 'not_found' })),
     })
     const faixa = await screen.findByRole('region', { name: 'Proposta de titularidade' })
+    const projeto = falsa.estado.projetos.find((p) => p.projeto.id === LOJA)
+    if (projeto) projeto.pendente = null
     const leiturasAntes = falsa.chamadas('GET /projects')
-    await usuario.click(within(faixa).getByRole('button', { name: 'Recusar' }))
-    expect(await within(faixa).findByRole('alert')).toHaveTextContent('Esta proposta não vale mais. O titular pode tê-la cancelado.')
+    await usuario.click(within(faixa).getByRole('button', { name: acao }))
     await waitFor(() => expect(falsa.chamadas('GET /projects')).toBeGreaterThan(leiturasAntes))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Proposta de titularidade' })).not.toBeInTheDocument())
+    expect(screen.getByText('Esta proposta não vale mais. O titular pode tê-la cancelado.')).toBeInTheDocument()
   })
 
   it('Recusar faz o DELETE, e a faixa some', async () => {
@@ -454,5 +460,20 @@ describe('entrada pelo seletor de projeto', () => {
     await usuario.click(screen.getByRole('menuitem', { name: 'Equipe e projeto' }))
     await waitFor(() => expect(router.state.location.pathname).toBe(MEMBROS))
     expect(await screen.findByRole('heading', { level: 1, name: 'Equipe e projeto' })).toBeInTheDocument()
+  })
+})
+
+describe('erro ao carregar a equipe', () => {
+  it('mostra o texto aprovado e o Tentar de novo', async () => {
+    await renderizarPainel(MEMBROS, {
+      antes: loja('owner', (f) =>
+        f.estado.forcar.set('GET /projects/:projectId/members', { status: 500, code: 'internal_error' }),
+      ),
+    })
+    const secao = await screen.findByRole('region', { name: 'Equipe' })
+    expect(await within(secao).findByRole('alert')).toHaveTextContent(
+      'Não foi possível carregar a equipe. Confira a conexão e tente de novo.',
+    )
+    expect(within(secao).getByRole('button', { name: 'Tentar de novo' })).toBeInTheDocument()
   })
 })

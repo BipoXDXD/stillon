@@ -6,6 +6,7 @@ import { ArrowDown, ArrowUp } from 'lucide-react'
 import { Link } from 'react-router'
 import { z } from 'zod'
 import { useApiDoProjeto, useRotaDoProjeto } from '@/app/projeto'
+import { AvisoDeSoLeitura } from '@/components/AvisoDeSoLeitura'
 import { EstadoDaConsulta } from '@/components/EstadoDaConsulta'
 import { Titulo } from '@/components/Titulo'
 import { useAvisar } from '@/components/ui/avisos'
@@ -154,6 +155,7 @@ function Formulario({ pagina, alvos }: { pagina: PaginaDeStatus | null; alvos: A
   return (
     <form noValidate className={cn(estiloDeCartao, 'max-w-2xl space-y-6')} onSubmit={f.handleSubmit(enviar)}>
       <ErroDoFormulario>{erro}</ErroDoFormulario>
+      {!podeEditar && <AvisoDeSoLeitura>Só Gestores e Administradores alteram a status page.</AvisoDeSoLeitura>}
       {/* Sem manage_status_page, os campos só leem e não há envio; a prévia
           fica. disabled no fieldset desabilita todos os controles de dentro. */}
       <fieldset disabled={!podeEditar} className="min-w-0 space-y-6">

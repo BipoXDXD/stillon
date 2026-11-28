@@ -224,7 +224,9 @@ function respostaDe(metodo: string, u: URL, projetos: readonly z.input<typeof Pr
   return respostas[chave]
 }
 
-export async function imitarApi(page: Page) {
+// propostaEm: o id do projeto em que a titularidade foi proposta à pessoa
+// (pending_titular), para a faixa da D6-6 aparecer.
+export async function imitarApi(page: Page, o: { propostaEm?: string } = {}) {
   await page.route('https://challenges.cloudflare.com/turnstile/v0/api.js*', (route: Route) =>
     route.fulfill({ status: 200, contentType: 'text/javascript', body: TURNSTILE_IMITADO }),
   )
@@ -237,7 +239,10 @@ export async function imitarApi(page: Page) {
     if (status !== undefined) return route.fulfill({ status })
     if (u.pathname === '/api/v1/invitations/accept' && metodo === 'POST') return aceitarConvite(route, projetos)
     if (u.pathname === '/api/v1/projects') {
-      if (metodo === 'GET') return route.fulfill({ status: 200, json: { items: projetos } })
+      if (metodo === 'GET') {
+        const items = projetos.map((p) => (p.id === o.propostaEm ? { ...p, pending_titular: true } : p))
+        return route.fulfill({ status: 200, json: { items } })
+      }
       if (metodo === 'POST') {
         const { name } = route.request().postDataJSON() as { name: string }
         const novo = projeto({ id: `proj-${projetos.length + 1}`, name: name.trim(), is_default: false, created_at: agora })

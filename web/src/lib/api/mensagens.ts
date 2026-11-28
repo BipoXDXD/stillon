@@ -15,7 +15,8 @@ const porCodigo: Record<string, string> = {
   not_found: 'Não encontrado.',
   // O 405 da API vem no envelope, com código próprio.
   method_not_allowed: 'O servidor não aceita esta operação. O painel pode estar desatualizado: recarregue a página.',
-  forbidden: 'Operação não permitida.',
+  // Diz o porquê (decisoes.md, "Sem permissão e modo leitura").
+  forbidden: 'Seu papel neste projeto não permite esta ação.',
   unauthorized: 'Sua sessão terminou. Entre de novo.',
   invalid_session: 'Sua sessão terminou. Entre de novo.',
   invalid_credentials: 'E-mail ou senha incorretos.',

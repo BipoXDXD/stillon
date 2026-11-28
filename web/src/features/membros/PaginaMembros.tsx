@@ -37,7 +37,11 @@ export function PaginaMembros() {
         <h2 id="secao-equipe" className="font-display text-xl font-semibold">
           Equipe
         </h2>
-        <EstadoDaConsulta consulta={membros} esqueleto={<Esqueleto linhas={3} />}>
+        <EstadoDaConsulta
+          consulta={membros}
+          esqueleto={<Esqueleto linhas={3} />}
+          mensagemDoErro="Não foi possível carregar a equipe. Confira a conexão e tente de novo."
+        >
           {({ items }) => <Equipe membros={items} />}
         </EstadoDaConsulta>
       </section>

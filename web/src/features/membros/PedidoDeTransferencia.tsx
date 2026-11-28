@@ -30,7 +30,6 @@ const PROPOSTA_VENCIDA = 'Esta proposta não vale mais. O titular pode tê-la ca
 
 function mensagemDoAceite(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.status === 403 || e.status === 404) return PROPOSTA_VENCIDA
     const doRecebedor = DO_RECEBEDOR[e.code]
     if (doRecebedor) return doRecebedor
   }
@@ -57,6 +56,18 @@ export function PedidoDeTransferencia() {
     void qc.invalidateQueries({ queryKey: chave.membros })
   }
 
+  // A proposta que não vale mais (403/404) some ao reler os projetos, e a
+  // faixa desmonta junto: o aviso vai para os avisos da tela, que ficam. Os
+  // outros erros ficam na faixa, que continua.
+  const falhou = async (e: unknown) => {
+    if (e instanceof ApiError && (e.status === 403 || e.status === 404)) {
+      avisar(PROPOSTA_VENCIDA, 'erro')
+      await reler()
+      return
+    }
+    setErro(mensagemDoAceite(e))
+  }
+
   const aceitar = () =>
     envio.enviar(async () => {
       setAcao('aceitar')
@@ -64,9 +75,7 @@ export function PedidoDeTransferencia() {
       try {
         await api.aceitarTransferencia()
       } catch (e) {
-        setErro(mensagemDoAceite(e))
-        // A proposta que não vale mais some ao reler os projetos.
-        if (e instanceof ApiError && (e.status === 403 || e.status === 404)) await reler()
+        await falhou(e)
         return
       } finally {
         setAcao(null)
@@ -82,8 +91,7 @@ export function PedidoDeTransferencia() {
       try {
         await api.cancelarTransferencia()
       } catch (e) {
-        setErro(mensagemDoAceite(e))
-        if (e instanceof ApiError && (e.status === 403 || e.status === 404)) await reler()
+        await falhou(e)
         return
       } finally {
         setAcao(null)
