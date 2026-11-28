@@ -255,6 +255,7 @@ func run(ctx context.Context, cfg *config.Config) error {
 			Clock:       clk,
 			LimitesIP:   limitesIP,
 			Exportacao:  exportacao.Novo(pool, box, clk),
+			Exclusao:    account.NovaExclusao(contas, box, mailerDeConta(enviador)),
 			Ready:       pool.Ping,
 			Cadastro:    account.NewCadastro(pool, clk, mailerDeConta(enviador), links),
 			Recuperacao: account.NewRecuperacao(pool, clk, mailerDeConta(enviador), links),

@@ -63,6 +63,17 @@ func (exportadorSemBanco) Escrever(context.Context, uuid.UUID, []byte, io.Writer
 	return errRepoFalso
 }
 
+// excluidorSemBanco monta Deps.Exclusao sem banco: toda chamada falha.
+type excluidorSemBanco struct{}
+
+func (excluidorSemBanco) Previa(context.Context, uuid.UUID) (account.PreviaDaExclusao, error) {
+	return account.PreviaDaExclusao{}, errRepoFalso
+}
+
+func (excluidorSemBanco) Excluir(context.Context, uuid.UUID, uuid.UUID, string, string) error {
+	return errRepoFalso
+}
+
 type repoFalso struct{}
 
 var errRepoFalso = errors.New("repoFalso: teste sem banco")
@@ -173,6 +184,7 @@ func rotasSemBancoCom(t *testing.T, cfg *config.Config, ping func(context.Contex
 		Ready:      ping,
 		LimitesIP:  middleware.NovosOrcamentosEmMemoria(ctx, clk),
 		Exportacao: exportadorSemBanco{},
+		Exclusao:   excluidorSemBanco{},
 	}
 	if ajustar != nil {
 		ajustar(&d)
@@ -294,6 +306,7 @@ func TestRoutesRecusaDepsSemProjects(t *testing.T) {
 		Clock:      clk,
 		LimitesIP:  middleware.NovosOrcamentosEmMemoria(ctx, clk),
 		Exportacao: exportadorSemBanco{},
+		Exclusao:   excluidorSemBanco{},
 	})
 }
 
@@ -318,6 +331,7 @@ func TestRoutesRecusaDepsSemEmailConfirmado(t *testing.T) {
 		Clock:       clk,
 		LimitesIP:   middleware.NovosOrcamentosEmMemoria(ctx, clk),
 		Exportacao:  exportadorSemBanco{},
+		Exclusao:    excluidorSemBanco{},
 	})
 }
 
@@ -351,6 +365,7 @@ func TestRoutesRecusaDepsSemCadastroPublico(t *testing.T) {
 				Clock:      clk,
 				LimitesIP:  middleware.NovosOrcamentosEmMemoria(ctx, clk),
 				Exportacao: exportadorSemBanco{},
+				Exclusao:   excluidorSemBanco{},
 			}
 			c.tirar(&deps)
 			defer func() {
@@ -432,6 +447,7 @@ func TestVerifyAplicaOPrazoDaConfiguracao(t *testing.T) {
 		Clock:      clk,
 		LimitesIP:  middleware.NovosOrcamentosEmMemoria(ctx, clk),
 		Exportacao: exportadorSemBanco{},
+		Exclusao:   excluidorSemBanco{},
 	})
 	for _, rota := range []struct{ metodo, caminho string }{
 		{http.MethodGet, "/verify/" + strings.Repeat("A", 43)},

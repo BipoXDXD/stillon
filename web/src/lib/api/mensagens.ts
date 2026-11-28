@@ -29,6 +29,9 @@ const porCodigo: Record<string, string> = {
   channel_limit_reached: 'Limite de canais deste projeto atingido.',
   project_limit_reached: 'Limite de projetos atingido.',
   default_project_protected: 'O Projeto padrão não pode ser excluído.',
+  // A exclusão de conta (PR 6.3).
+  account_deletion_blocked: 'Transfira a titularidade ou remova os membros dos projetos compartilhados antes de excluir a conta.',
+  operator_account: 'A conta do operador não pode ser excluída pela API.',
   channel_not_pending: 'O canal não está mais aguardando verificação.',
   delivery_failed: 'Não conseguimos entregar a mensagem de teste. Confira o endereço.',
   status_page_exists: 'Este projeto já tem uma status page.',

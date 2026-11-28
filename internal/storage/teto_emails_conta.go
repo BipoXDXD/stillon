@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/storage/db"
@@ -25,6 +26,23 @@ const (
 // errTetoGlobal desfaz a transação da reserva quando o teto global recusa,
 // para a vaga da conta voltar. Não sai de Reservar.
 var errTetoGlobal = errors.New("teto global de e-mails de conta atingido")
+
+// errContaApagada desfaz a transação da reserva quando a conta já não existe
+// (a FK de account_email_daily_by_user recusou). Não sai de Reservar.
+var errContaApagada = errors.New("conta do e-mail apagada")
+
+// fkContaDoTeto é a FK de account_email_daily_by_user.user_id (00053).
+const fkContaDoTeto = "account_email_daily_by_user_user_id_fkey"
+
+// contaApagada diz se err é a FK da reserva por conta: a conta foi excluída
+// com um e-mail dela ainda na fila (a verificação de um canal). O Postgres dá
+// 23503 na violação de FK; 23001 também é aceito, como nas outras conferências
+// de RESTRICT do projeto (o 18 troca o código em alguns casos).
+func contaApagada(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "23503" || pgErr.Code == "23001") &&
+		pgErr.ConstraintName == fkContaDoTeto
+}
 
 // TetoDeEmailsDeConta é o teto diário (dia UTC) de e-mails de conta
 // (confirmação, redefinição, verificação de canal), guardado no Postgres
@@ -50,7 +68,8 @@ func NewTetoDeEmailsDeConta(b Beginner, clk clock.Clock, teto, tetoPorConta int)
 // antes uma vaga do teto da conta, na MESMA transação; se o teto global
 // recusar, a vaga da conta volta (rollback). recusa: "" liberado, RecusaConta
 // ou RecusaTeto. A vaga não volta se o envio falhar depois: o teto é proteção
-// de cota, não contabilidade.
+// de cota, não contabilidade. Conta que já não existe (excluída com o e-mail
+// na fila) é RecusaConta, sem erro.
 func (t *TetoDeEmailsDeConta) Reservar(ctx context.Context, conta uuid.UUID) (recusa string, err error) {
 	// A reserva no SQL cria a linha do dia com 1 sem olhar o teto.
 	if t.teto < 1 {
@@ -71,6 +90,9 @@ func (t *TetoDeEmailsDeConta) Reservar(ctx context.Context, conta uuid.UUID) (re
 				recusa = RecusaConta
 				return nil // nada gravado na conta; o global nem é tocado
 			}
+			if contaApagada(err) {
+				return errContaApagada
+			}
 			if err != nil {
 				return err
 			}
@@ -85,6 +107,10 @@ func (t *TetoDeEmailsDeConta) Reservar(ctx context.Context, conta uuid.UUID) (re
 	})
 	if errors.Is(err, errTetoGlobal) {
 		return RecusaTeto, nil
+	}
+	if errors.Is(err, errContaApagada) {
+		// Conta excluída com e-mail na fila: descarte esperado, não erro.
+		return RecusaConta, nil
 	}
 	if err != nil {
 		return "", fmt.Errorf("reservar e-mail de conta: %w", err)

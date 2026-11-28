@@ -305,3 +305,23 @@ func TestAccountCapResetsNextUTCDay(t *testing.T) {
 		t.Errorf("reserva no dia UTC novo = %q, queria liberada", recusa)
 	}
 }
+
+// 5.3: um e-mail que a conta pediu (a verificação de um canal) ainda está na
+// fila quando ela é excluída. A reserva com o id de uma conta que não existe
+// é a recusa da conta, sem erro: o e-mail sai da fila como descarte esperado,
+// e o teto global não muda.
+func TestReservarComContaApagadaRecusa(t *testing.T) {
+	pool := testdb.New(t)
+	teto := storage.NewTetoDeEmailsDeConta(pool, clock.NewFake(agora), 50, 10)
+
+	recusa, err := teto.Reservar(context.Background(), uuid.New())
+	if err != nil {
+		t.Fatalf("reservar com conta apagada: %v", err)
+	}
+	if recusa != storage.RecusaConta {
+		t.Errorf("recusa = %q, queria %q", recusa, storage.RecusaConta)
+	}
+	if n := enviadosHoje(t, teto); n != 0 {
+		t.Errorf("enviados hoje = %d, queria 0", n)
+	}
+}

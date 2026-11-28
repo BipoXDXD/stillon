@@ -108,6 +108,8 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 	}{
 		{"GET /api/v1/me", "/api/v1/me", nil},
 		{"GET /api/v1/me/export", "/api/v1/me/export", nil},
+		{"GET /api/v1/me/deletion-preview", "/api/v1/me/deletion-preview", nil},
+		{"DELETE /api/v1/me", "/api/v1/me", map[string]string{"password": testPass}},
 		{"GET /api/v1/sessions", "/api/v1/sessions", nil},
 		{"DELETE /api/v1/sessions/{id}", "/api/v1/sessions/" + familiaDe(t, dono, a).String(), nil},
 		{"GET /api/v1/projects", "/api/v1/projects", nil},
@@ -214,6 +216,13 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 	}
 	if depois := recursosPersistidos(t, a); depois != antes {
 		t.Error("requisição com família revogada modificou recursos persistidos")
+	}
+	var contas int
+	if err := a.pool.QueryRow(context.Background(), `SELECT count(*) FROM users WHERE id = $1`, a.userID).Scan(&contas); err != nil {
+		t.Fatal(err)
+	}
+	if contas != 1 {
+		t.Error("DELETE /me com família revogada apagou a conta")
 	}
 	a.email.mu.Lock()
 	enviosDepois := len(a.email.links)

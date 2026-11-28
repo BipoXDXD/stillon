@@ -64,6 +64,7 @@ func corposEstritos() map[string]corpoEstrito {
 		"InvitationHandlers.Create":       {handler: noProjetoPadrao(convites.Create), valido: `{"email":"a@exemplo.com","role":"viewer"}`},
 		"InvitationHandlers.Accept":       {handler: convites.Accept, valido: `{"token":"` + strings.Repeat("A", 43) + `"}`},
 		"AccountHandlers.ChangePassword":  {handler: conta.ChangePassword, valido: `{"current_password":"a","new_password":"b"}`},
+		"ExclusaoHandlers.Excluir":        {handler: (&ExclusaoHandlers{}).Excluir, valido: `{"password":"x","totp_code":""}`},
 		"AuthHandlers.Login":              {handler: sessao.Login, valido: `{"email":"a@exemplo.com","password":"x"}`},
 		"AuthHandlers.TOTPEnroll":         {handler: sessao.TOTPEnroll, valido: `{"password":"x"}`},
 		"AuthHandlers.TOTPConfirm":        {handler: sessao.TOTPConfirm, valido: `{"code":"1"}`},

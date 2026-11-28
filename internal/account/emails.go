@@ -158,3 +158,15 @@ func EmailDeConvite(projeto, quemConvidou, papel, link string) (assunto, corpo s
 			"Se não esperava este convite, ignore esta mensagem.\n\n" +
 			"StillOn\n"
 }
+
+// emailDeContaExcluida é o aviso da exclusão da conta (D8), ao endereço que a
+// conta tinha, depois do commit. Rascunho: o texto final entra na revisão de
+// textos do D1.
+func emailDeContaExcluida() (assunto, corpo string) {
+	return "Sua conta no StillOn foi excluída",
+		"Olá,\n\n" +
+			"A sua conta no StillOn foi excluída agora, junto com os projetos que eram só seus. " +
+			"O pedido veio de uma sessão aberta com a sua senha.\n\n" +
+			"Se não foi você, alguém sabia a sua senha: troque-a nos outros serviços em que a usa.\n\n" +
+			"StillOn\n"
+}
