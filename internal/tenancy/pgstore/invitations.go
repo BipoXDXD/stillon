@@ -90,6 +90,12 @@ func (s *Invitations) Create(ctx context.Context, actorID, projectID uuid.UUID, 
 
 // conferirTetoDeMembros dá ErrMemberLimit quando membros além do titular e
 // pendentes válidos já chegaram ao teto do titular. Roda sob a trava.
+//
+// É ele quem garante o teto no aceite: todo convite aceitável já tem a vaga
+// reservada aqui, e o Accept não confere de novo (o escopo do aceite não
+// enxerga os outros membros). AcceptTransfer mantém o mesmo invariante contra
+// o teto de quem recebe. Um caminho que baixe o teto (rebaixar o operador)
+// precisaria de uma conferência no aceite.
 func conferirTetoDeMembros(ctx context.Context, q *db.Queries, projectID uuid.UUID, now time.Time) error {
 	operador, err := q.TitularIsOperator(ctx, projectID)
 	if err != nil {
@@ -103,7 +109,7 @@ func conferirTetoDeMembros(ctx context.Context, q *db.Queries, projectID uuid.UU
 	if err != nil {
 		return fmt.Errorf("contar convites pendentes: %w", err)
 	}
-	if membros+pendentes >= int64(tenancy.MemberLimit(operador)) {
+	if membros+pendentes >= int64(tenancy.LimitesDe(operador).MembrosPorProjeto) {
 		return tenancy.ErrMemberLimit
 	}
 	return nil

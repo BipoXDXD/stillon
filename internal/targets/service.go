@@ -56,9 +56,11 @@ func NewService(pool *pgxpool.Pool, box *crypto.Box, clk clock.Clock, opcoes ...
 
 // Create valida, cifra os headers e grava o alvo com as tags, tudo numa
 // transação que primeiro confere o papel (PermEditMonitors) e os tetos.
-// tenancy.ErrForbidden, tenancy.ErrProjectNotFound, ErrLimitReached e
-// ErrContentHostLimit saem sem embrulho; qualquer outra falha de gravação vira
-// "gravar alvo". O alvo nasce no projeto do escopo, com user_id = quem criou.
+// tenancy.ErrForbidden, tenancy.ErrProjectNotFound, ErrLimitReached,
+// ErrContentHostLimit e o *ValidationError do intervalo mínimo do plano saem
+// sem embrulho; qualquer outra falha de gravação vira "gravar alvo". O alvo
+// nasce no projeto do escopo, com user_id = quem criou. Sem interval_sec no
+// cadastro, vale o padrão do plano do titular (lido na transação).
 func (s *Service) Create(ctx context.Context, scope tenancy.ProjectScope, in Input) (Target, error) {
 	f := camposDoCadastro(in)
 	if verr := validate(&f); verr != nil {
@@ -81,12 +83,13 @@ func (s *Service) Create(ctx context.Context, scope tenancy.ProjectScope, in Inp
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
 		}
-		if err := s.recusarAlvoAcimaDosTetos(ctx, q, atual.ProjectID, f); err != nil {
+		if err := s.recusarAlvoAcimaDosTetos(ctx, q, atual.ProjectID, &f, in.IntervalSec != 0); err != nil {
 			return err
 		}
 		return inserirAlvo(ctx, q, atual, f.insertTargetParams(atual, id, sealed, in.Enabled, in.TLSWarn, now), f.Tags)
 	})
-	if errors.Is(err, ErrLimitReached) || errors.Is(err, ErrContentHostLimit) || erroDeEscopo(err) {
+	var verr *ValidationError
+	if errors.Is(err, ErrLimitReached) || errors.Is(err, ErrContentHostLimit) || errors.As(err, &verr) || erroDeEscopo(err) {
 		return Target{}, err
 	}
 	if err != nil {
@@ -96,7 +99,10 @@ func (s *Service) Create(ctx context.Context, scope tenancy.ProjectScope, in Inp
 }
 
 // camposDoCadastro traz o cadastro para os campos do alvo, com os padrões no
-// lugar do que veio zerado (zero nunca é válido em nenhum deles).
+// lugar do que veio zerado (zero nunca é válido em nenhum deles). O intervalo
+// padrão daqui só serve a validate (o timeout se confere contra ele); o
+// gravado é o do plano do titular, que recusarAlvoAcimaDosTetos põe no lugar
+// e nunca é menor que este, então o timeout continua cabendo.
 func camposDoCadastro(in Input) fields {
 	return fields{
 		Name:                in.Name,
@@ -112,27 +118,36 @@ func camposDoCadastro(in Input) fields {
 	}
 }
 
-// recusarAlvoAcimaDosTetos conta e decide sob a trava do titular: sem ela, dois
-// POST simultâneos passariam os dois pela contagem. As contagens vêm todas
-// antes do gancho depoisDeContar e das decisões, e o teto de alvos (do
-// titular, somando os projetos dele) tem precedência sobre o teto de regras
-// por host.
-func (s *Service) recusarAlvoAcimaDosTetos(ctx context.Context, q *db.Queries, projectID uuid.UUID, f fields) error {
-	if err := travarAlvosDoTitular(ctx, q, projectID); err != nil {
+// recusarAlvoAcimaDosTetos aplica o plano do titular e conta e decide sob a
+// trava dele: sem ela, dois POST simultâneos passariam os dois pela contagem.
+// Sem intervalo no cadastro (intervaloVeio falso), grava o padrão do plano.
+// O intervalo abaixo do mínimo é 400 antes de qualquer 409, como no PATCH.
+// As contagens vêm todas antes do gancho depoisDeContar e das decisões, e o
+// teto de alvos (do titular, somando os projetos dele) tem precedência sobre
+// o teto de regras por host.
+func (s *Service) recusarAlvoAcimaDosTetos(ctx context.Context, q *db.Queries, projectID uuid.UUID, f *fields, intervaloVeio bool) error {
+	l, err := travarAlvosDoTitular(ctx, q, projectID)
+	if err != nil {
 		return err
+	}
+	if !intervaloVeio {
+		f.IntervalSec = max(DefaultIntervalSec, l.IntervaloMinimoSec)
+	}
+	if verr := conferirIntervaloDoPlano(f.IntervalSec, l); verr != nil {
+		return verr
 	}
 	n, err := q.CountTitularTargets(ctx, projectID)
 	if err != nil {
 		return fmt.Errorf("contar alvos: %w", err)
 	}
-	noHost, err := regrasNoHostDoNovoAlvo(ctx, q, projectID, f)
+	noHost, err := regrasNoHostDoNovoAlvo(ctx, q, projectID, *f)
 	if err != nil {
 		return err
 	}
 	if s.depoisDeContar != nil {
 		s.depoisDeContar()
 	}
-	if n >= MaxTargetsPerUser {
+	if n >= l.Alvos {
 		return ErrLimitReached
 	}
 	if f.ContentRule != nil && noHost >= s.tetoPorHost {
@@ -141,18 +156,19 @@ func (s *Service) recusarAlvoAcimaDosTetos(ctx context.Context, q *db.Queries, p
 	return nil
 }
 
-// travarAlvosDoTitular toma a trava das cotas de alvos do titular do projeto.
-// A chave é a do binário anterior (que travava pelo usuário, o titular e
-// único membro): durante a release os dois contam em fila.
-func travarAlvosDoTitular(ctx context.Context, q *db.Queries, projectID uuid.UUID) error {
-	titular, err := q.ProjectTitular(ctx, projectID)
+// travarAlvosDoTitular toma a trava das cotas de alvos do titular do projeto
+// e devolve os limites do plano dele (nunca os de quem age). A chave é a do
+// binário anterior (que travava pelo usuário, o titular e único membro):
+// durante a release os dois contam em fila.
+func travarAlvosDoTitular(ctx context.Context, q *db.Queries, projectID uuid.UUID) (tenancy.Limites, error) {
+	t, err := q.ProjectTitularPlan(ctx, projectID)
 	if err != nil {
-		return fmt.Errorf("ler o titular do projeto: %w", err)
+		return tenancy.Limites{}, fmt.Errorf("ler o titular do projeto: %w", err)
 	}
-	if err := q.LockTitularTargets(ctx, titular); err != nil {
-		return fmt.Errorf("travar alvos do titular: %w", err)
+	if err := q.LockTitularTargets(ctx, t.TitularID); err != nil {
+		return tenancy.Limites{}, fmt.Errorf("travar alvos do titular: %w", err)
 	}
-	return nil
+	return tenancy.LimitesDe(t.TitularIsOperator), nil
 }
 
 // regrasNoHostDoNovoAlvo conta os alvos do titular com regra no host do alvo
@@ -238,7 +254,8 @@ func (s *Service) List(ctx context.Context, scope tenancy.ProjectScope, before *
 // tudo na mesma transação: dois PATCH simultâneos não se atropelam, e um
 // timeout que cabia no intervalo antigo não passa despercebido no novo.
 //
-// Ordem: papel (403), trava do titular, linha (404), validação (400), teto de
+// Ordem: papel (403), trava do titular, linha (404), validação (400, com o
+// intervalo mínimo do plano do titular quando o intervalo muda), teto de
 // regras por host (409) e só então as escritas (histerese, alvo, validade do
 // certificado). A recusa vem antes de toda escrita para não depender do
 // rollback, e depois da linha para o alheio continuar 404.
@@ -259,13 +276,20 @@ func (s *Service) Update(ctx context.Context, scope tenancy.ProjectScope, id uui
 // As cotas (trava e regras por host) são do titular do projeto, somando os
 // projetos dele; a linha, a histerese, a validade e as tags são do projeto.
 func (s *Service) editarAlvo(ctx context.Context, q *db.Queries, sc tenancy.ProjectScope, id uuid.UUID, p Patch) (Target, error) {
-	row, f, err := s.lerParaEditar(ctx, q, sc, id)
+	row, f, l, err := s.lerParaEditar(ctx, q, sc, id)
 	if err != nil {
 		return Target{}, err
 	}
 	e := novaEdicao(row, f, p)
 	if verr := validate(&e.f); verr != nil {
 		return Target{}, verr
+	}
+	// Só quando o intervalo muda (ruling R3): o alvo legado abaixo do mínimo
+	// continua editável, mesmo pelo cliente que reenvia o objeto inteiro.
+	if p.IntervalSec != nil && *p.IntervalSec != row.IntervalSec {
+		if verr := conferirIntervaloDoPlano(e.f.IntervalSec, l); verr != nil {
+			return Target{}, verr
+		}
 	}
 	if err := s.recusarRegraAcimaDoTeto(ctx, q, sc.ProjectID, e); err != nil {
 		return Target{}, err
@@ -286,26 +310,28 @@ func (s *Service) editarAlvo(ctx context.Context, q *db.Queries, sc tenancy.Proj
 }
 
 // lerParaEditar toma a trava do titular e lê a linha com FOR UPDATE, os
-// headers abertos e as tags. A mesma ordem de travas do Create (consultiva,
-// depois a linha): dois PATCH simultâneos que poriam regra no mesmo host
-// contam em fila. Linha de outro projeto é ErrNotFound.
-func (s *Service) lerParaEditar(ctx context.Context, q *db.Queries, sc tenancy.ProjectScope, id uuid.UUID) (db.Target, fields, error) {
-	if err := travarAlvosDoTitular(ctx, q, sc.ProjectID); err != nil {
-		return db.Target{}, fields{}, err
+// headers abertos, as tags e os limites do plano do titular. A mesma ordem de
+// travas do Create (consultiva, depois a linha): dois PATCH simultâneos que
+// poriam regra no mesmo host contam em fila. Linha de outro projeto é
+// ErrNotFound.
+func (s *Service) lerParaEditar(ctx context.Context, q *db.Queries, sc tenancy.ProjectScope, id uuid.UUID) (db.Target, fields, tenancy.Limites, error) {
+	l, err := travarAlvosDoTitular(ctx, q, sc.ProjectID)
+	if err != nil {
+		return db.Target{}, fields{}, tenancy.Limites{}, err
 	}
 	row, err := q.GetTargetForUpdate(ctx, db.GetTargetForUpdateParams{ProjectID: sc.ProjectID, ID: id})
 	if err != nil {
-		return db.Target{}, fields{}, naoAchado(err)
+		return db.Target{}, fields{}, tenancy.Limites{}, naoAchado(err)
 	}
 	headers, err := OpenHeaders(s.box, row.ID, row.HeadersEnc)
 	if err != nil {
-		return db.Target{}, fields{}, err
+		return db.Target{}, fields{}, tenancy.Limites{}, err
 	}
 	tags, err := lerTags(ctx, q, sc.ProjectID, row.ID)
 	if err != nil {
-		return db.Target{}, fields{}, err
+		return db.Target{}, fields{}, tenancy.Limites{}, err
 	}
-	return row, fieldsDaLinha(row, headers, tags), nil
+	return row, fieldsDaLinha(row, headers, tags), l, nil
 }
 
 // edicao é o PATCH já aplicado à linha gravada, ainda sem nenhuma escrita:

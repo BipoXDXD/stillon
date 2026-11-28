@@ -12,7 +12,8 @@ import (
 	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
-// repoFalso guarda o que EnsureDefault, Create, ChangeRole e Rename receberam.
+// repoFalso guarda o que EnsureDefault, Create, ChangeRole, Rename e Delete
+// receberam.
 type repoFalso struct {
 	nowRecebido   time.Time
 	escopo        tenancy.ProjectScope
@@ -46,6 +47,11 @@ func (r *repoFalso) CancelTransfer(context.Context, uuid.UUID, uuid.UUID) error 
 func (r *repoFalso) Rename(_ context.Context, _, projeto uuid.UUID, nome string) (tenancy.ProjectSummary, error) {
 	r.nomeRecebido = nome
 	return tenancy.ProjectSummary{ID: projeto, Name: nome}, nil
+}
+
+func (r *repoFalso) Delete(_ context.Context, _, _ uuid.UUID, nome string, now time.Time) error {
+	r.nomeRecebido, r.nowRecebido = nome, now
+	return nil
 }
 
 func (r *repoFalso) Membership(context.Context, uuid.UUID, uuid.UUID) (tenancy.ProjectScope, error) {
@@ -142,6 +148,11 @@ func (r repoQueFalha) Rename(context.Context, uuid.UUID, uuid.UUID, string) (ten
 	return tenancy.ProjectSummary{}, nil
 }
 
+func (r repoQueFalha) Delete(context.Context, uuid.UUID, uuid.UUID, string, time.Time) error {
+	r.t.Error("Delete chamado")
+	return nil
+}
+
 func TestScopeRefusesNilProjectWithoutRepository(t *testing.T) {
 	svc := tenancy.NewService(repoQueFalha{t: t}, clock.NewFake(time.Now()))
 
@@ -222,5 +233,22 @@ func TestServiceAcceptTransferUsesClock(t *testing.T) {
 	}
 	if !repo.nowRecebido.Equal(agora) {
 		t.Errorf("now repassado = %v, queria %v (clk.Now())", repo.nowRecebido, agora)
+	}
+}
+
+// A confirmação da exclusão chega aparada ao repositório, com a hora do
+// relógio do serviço; caixa e acentos ficam como vieram.
+func TestServiceDeleteTrimsConfirmationAndPassesClock(t *testing.T) {
+	agora := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	repo := &repoFalso{}
+	svc := tenancy.NewService(repo, clock.NewFake(agora))
+	if err := svc.Delete(context.Background(), uuid.New(), uuid.New(), "  Équipe  "); err != nil {
+		t.Fatal(err)
+	}
+	if repo.nomeRecebido != "Équipe" {
+		t.Errorf("nome repassado = %q, queria \"Équipe\"", repo.nomeRecebido)
+	}
+	if !repo.nowRecebido.Equal(agora) {
+		t.Errorf("now repassado = %v, queria %v", repo.nowRecebido, agora)
 	}
 }

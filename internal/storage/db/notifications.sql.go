@@ -71,7 +71,7 @@ type ClaimDueNotificationsRow struct {
 	CreatedAt      time.Time
 	LeaseToken     string
 	ChannelID      uuid.UUID
-	UserID         uuid.UUID
+	UserID         *uuid.UUID
 	Kind           string
 	ConfigEnc      []byte
 	Enabled        bool

@@ -22,6 +22,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/storage"
 	"github.com/BipoXDXD/stillon/internal/storage/db"
 	"github.com/BipoXDXD/stillon/internal/storage/testdb"
+	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
 type discordFalso struct {
@@ -41,7 +42,7 @@ type carteiroFalso struct {
 	err   error
 }
 
-func (f *carteiroFalso) SendVerification(_ context.Context, _ crypto.Secret, link string) error {
+func (f *carteiroFalso) SendVerification(_ context.Context, _ uuid.UUID, _ crypto.Secret, link string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
@@ -319,7 +320,7 @@ func apiComTetoDeVerificacao(t *testing.T, limite int) *api {
 	if err != nil {
 		t.Fatal(err)
 	}
-	teto := storage.NewTetoDeEmailsDeConta(a.pool, a.clk, limite)
+	teto := storage.NewTetoDeEmailsDeConta(a.pool, a.clk, limite, contaemail.TetoDiarioPorConta)
 	enviador := contaemail.New(&transporteContado{}, teto, a.deps.LimitesIP, testIPHashKey, slog.New(slog.DiscardHandler))
 	a.deps.Channels = notify.NewChannelService(a.pool, box, a.clk, a.discord,
 		contaemail.NovaVerificacaoComTeto(enviador, a.email), a.cfg.PublicBaseURL)
@@ -475,7 +476,7 @@ func TestChannelLimitIs409(t *testing.T) {
 	ctx := context.Background()
 	agora := a.clk.Now()
 	err := testdb.NoProjetoPadrao(t, a.pool, a.userID, func(q *db.Queries, projeto uuid.UUID) error {
-		for range notify.MaxChannels {
+		for range tenancy.LimitesDe(false).CanaisPorProjeto {
 			if err := q.InsertChannel(ctx, db.InsertChannelParams{
 				ID: uuid.Must(uuid.NewV7()), UserID: a.userID, ProjectID: projeto, Kind: "discord", ConfigEnc: []byte{1},
 				VerifiedAt: &agora, CreatedAt: agora,

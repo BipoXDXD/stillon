@@ -428,9 +428,7 @@ func TestFamilyProofsAreDeletedWithTheUser(t *testing.T) {
 	usuario, familia := b.familia(t)
 	falhar(t, b.reservar(t, usuario, familia))
 
-	if _, err := b.pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, usuario); err != nil {
-		t.Fatal(err)
-	}
+	testdb.ApagarUsuario(t, usuario)
 
 	if n := b.tamanho(t); n != 0 {
 		t.Errorf("%d linhas depois de apagar o usuário, queria 0", n)

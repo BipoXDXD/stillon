@@ -569,19 +569,17 @@ func TestDeletingAHeartbeatTakesItsTags(t *testing.T) {
 	}
 }
 
-// Apagar o dono leva heartbeats, eventos e incidentes, como no heartbeat.
+// Apagar o dono com o Projeto padrão leva heartbeats, eventos e incidentes,
+// pela cascata do project_id.
 func TestDeletingTheOwnerCascades(t *testing.T) {
 	pool := testdb.New(t)
-	ctx := context.Background()
 	dono, vizinho := novoUsuario(t, pool), novoUsuario(t, pool)
 	hb := novoHeartbeat(t, pool, dono, "a")
 	novoEvento(t, pool, hb)
 	novoIncidenteDeHeartbeat(t, pool, hb)
 	novoEvento(t, pool, novoHeartbeat(t, pool, vizinho, "b"))
 
-	if _, err := pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, dono); err != nil {
-		t.Fatal(err)
-	}
+	testdb.ApagarUsuario(t, dono)
 	for tabela, want := range map[string]int{"heartbeats": 1, "heartbeat_events": 1, "incidents": 0} {
 		if n := contarComoSondador(t, pool, `SELECT count(*) FROM `+tabela); n != want {
 			t.Errorf("%s ficou com %d linhas, queria %d (as do vizinho)", tabela, n, want)

@@ -34,11 +34,8 @@ type projectResponse struct {
 	Role      string         `json:"role"`
 	CreatedAt time.Time      `json:"created_at"`
 	Limits    limitsResponse `json:"limits"`
-	// PendingTitular: a titularidade foi proposta a quem pede (PR 4.3). Só
-	// sai quando true: o schema Projeto do painel ainda não tem o campo, e o
-	// teste de contrato dele exige exatamente as chaves do schema (o 4.4 o
-	// acrescenta).
-	PendingTitular bool `json:"pending_titular,omitempty"`
+	// PendingTitular: a titularidade foi proposta a quem pede (PR 4.3).
+	PendingTitular bool `json:"pending_titular"`
 }
 
 // limitsResponse são as cotas do titular do projeto (tenancy.Limites): o
@@ -119,6 +116,37 @@ func (h *ProjectHandlers) Rename(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteError(w, r, apierr.CodeNotFound)
 	default:
 		h.recusarNome(w, r, "renomear projeto", err)
+	}
+}
+
+// Delete é DELETE /api/v1/projects/{projectID} com {"name": ...}, o nome do
+// projeto digitado como confirmação: excluir é de owner (403 para os outros
+// papéis), o Projeto padrão é 409, e o nome diferente do gravado (caixa e
+// acentos contam; o espaço das pontas não) é 400. Atrás de ProjetoDoCaminho,
+// como o renomear: o não membro recebe o 404 de projeto inexistente.
+func (h *ProjectHandlers) Delete(w http.ResponseWriter, r *http.Request) {
+	sc, ok := escopo(w, r)
+	if !ok {
+		return
+	}
+	var req projectRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	err := h.svc.Delete(r.Context(), sc.UserID, sc.ProjectID, req.Name)
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, tenancy.ErrForbidden):
+		apierr.WriteError(w, r, apierr.CodeForbidden)
+	case errors.Is(err, tenancy.ErrProjectNotFound):
+		apierr.WriteError(w, r, apierr.CodeNotFound)
+	case errors.Is(err, tenancy.ErrDefaultProjectProtected):
+		apierr.WriteError(w, r, apierr.CodeDefaultProjectProtected)
+	case errors.Is(err, tenancy.ErrConfirmationMismatch):
+		campoInvalido(w, r, "name", "mismatch")
+	default:
+		erroInterno(w, r, "excluir projeto", err)
 	}
 }
 
