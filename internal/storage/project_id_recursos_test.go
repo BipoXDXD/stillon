@@ -229,9 +229,7 @@ func TestApagarUsuarioRecusaDiretoELevaRecursosPeloProjeto(t *testing.T) {
 	alvo := novoAlvo(t, pool, dono, agora)
 
 	_, err := admin.Exec(ctx, `DELETE FROM users WHERE id = $1`, dono)
-	if pgErr := erroPG(t, err, "23001"); pgErr.ConstraintName != "projects_titular_id_fkey" {
-		t.Errorf("restrição = %q; queria projects_titular_id_fkey", pgErr.ConstraintName)
-	}
+	erroRestrict(t, err, "projects_titular_id_fkey")
 
 	testdb.ApagarUsuario(t, dono)
 	var usuarios, projetos, alvos int

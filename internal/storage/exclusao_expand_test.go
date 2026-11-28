@@ -81,6 +81,20 @@ func erroPG(t *testing.T, err error, quer string) *pgconn.PgError {
 	return pgErr
 }
 
+// erroRestrict confere a recusa de uma FK ON DELETE RESTRICT pelo nome da
+// restrição. O código muda com a versão: o Postgres 18 devolve
+// restrict_violation (23001); o 17, foreign_key_violation (23503).
+func erroRestrict(t *testing.T, err error, restricao string) {
+	t.Helper()
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || (pgErr.Code != "23001" && pgErr.Code != "23503") {
+		t.Fatalf("erro = %v; queria SQLSTATE 23001 ou 23503", err)
+	}
+	if pgErr.ConstraintName != restricao {
+		t.Errorf("restrição = %q; queria %s", pgErr.ConstraintName, restricao)
+	}
+}
+
 func TestExcluirUsuarioAnulaUserIDDosRecursos(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
@@ -162,12 +176,9 @@ func TestApagarTitularDiretoRecusa(t *testing.T) {
 	alvo := novoAlvo(t, pool, a, agora)
 	admin := testdb.Admin(t)
 
-	// ON DELETE RESTRICT recusa com restrict_violation (23001), e não com o
-	// 23503 de NO ACTION: confere na hora, sem esperar o fim do comando.
+	// ON DELETE RESTRICT confere na hora, sem esperar o fim do comando.
 	_, err := admin.Exec(ctx, `DELETE FROM users WHERE id = $1`, a)
-	if pgErr := erroPG(t, err, "23001"); pgErr.ConstraintName != "projects_titular_id_fkey" {
-		t.Errorf("restrição = %q; queria projects_titular_id_fkey", pgErr.ConstraintName)
-	}
+	erroRestrict(t, err, "projects_titular_id_fkey")
 
 	var projetos, alvos int
 	if err := admin.QueryRow(ctx, `

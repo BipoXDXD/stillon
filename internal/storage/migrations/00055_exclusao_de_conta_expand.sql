@@ -33,7 +33,7 @@ ALTER TABLE status_pages ALTER COLUMN user_id DROP NOT NULL,
 
 -- 2. Segunda barreira (B5): apagar o titular sem apagar antes os projetos
 --    dele é recusado, em vez de levar os projetos (e os recursos) junto.
---    RESTRICT recusa com restrict_violation (23001), na hora.
+--    RESTRICT recusa na hora: 23001 no Postgres 18, 23503 no 17.
 ALTER TABLE projects DROP CONSTRAINT projects_titular_id_fkey,
     ADD CONSTRAINT projects_titular_id_fkey
         FOREIGN KEY (titular_id) REFERENCES users(id) ON DELETE RESTRICT;
