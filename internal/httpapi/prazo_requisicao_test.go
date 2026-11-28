@@ -20,6 +20,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/config"
 	"github.com/BipoXDXD/stillon/internal/crypto"
+	"github.com/BipoXDXD/stillon/internal/discordlink"
 	"github.com/BipoXDXD/stillon/internal/httpapi"
 	"github.com/BipoXDXD/stillon/internal/httpapi/middleware"
 	"github.com/BipoXDXD/stillon/internal/notify"
@@ -185,6 +186,7 @@ func rotasSemBancoCom(t *testing.T, cfg *config.Config, ping func(context.Contex
 		LimitesIP:  middleware.NovosOrcamentosEmMemoria(ctx, clk),
 		Exportacao: exportadorSemBanco{},
 		Exclusao:   excluidorSemBanco{},
+		Discord:    discordlink.NewService(nil, discordlink.Options{}, nil, clk, cfg.IPHashKey),
 	}
 	if ajustar != nil {
 		ajustar(&d)
@@ -307,6 +309,7 @@ func TestRoutesRecusaDepsSemProjects(t *testing.T) {
 		LimitesIP:  middleware.NovosOrcamentosEmMemoria(ctx, clk),
 		Exportacao: exportadorSemBanco{},
 		Exclusao:   excluidorSemBanco{},
+		Discord:    discordlink.NewService(nil, discordlink.Options{}, nil, clk, cfg.IPHashKey),
 	})
 }
 
@@ -332,6 +335,7 @@ func TestRoutesRecusaDepsSemEmailConfirmado(t *testing.T) {
 		LimitesIP:   middleware.NovosOrcamentosEmMemoria(ctx, clk),
 		Exportacao:  exportadorSemBanco{},
 		Exclusao:    excluidorSemBanco{},
+		Discord:     discordlink.NewService(nil, discordlink.Options{}, nil, clk, cfg.IPHashKey),
 	})
 }
 
@@ -366,6 +370,7 @@ func TestRoutesRecusaDepsSemCadastroPublico(t *testing.T) {
 				LimitesIP:  middleware.NovosOrcamentosEmMemoria(ctx, clk),
 				Exportacao: exportadorSemBanco{},
 				Exclusao:   excluidorSemBanco{},
+				Discord:    discordlink.NewService(nil, discordlink.Options{}, nil, clk, cfg.IPHashKey),
 			}
 			c.tirar(&deps)
 			defer func() {
@@ -448,6 +453,7 @@ func TestVerifyAplicaOPrazoDaConfiguracao(t *testing.T) {
 		LimitesIP:  middleware.NovosOrcamentosEmMemoria(ctx, clk),
 		Exportacao: exportadorSemBanco{},
 		Exclusao:   excluidorSemBanco{},
+		Discord:    discordlink.NewService(nil, discordlink.Options{}, nil, clk, cfg.IPHashKey),
 	})
 	for _, rota := range []struct{ metodo, caminho string }{
 		{http.MethodGet, "/verify/" + strings.Repeat("A", 43)},

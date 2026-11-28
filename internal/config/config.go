@@ -15,6 +15,7 @@ import (
 	"net/mail"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -552,6 +553,11 @@ func (l *leitor) exigirTurnstilePareado(cfg *Config) {
 	}
 }
 
+// snowflakeDoDiscord é o formato de um ID do Discord, o mesmo dos CHECKs de
+// discord_links e do discordapi: servidor e cargo fora dele virariam uma
+// falha de configuração só no worker, depois do boot.
+var snowflakeDoDiscord = regexp.MustCompile(`^[1-9][0-9]{16,19}$`)
+
 // exigirDiscord cobra que as seis variáveis do Discord andam juntas, como o
 // par do Resend, e que o callback do OAuth nunca caia para http remoto: com a
 // função ligada, PUBLIC_BASE_URL é https, ou http de loopback com a flag
@@ -567,6 +573,15 @@ func (l *leitor) exigirDiscord(cfg *Config) {
 	if len(faltam) > 0 && len(faltam) < len(discordNomes) {
 		l.falha("%s andam juntas: defina as seis, ou nenhuma (faltam: %s)",
 			strings.Join(discordNomes[:], ", "), strings.Join(faltam, ", "))
+	}
+	if cfg.DiscordEnabled() {
+		for _, id := range []struct{ nome, valor string }{
+			{"DISCORD_GUILD_ID", cfg.DiscordGuildID}, {"DISCORD_VERIFIED_ROLE_ID", cfg.DiscordVerifiedRoleID},
+		} {
+			if !snowflakeDoDiscord.MatchString(id.valor) {
+				l.falha("%s precisa ser um ID do Discord: só dígitos, de 17 a 20, sem zero à esquerda", id.nome)
+			}
+		}
 	}
 	if cfg.DiscordAllowInsecureLoopback && (EhHTTPS(cfg.PublicBaseURL) || !hostLocal(cfg.PublicBaseURL)) {
 		l.falha("DISCORD_ALLOW_INSECURE_LOOPBACK=true só vale com PUBLIC_BASE_URL http em localhost ou num IP de loopback")

@@ -785,8 +785,8 @@ var discordCanarios = map[string]string{
 	"DISCORD_OAUTH_CLIENT_ID":     "canario-client-id-111",
 	"DISCORD_OAUTH_CLIENT_SECRET": "canario-client-secret-222",
 	"DISCORD_BOT_TOKEN":           "canario-bot-token-333",
-	"DISCORD_GUILD_ID":            "canario-guild-444",
-	"DISCORD_VERIFIED_ROLE_ID":    "canario-role-555",
+	"DISCORD_GUILD_ID":            "444000000000000444",
+	"DISCORD_VERIFIED_ROLE_ID":    "555000000000000555",
 	"DISCORD_INVITE_URL":          "https://discord.gg/canario666",
 }
 
@@ -797,6 +797,27 @@ func envComDiscord(publicBaseURL string) map[string]string {
 		env[nome] = valor
 	}
 	return env
+}
+
+// O servidor e o cargo são IDs do Discord (snowflakes, o formato dos CHECKs
+// de discord_links): um valor fora dele derruba o boot nomeando a variável,
+// sem repetir o valor, em vez de virar uma falha de config no worker.
+func TestConfigDiscordIDsPrecisamSerSnowflake(t *testing.T) {
+	for _, nome := range []string{"DISCORD_GUILD_ID", "DISCORD_VERIFIED_ROLE_ID"} {
+		for _, valor := range []string{"canario-777", "0777000000000000777", "777", "7770000000000000000777", " 777000000000000777x"} {
+			t.Run(nome+"="+valor, func(t *testing.T) {
+				env := envComDiscord("https://stillon.example")
+				env[nome] = valor
+				_, err := Load(getenvFrom(env))
+				if err == nil || !strings.Contains(err.Error(), nome) {
+					t.Fatalf("aceito (err = %v)", err)
+				}
+				if strings.Contains(err.Error(), strings.TrimSpace(valor)) {
+					t.Errorf("erro repete o valor: %v", err)
+				}
+			})
+		}
+	}
 }
 
 // Todo subconjunto de uma a cinco das seis variáveis derruba o boot. Nenhuma
