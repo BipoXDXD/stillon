@@ -790,19 +790,40 @@ func TestAcceptRaisesIntervalsToReceiverMinimum(t *testing.T) {
 	}
 }
 
-// Receptor operador: o mínimo dele (30) não sobe nem desce o alvo de 300 s.
+// Receptor operador: o alvo de 60 s fica com 60, porque o mínimo dele é 30.
 func TestAcceptByOperatorKeepsIntervals(t *testing.T) {
 	pool := testdb.New(t)
 	c := novaCessao(t, pool)
 	st := pgstore.New(pool)
 	testdb.Operador(t, c.b)
-	alvo := alvoComIntervalo(t, c.a, c.pa, 300, time.Now())
+	alvo := alvoComIntervalo(t, c.a, c.pa, 60, time.Now())
 	propor(t, st, c.a, c.pa, c.b)
 
 	if _, err := st.AcceptTransfer(context.Background(), c.b, c.pa, time.Now()); err != nil {
 		t.Fatalf("aceitar: %v", err)
 	}
-	if intervalo, _ := intervaloDe(t, alvo); intervalo != 300 {
-		t.Errorf("intervalo = %d depois do aceite do operador, queria 300", intervalo)
+	if intervalo, _ := intervaloDe(t, alvo); intervalo != 60 {
+		t.Errorf("intervalo = %d depois do aceite do operador, queria 60", intervalo)
+	}
+}
+
+// Receptor operador escapa das cotas grátis no aceite: PA com um alvo, um
+// heartbeat e um canal acima dos tetos grátis passa, porque valem os dele.
+func TestAcceptByOperatorUsesOperatorLimits(t *testing.T) {
+	pool := testdb.New(t)
+	c := novaCessao(t, pool)
+	st := pgstore.New(pool)
+	testdb.Operador(t, c.b)
+	gratis := tenancy.LimitesDe(false)
+	encher(t, encherAlvos, c.a, c.pa, gratis.Alvos+1)
+	encher(t, encherHeartbeats, c.a, c.pa, gratis.Heartbeats+1)
+	encher(t, encherCanais, c.a, c.pa, gratis.CanaisPorProjeto+1)
+	propor(t, st, c.a, c.pa, c.b)
+
+	if _, err := st.AcceptTransfer(context.Background(), c.b, c.pa, time.Now()); err != nil {
+		t.Errorf("aceite do operador acima das cotas grátis: %v", err)
+	}
+	if got := titularDe(t, c.pa); got != c.b {
+		t.Errorf("titular = %s, queria B", got)
 	}
 }

@@ -15,9 +15,8 @@ import (
 // recurso do incidente (spec §8), e não por canal de quem criou o recurso.
 // Os ids são UUIDv7 gerados aqui, como em toda a aplicação (spec §4.2); com
 // no máximo tenancy.LimitesDe(true).CanaisPorProjeto canais, um INSERT por
-// canal é barato. O
-// UNIQUE (incident, channel, event, seq), com seq 0 na abertura e no
-// fechamento, torna a repetição inofensiva.
+// canal é barato. O UNIQUE (incident, channel, event, seq), com seq 0 na
+// abertura e no fechamento, torna a repetição inofensiva.
 func enfileirar(ctx context.Context, q *db.Queries, incidente uuid.UUID, evento string, em time.Time) error {
 	canais, err := q.ListDeliverableChannelsForIncident(ctx, incidente)
 	if err != nil {
