@@ -449,3 +449,35 @@ func composeConfig(t *testing.T, linhaDaLista string) (string, error) {
 	saida, err := cmd.CombinedOutput()
 	return string(saida), err
 }
+
+// As seis variáveis da vinculação Discord chegam ao app vazias por padrão: o
+// compose sobe sem elas, e a função fica desligada até o operador definir as
+// seis. A flag de loopback é só de desenvolvimento e não entra na produção.
+func TestComposeProdDiscordVaziaPorPadrao(t *testing.T) {
+	const prod = "../../deploy/vps/compose.prod.yaml"
+	app := servicoDe(t, prod, "app")
+	modelo, err := os.ReadFile("../../deploy/vps/env.exemplo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, nome := range variaveisDiscord {
+		linha := regexp.MustCompile(`(?m)^      ` + nome + `: \$\{` + nome + `:-\}$`)
+		if !linha.MatchString(app) {
+			t.Errorf("compose.prod.yaml: o environment do app não tem %s: ${%s:-}", nome, nome)
+		}
+		if !regexp.MustCompile(`(?m)^` + nome + `=$`).Match(modelo) {
+			t.Errorf("env.exemplo: falta a linha vazia %s=", nome)
+		}
+	}
+	const flag = "DISCORD_ALLOW_INSECURE_LOOPBACK"
+	compose, err := os.ReadFile(prod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(compose), flag) {
+		t.Errorf("compose.prod.yaml cita %s, que é só de desenvolvimento", flag)
+	}
+	if strings.Contains(string(modelo), flag) {
+		t.Errorf("env.exemplo cita %s, que é só de desenvolvimento", flag)
+	}
+}

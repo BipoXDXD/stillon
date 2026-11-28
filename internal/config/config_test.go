@@ -776,3 +776,142 @@ func TestLogValueRedactsTheTurnstileSecret(t *testing.T) {
 		t.Errorf("o log vazou o secret do Turnstile: %s", buf.String())
 	}
 }
+
+// As seis variáveis da vinculação Discord, cada uma com um valor canário: o
+// erro de boot nomeia as variáveis e nunca repete um valor (dois deles são
+// segredos).
+var discordCanarios = map[string]string{
+	"DISCORD_OAUTH_CLIENT_ID":     "canario-client-id-111",
+	"DISCORD_OAUTH_CLIENT_SECRET": "canario-client-secret-222",
+	"DISCORD_BOT_TOKEN":           "canario-bot-token-333",
+	"DISCORD_GUILD_ID":            "canario-guild-444",
+	"DISCORD_VERIFIED_ROLE_ID":    "canario-role-555",
+	"DISCORD_INVITE_URL":          "https://discord.gg/canario666",
+}
+
+var variaveisDiscord = []string{
+	"DISCORD_OAUTH_CLIENT_ID", "DISCORD_OAUTH_CLIENT_SECRET", "DISCORD_BOT_TOKEN",
+	"DISCORD_GUILD_ID", "DISCORD_VERIFIED_ROLE_ID", "DISCORD_INVITE_URL",
+}
+
+func envComDiscord(publicBaseURL string) map[string]string {
+	env := validEnv()
+	env["PUBLIC_BASE_URL"] = publicBaseURL
+	for nome, valor := range discordCanarios {
+		env[nome] = valor
+	}
+	return env
+}
+
+// Todo subconjunto de uma a cinco das seis variáveis derruba o boot. Nenhuma
+// desliga a função; as seis a ligam.
+func TestConfigDiscordParcialSemValoresNoErro(t *testing.T) {
+	for mascara := 0; mascara < 1<<len(variaveisDiscord); mascara++ {
+		env := validEnv()
+		var definidas []string
+		for i, nome := range variaveisDiscord {
+			if mascara&(1<<i) != 0 {
+				env[nome] = discordCanarios[nome]
+				definidas = append(definidas, nome)
+			}
+		}
+		t.Run(strings.Join(definidas, "+"), func(t *testing.T) {
+			cfg, err := Load(getenvFrom(env))
+			switch len(definidas) {
+			case 0, len(variaveisDiscord):
+				if err != nil {
+					t.Fatalf("recusado: %v", err)
+				}
+				if quer := len(definidas) > 0; cfg.DiscordEnabled() != quer {
+					t.Errorf("DiscordEnabled = %v, queria %v", cfg.DiscordEnabled(), quer)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("aceito com configuração parcial")
+			}
+			for _, nome := range variaveisDiscord {
+				if !strings.Contains(err.Error(), nome) {
+					t.Errorf("erro não nomeia %s: %v", nome, err)
+				}
+			}
+			for _, valor := range discordCanarios {
+				if strings.Contains(err.Error(), valor) {
+					t.Errorf("erro repete o valor %q: %v", valor, err)
+				}
+			}
+		})
+	}
+}
+
+// A flag de loopback só existe para o desenvolvimento local: com ela, nem
+// https nem http remoto passam.
+func TestConfigDiscordLoopbackRecusaHTTPSEHostRemoto(t *testing.T) {
+	casos := []struct {
+		url string
+		ok  bool
+	}{
+		{"https://stillon.example", false},
+		{"http://stillon.example", false},
+		{"http://192.0.2.10:8080", false},
+		{"http://localhost:8080", true},
+		{"http://127.0.0.1:8080", true},
+	}
+	for _, c := range casos {
+		t.Run(c.url, func(t *testing.T) {
+			env := envComDiscord(c.url)
+			env["DISCORD_ALLOW_INSECURE_LOOPBACK"] = "true"
+			cfg, err := Load(getenvFrom(env))
+			if !c.ok {
+				if err == nil || !strings.Contains(err.Error(), "DISCORD_ALLOW_INSECURE_LOOPBACK") {
+					t.Fatalf("aceito (err = %v)", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("recusado: %v", err)
+			}
+			if !cfg.DiscordEnabled() || !cfg.DiscordAllowInsecureLoopback {
+				t.Errorf("DiscordEnabled = %v, DiscordAllowInsecureLoopback = %v", cfg.DiscordEnabled(), cfg.DiscordAllowInsecureLoopback)
+			}
+		})
+	}
+	t.Run("valor que não é booleano", func(t *testing.T) {
+		env := envComDiscord("http://localhost:8080")
+		env["DISCORD_ALLOW_INSECURE_LOOPBACK"] = "sim"
+		if _, err := Load(getenvFrom(env)); err == nil || !strings.Contains(err.Error(), "DISCORD_ALLOW_INSECURE_LOOPBACK precisa ser true ou false") {
+			t.Fatalf("aceito (err = %v)", err)
+		}
+	})
+}
+
+// Ligada e sem a flag, a função exige PUBLIC_BASE_URL https: nunca cai para
+// http, nem em localhost.
+func TestConfigDiscordLigadoExigeHTTPSOuLoopbackExplicito(t *testing.T) {
+	casos := []struct {
+		url string
+		ok  bool
+	}{
+		{"http://stillon.example", false},
+		{"http://localhost:8080", false},
+		{"", false},
+		{"https://stillon.example", true},
+	}
+	for _, c := range casos {
+		t.Run(c.url, func(t *testing.T) {
+			cfg, err := Load(getenvFrom(envComDiscord(c.url)))
+			if !c.ok {
+				if err == nil || !strings.Contains(err.Error(), "a vinculação Discord exige") {
+					t.Fatalf("aceito (err = %v)", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("recusado: %v", err)
+			}
+			if !cfg.DiscordEnabled() || cfg.DiscordAllowInsecureLoopback {
+				t.Errorf("DiscordEnabled = %v, DiscordAllowInsecureLoopback = %v", cfg.DiscordEnabled(), cfg.DiscordAllowInsecureLoopback)
+			}
+		})
+	}
+}
