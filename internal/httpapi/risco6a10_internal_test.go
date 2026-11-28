@@ -80,7 +80,7 @@ func novoCenarioDoUsuarioSumido(t *testing.T) *cenarioDoUsuarioSumido {
 		t.Fatal(err)
 	}
 
-	// O gatilho apaga só a linha de users, que o RESTRICT do titular (00055)
+	// O gatilho apaga só a linha de users, que o RESTRICT do titular (00054)
 	// só deixa passar sem projeto do usuário.
 	testdb.ApagarProjetosDoTitular(t, usuario)
 	gatilho := &apagaUsuarioNaLeitura{outro: pool, usuario: usuario}

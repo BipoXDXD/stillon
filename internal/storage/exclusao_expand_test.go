@@ -20,12 +20,12 @@ import (
 	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
-// A 00055 prepara a exclusão de conta (expand): o que a conta criou em projeto
+// A 00054 prepara a exclusão de conta (expand): o que a conta criou em projeto
 // alheio fica, com user_id NULL (ON DELETE SET NULL), e apagar o titular sem
 // apagar antes os projetos dele é recusado (ON DELETE RESTRICT).
 
 // tabelasComCriador são as tabelas de recurso cujo user_id é quem criou a
-// linha, e que a 00055 tornou anulável.
+// linha, e que a 00054 tornou anulável.
 var tabelasComCriador = []string{"targets", "heartbeats", "notif_channels", "status_pages"}
 
 // recursosDoMembro cria, em InProjectTx(membro, projeto), um alvo, um
@@ -180,7 +180,7 @@ func TestApagarTitularDiretoRecusa(t *testing.T) {
 	}
 }
 
-// estadoDaExclusaoExpand descreve o que a 00055 muda: a nulidade das quatro
+// estadoDaExclusaoExpand descreve o que a 00054 muda: a nulidade das quatro
 // colunas, a definição das cinco FKs, o corpo das duas funções e as políticas
 // de projects.
 func estadoDaExclusaoExpand(t *testing.T, pool *pgxpool.Pool) string {

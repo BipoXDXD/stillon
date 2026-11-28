@@ -278,7 +278,7 @@ func TestTOTPRoutesAnswerUnauthorizedWhenTheUserVanishes(t *testing.T) {
 			}
 
 			// O DELETE abaixo apaga só a linha de users, que o RESTRICT do
-			// titular (00055) só deixa passar sem projeto do usuário.
+			// titular (00054) só deixa passar sem projeto do usuário.
 			testdb.ApagarProjetosDoTitular(t, a.userID)
 			tx, err := a.pool.Begin(ctx)
 			if err != nil {

@@ -16,7 +16,7 @@ import (
 )
 
 // Quem criou o canal excluiu a conta: o canal fica no projeto com user_id NULL
-// (00055), e a falha definitiva vai para a auditoria com user_id NULL. Um
+// (00054), e a falha definitiva vai para a auditoria com user_id NULL. Um
 // user_id inventado daria 23503 na FK de audit_log e a auditoria não entraria.
 func TestDispatcherComCanalSemCriador(t *testing.T) {
 	log := &logSeguro{}

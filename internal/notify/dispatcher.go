@@ -567,7 +567,7 @@ func (d *Dispatcher) persistir(gravacoes context.Context, n db.ClaimDueNotificat
 			}
 			// Falha definitiva vai para a trilha de auditoria (spec §8), em
 			// nome de quem criou o canal. Canal cujo criador excluiu a conta
-			// (user_id NULL, 00055) grava a auditoria com user_id NULL.
+			// (user_id NULL, 00054) grava a auditoria com user_id NULL.
 			id, err := uuid.NewV7()
 			if err != nil {
 				return err
