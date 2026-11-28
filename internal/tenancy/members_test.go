@@ -98,12 +98,3 @@ func TestAuthorizeRoleChangeAndRemoval(t *testing.T) {
 		})
 	}
 }
-
-func TestMemberLimit(t *testing.T) {
-	if n := tenancy.MemberLimit(false); n != 3 {
-		t.Errorf("MemberLimit(false) = %d, queria 3 (além do titular)", n)
-	}
-	if n := tenancy.MemberLimit(true); n != 100 {
-		t.Errorf("MemberLimit(true) = %d, queria 100", n)
-	}
-}

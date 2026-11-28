@@ -213,7 +213,7 @@ func (s *Store) conferirCotaDoReceptor(ctx context.Context, q *db.Queries, proje
 	if err != nil {
 		return fmt.Errorf("contar convites pendentes: %w", err)
 	}
-	if membros+pendentes > int64(tenancy.MemberLimit(operador)) {
+	if membros+pendentes > int64(tenancy.LimitesDe(operador).MembrosPorProjeto) {
 		return tenancy.ErrMemberLimit
 	}
 	return nil
