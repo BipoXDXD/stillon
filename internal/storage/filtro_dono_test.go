@@ -83,7 +83,7 @@ func TestGetTargetFiltersProjectWithoutRLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("A lendo o próprio alvo: %v", err)
 	}
-	if alvo.ID != alvoA || alvo.UserID != a {
+	if alvo.ID != alvoA || alvo.UserID == nil || *alvo.UserID != a {
 		t.Errorf("A leu id %s do dono %s, queria %s de %s", alvo.ID, alvo.UserID, alvoA, a)
 	}
 }
@@ -373,7 +373,7 @@ func TestGetTargetForUpdateFiltersProjectWithoutRLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("A travando o próprio alvo: %v", err)
 	}
-	if alvo.ID != alvoA || alvo.UserID != a {
+	if alvo.ID != alvoA || alvo.UserID == nil || *alvo.UserID != a {
 		t.Errorf("A travou id %s do dono %s, queria %s de %s", alvo.ID, alvo.UserID, alvoA, a)
 	}
 }

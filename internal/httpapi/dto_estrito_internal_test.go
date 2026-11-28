@@ -58,6 +58,7 @@ func corposEstritos() map[string]corpoEstrito {
 			aninhados: []string{`{"items":[` + item + `]}`}},
 		"ProjectHandlers.Create":          {handler: projetos.Create, valido: `{"name":"Projeto"}`},
 		"ProjectHandlers.Rename":          {handler: noProjetoPadrao(projetos.Rename), valido: `{"name":"Projeto"}`},
+		"ProjectHandlers.Delete":          {handler: noProjetoPadrao(projetos.Delete), valido: `{"name":"Projeto"}`},
 		"MemberHandlers.ChangeRole":       {handler: noProjetoPadrao(membros.ChangeRole), valido: `{"role":"viewer"}`},
 		"ProjectHandlers.ProposeTransfer": {handler: noProjetoPadrao(projetos.ProposeTransfer), valido: `{"user_id":"` + uuid.NewString() + `"}`},
 		"InvitationHandlers.Create":       {handler: noProjetoPadrao(convites.Create), valido: `{"email":"a@exemplo.com","role":"viewer"}`},

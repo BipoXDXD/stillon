@@ -36,7 +36,7 @@ func TestGetChannelFiltersProjectWithoutRLS(t *testing.T) {
 
 	_, err := q.GetChannel(ctx, db.GetChannelParams{ProjectID: pb, ID: canalA})
 	exigirNenhumaLinha(t, err, "GetChannel")
-	if c := canalDe(t, q, pa, canalA); c.ID != canalA || c.UserID != a {
+	if c := canalDe(t, q, pa, canalA); c.ID != canalA || c.UserID == nil || *c.UserID != a {
 		t.Errorf("A leu o canal %s do dono %s, queria %s de %s", c.ID, c.UserID, canalA, a)
 	}
 }

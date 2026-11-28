@@ -216,31 +216,32 @@ func TestProjectIDIsImmutableOnceSet(t *testing.T) {
 	})
 }
 
-// Apagar o usuário segue levando tudo: o Projeto padrão (titular_id) e os
-// recursos, pelos dois caminhos de cascata (user_id e project_id).
-func TestDeletingUserTakesDefaultProjectAlong(t *testing.T) {
+// Apagar a conta titular direto é recusado (RESTRICT da 00055); apagar antes
+// os projetos dela, como faz testdb.ApagarUsuario, leva os recursos pela
+// cascata do project_id. O user_id do alvo passou a SET NULL e não leva nada:
+// por isso o alvo é procurado pelo id.
+func TestApagarUsuarioRecusaDiretoELevaRecursosPeloProjeto(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
+	admin := testdb.Admin(t)
 	dono := novoUsuario(t, pool)
-	testdb.ProjetoPadrao(t, dono)
-	novoAlvo(t, pool, dono, agora)
+	projeto := testdb.ProjetoPadrao(t, dono)
+	alvo := novoAlvo(t, pool, dono, agora)
 
-	if _, err := pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, dono); err != nil {
-		t.Fatalf("apagar o usuário: %v", err)
+	_, err := admin.Exec(ctx, `DELETE FROM users WHERE id = $1`, dono)
+	erroRestrict(t, err, "projects_titular_id_fkey")
+
+	testdb.ApagarUsuario(t, dono)
+	var usuarios, projetos, alvos int
+	if err := admin.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM users WHERE id = $1),
+		       (SELECT count(*) FROM projects WHERE id = $2),
+		       (SELECT count(*) FROM targets WHERE id = $3)`, dono, projeto, alvo).
+		Scan(&usuarios, &projetos, &alvos); err != nil {
+		t.Fatal(err)
 	}
-	for _, c := range []struct{ tabela, coluna string }{
-		{"projects", "titular_id"},
-		{"targets", "user_id"},
-	} {
-		var n int
-		// tabela e coluna são literais do próprio teste.
-		if err := testdb.Admin(t).QueryRow(ctx,
-			`SELECT count(*) FROM `+c.tabela+` WHERE `+c.coluna+` = $1`, dono).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		if n != 0 {
-			t.Errorf("%s: %d linha(s) do usuário apagado, queria 0", c.tabela, n)
-		}
+	if usuarios != 0 || projetos != 0 || alvos != 0 {
+		t.Errorf("depois de ApagarUsuario: usuário %d, projeto %d, alvo %d; queria 0, 0 e 0", usuarios, projetos, alvos)
 	}
 }
 

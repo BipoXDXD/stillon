@@ -351,6 +351,7 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	// receber o 404 de projeto inexistente. Membros só existem por projeto,
 	// sem rota antiga (TestEveryLegacyResourceRouteHasAProjectTwin).
 	mux.Handle("PATCH /api/v1/projects/{projectID}", noProjeto(ph.Rename))
+	mux.Handle("DELETE /api/v1/projects/{projectID}", noProjeto(ph.Delete))
 	mux.Handle("GET /api/v1/projects/{projectID}/members", noProjeto(mh.List))
 	mux.Handle("PATCH /api/v1/projects/{projectID}/members/{userID}", noProjeto(mh.ChangeRole))
 	mux.Handle("DELETE /api/v1/projects/{projectID}/members/{userID}", noProjeto(mh.Remove))
