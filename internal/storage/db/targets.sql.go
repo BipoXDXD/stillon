@@ -788,6 +788,27 @@ func (q *Queries) LockTitularTargets(ctx context.Context, titularID uuid.UUID) e
 	return err
 }
 
+const raiseTargetIntervalsToMinimum = `-- name: RaiseTargetIntervalsToMinimum :execrows
+UPDATE targets SET interval_sec = $1::int
+ WHERE project_id = $2::uuid AND interval_sec < $1::int
+`
+
+type RaiseTargetIntervalsToMinimumParams struct {
+	Minimo    int32
+	ProjectID uuid.UUID
+}
+
+// O aceite da transferência sobe ao mínimo do receptor os alvos do projeto
+// (a mesma regra da 00055). Roda no InProjectTx do receptor, sob a trava de
+// alvos dele.
+func (q *Queries) RaiseTargetIntervalsToMinimum(ctx context.Context, arg RaiseTargetIntervalsToMinimumParams) (int64, error) {
+	result, err := q.db.Exec(ctx, raiseTargetIntervalsToMinimum, arg.Minimo, arg.ProjectID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const resetTargetHealth = `-- name: ResetTargetHealth :exec
 UPDATE target_health
    SET consecutive_failures = 0, consecutive_successes = 0, streak_since = NULL

@@ -128,6 +128,13 @@ func (s *Store) AcceptTransfer(ctx context.Context, userID, projectID uuid.UUID,
 		if err := s.conferirCotaDoReceptor(ctx, q, projectID, operador, now); err != nil {
 			return err
 		}
+		// R4: os alvos do projeto sobem ao mínimo do receptor (a regra da
+		// migration do intervalo mínimo). Para operador (30) não acha linha.
+		if _, err := q.RaiseTargetIntervalsToMinimum(ctx, db.RaiseTargetIntervalsToMinimumParams{
+			ProjectID: projectID, Minimo: tenancy.LimitesDe(operador).IntervaloMinimoSec,
+		}); err != nil {
+			return fmt.Errorf("subir os intervalos ao mínimo de quem recebe: %w", err)
+		}
 		l, err := q.AcceptTitularTransfer(ctx, db.AcceptTitularTransferParams{ProjectID: projectID, UserID: userID})
 		if err != nil {
 			return fmt.Errorf("aceitar a transferência: %w", err)

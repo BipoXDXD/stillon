@@ -731,3 +731,78 @@ func TestConcurrentAcceptAndCreateRespectQuota(t *testing.T) {
 		}
 	})
 }
+
+// alvoComIntervalo grava, por fora da RLS, um alvo do dono no projeto, com o
+// intervalo dado e next_run_at fixo.
+func alvoComIntervalo(t *testing.T, dono, projeto uuid.UUID, intervalo int32, proximo time.Time) uuid.UUID {
+	t.Helper()
+	id := uuid.Must(uuid.NewV7())
+	if _, err := testdb.Admin(t).Exec(context.Background(), `
+		INSERT INTO targets (id, user_id, project_id, name, url, method, interval_sec, timeout_ms,
+		                     expected_status, next_run_at)
+		VALUES ($1, $2, $3, 'alvo', 'https://exemplo.com', 'GET', $4, 10000, 200, $5)`,
+		id, dono, projeto, intervalo, proximo); err != nil {
+		t.Fatalf("semear alvo: %v", err)
+	}
+	return id
+}
+
+// intervaloDe lê, por fora da RLS, o intervalo e o next_run_at do alvo.
+func intervaloDe(t *testing.T, alvo uuid.UUID) (int32, time.Time) {
+	t.Helper()
+	var intervalo int32
+	var proximo time.Time
+	if err := testdb.Admin(t).QueryRow(context.Background(),
+		`SELECT interval_sec, next_run_at FROM targets WHERE id = $1`, alvo).Scan(&intervalo, &proximo); err != nil {
+		t.Fatal(err)
+	}
+	return intervalo, proximo
+}
+
+// R4: A, operador, passa PA com alvos de 30 e 600 s a B, grátis. O aceite
+// sobe o de 30 ao mínimo de B (300) e deixa o de 600; next_run_at não muda.
+func TestAcceptRaisesIntervalsToReceiverMinimum(t *testing.T) {
+	pool := testdb.New(t)
+	c := novaCessao(t, pool)
+	st := pgstore.New(pool)
+	testdb.Operador(t, c.a)
+	proximo := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	curto := alvoComIntervalo(t, c.a, c.pa, 30, proximo)
+	longo := alvoComIntervalo(t, c.a, c.pa, 600, proximo)
+	propor(t, st, c.a, c.pa, c.b)
+
+	if _, err := st.AcceptTransfer(context.Background(), c.b, c.pa, time.Now()); err != nil {
+		t.Fatalf("aceitar: %v", err)
+	}
+	minimo := tenancy.LimitesDe(false).IntervaloMinimoSec
+	for _, k := range []struct {
+		nome  string
+		alvo  uuid.UUID
+		quero int32
+	}{{"30 s", curto, minimo}, {"600 s", longo, 600}} {
+		intervalo, prox := intervaloDe(t, k.alvo)
+		if intervalo != k.quero {
+			t.Errorf("alvo de %s: intervalo = %d, queria %d", k.nome, intervalo, k.quero)
+		}
+		if !prox.Equal(proximo) {
+			t.Errorf("alvo de %s: next_run_at = %s, queria %s", k.nome, prox, proximo)
+		}
+	}
+}
+
+// Receptor operador: o mínimo dele (30) não sobe nem desce o alvo de 300 s.
+func TestAcceptByOperatorKeepsIntervals(t *testing.T) {
+	pool := testdb.New(t)
+	c := novaCessao(t, pool)
+	st := pgstore.New(pool)
+	testdb.Operador(t, c.b)
+	alvo := alvoComIntervalo(t, c.a, c.pa, 300, time.Now())
+	propor(t, st, c.a, c.pa, c.b)
+
+	if _, err := st.AcceptTransfer(context.Background(), c.b, c.pa, time.Now()); err != nil {
+		t.Fatalf("aceitar: %v", err)
+	}
+	if intervalo, _ := intervaloDe(t, alvo); intervalo != 300 {
+		t.Errorf("intervalo = %d depois do aceite do operador, queria 300", intervalo)
+	}
+}
