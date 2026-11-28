@@ -96,6 +96,8 @@ export const ERROS_DO_SERVIDOR = {
   invitation_other_account: 403,
   // O código da transferência de titularidade (PR 4.3).
   titular_transfer_target: 409,
+  // O código da exclusão de projeto (PR 6.2).
+  default_project_protected: 409,
 } as const
 
 type ErrosDoServidor = typeof ERROS_DO_SERVIDOR

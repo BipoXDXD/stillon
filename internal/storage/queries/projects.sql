@@ -133,3 +133,15 @@ RETURNING id, name, is_default, created_at;
 -- name: ListReceiverContentRuleTargetURLs :many
 SELECT r.id::uuid AS id, r.url::text AS url
   FROM cota_urls_com_regra_do_receptor(sqlc.arg(project_id)::uuid) AS r;
+
+-- Exclusão do projeto (PR 6.2), sob InProjectTx e depois da trava
+-- stillon.members (LockProjectMembers). O FOR UPDATE espera as criações em
+-- voo (ProjectTitular, FOR KEY SHARE) e o renomear, e devolve o que a exclusão
+-- confere: o Projeto padrão não sai, e o nome confirmado tem de ser o gravado.
+-- name: ProjectForDeletion :one
+SELECT name, is_default FROM projects WHERE id = sqlc.arg(project_id) FOR UPDATE;
+
+-- projects_do_projeto_delete (00054) só alcança o projeto do escopo; os
+-- recursos, vínculos e convites saem pela cascata das FKs.
+-- name: DeleteProject :execrows
+DELETE FROM projects WHERE id = sqlc.arg(project_id);

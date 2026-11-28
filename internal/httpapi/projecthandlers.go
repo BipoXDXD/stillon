@@ -122,6 +122,37 @@ func (h *ProjectHandlers) Rename(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// Delete é DELETE /api/v1/projects/{projectID} com {"name": ...}, o nome do
+// projeto digitado como confirmação: excluir é de owner (403 para os outros
+// papéis), o Projeto padrão é 409, e o nome diferente do gravado (caixa e
+// acentos contam; o espaço das pontas não) é 400. Atrás de ProjetoDoCaminho,
+// como o renomear: o não membro recebe o 404 de projeto inexistente.
+func (h *ProjectHandlers) Delete(w http.ResponseWriter, r *http.Request) {
+	sc, ok := escopo(w, r)
+	if !ok {
+		return
+	}
+	var req projectRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	err := h.svc.Delete(r.Context(), sc.UserID, sc.ProjectID, req.Name)
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, tenancy.ErrForbidden):
+		apierr.WriteError(w, r, apierr.CodeForbidden)
+	case errors.Is(err, tenancy.ErrProjectNotFound):
+		apierr.WriteError(w, r, apierr.CodeNotFound)
+	case errors.Is(err, tenancy.ErrDefaultProjectProtected):
+		apierr.WriteError(w, r, apierr.CodeDefaultProjectProtected)
+	case errors.Is(err, tenancy.ErrConfirmationMismatch):
+		campoInvalido(w, r, "name", "mismatch")
+	default:
+		erroInterno(w, r, "excluir projeto", err)
+	}
+}
+
 // recusarCriacao traduz o erro de tenancy.Service.Create: nome inválido é 400
 // com o campo, o teto do titular é 409, e o resto é erro interno.
 func (h *ProjectHandlers) recusarCriacao(w http.ResponseWriter, r *http.Request, err error) {
