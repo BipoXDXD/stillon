@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/BipoXDXD/stillon/internal/heartbeat"
 	"github.com/BipoXDXD/stillon/internal/notify"
 	"github.com/BipoXDXD/stillon/internal/storage/testdb"
 	"github.com/BipoXDXD/stillon/internal/targets"
@@ -41,7 +40,7 @@ func TestQuotaCountsSeeEveryProjectOfTheUser(t *testing.T) {
 			                        enabled, created_at, deadline_at, description, ping_resumes)
 			SELECT gen_random_uuid(), $1, $2, 'hb ' || i, sha256(convert_to(gen_random_uuid()::text, 'UTF8')),
 			       3600, 300, true, now(), now() + interval '1 hour', '', false
-			  FROM generate_series(1, $3::int) i`, heartbeat.MaxPerUser},
+			  FROM generate_series(1, $3::int) i`, tenancy.LimitesDe(false).Heartbeats},
 		{"canais", "channels", "notif_channels", "channel_limit_reached",
 			map[string]string{"kind": "email", "email": "pessoa@exemplo.com"}, `
 			INSERT INTO notif_channels (id, user_id, project_id, kind, config_enc, verified_at, created_at)

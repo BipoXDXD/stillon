@@ -326,7 +326,7 @@ func TestAcceptRefusedOverReceiverLimits(t *testing.T) {
 			encher(t, encherAlvos, c.a, c.pa, 1)
 		}, targets.ErrLimitReached},
 		{"heartbeats", func(t *testing.T, _ *pgxpool.Pool, c cessao) {
-			encher(t, encherHeartbeats, c.b, c.padraoB, heartbeat.MaxPerUser-1)
+			encher(t, encherHeartbeats, c.b, c.padraoB, tenancy.LimitesDe(false).Heartbeats-1)
 			encher(t, encherHeartbeats, c.a, c.pa, 2)
 		}, heartbeat.ErrLimitReached},
 		// B já está no teto de regras no host; PA traz mais uma no mesmo.
