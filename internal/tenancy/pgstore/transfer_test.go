@@ -334,9 +334,9 @@ func TestAcceptRefusedOverReceiverLimits(t *testing.T) {
 			encher(t, encherRegras, c.b, c.padraoB, targets.DefaultContentRulesPerHost)
 			encher(t, encherRegras, c.a, c.pa, 1)
 		}, targets.ErrContentHostLimit},
+		// Canais contam por projeto: PA traz um a mais que o teto de B.
 		{"canais", func(t *testing.T, _ *pgxpool.Pool, c cessao) {
-			encher(t, encherCanais, c.b, c.padraoB, notify.MaxChannels)
-			encher(t, encherCanais, c.a, c.pa, 1)
+			encher(t, encherCanais, c.a, c.pa, tenancy.LimitesDe(false).CanaisPorProjeto+1)
 		}, notify.ErrLimitReached},
 		// A, operador, tem folga de membros; B não tem: PA com A, C, D e E
 		// além de B passaria do teto de B (3).
@@ -363,6 +363,25 @@ func TestAcceptRefusedOverReceiverLimits(t *testing.T) {
 				t.Errorf("a recusa por cota mexeu na proposta: %v", p)
 			}
 		})
+	}
+}
+
+// Canais contam só o projeto transferido: B, grátis, com o Projeto padrão no
+// teto de canais, recebe PA também no teto.
+func TestAcceptChannelsCountOnlyTheProject(t *testing.T) {
+	pool := testdb.New(t)
+	c := novaCessao(t, pool)
+	st := pgstore.New(pool)
+	teto := tenancy.LimitesDe(false).CanaisPorProjeto
+	encher(t, encherCanais, c.b, c.padraoB, teto)
+	encher(t, encherCanais, c.a, c.pa, teto)
+	propor(t, st, c.a, c.pa, c.b)
+
+	if _, err := st.AcceptTransfer(context.Background(), c.b, c.pa, time.Now()); err != nil {
+		t.Errorf("aceite com %d canais em cada projeto: %v", teto, err)
+	}
+	if got := titularDe(t, c.pa); got != c.b {
+		t.Errorf("titular = %s, queria B", got)
 	}
 }
 
@@ -583,7 +602,7 @@ func resultado(t *testing.T, fim chan error) error {
 // O aceite e uma criação simultânea do receptor não passam juntos do teto: o
 // aceite toma as travas de cota do receptor (projetos, alvos, heartbeats,
 // canais) antes de contar, e uma criação em voo no próprio projeto termina
-// antes de o aceite contar (ProjectTitular FOR KEY SHARE contra o FOR UPDATE
+// antes de o aceite contar (ProjectTitularPlan FOR KEY SHARE contra o FOR UPDATE
 // de ProjectTransferState).
 func TestConcurrentAcceptAndCreateRespectQuota(t *testing.T) {
 	travas := []struct{ nome, chave string }{
@@ -684,7 +703,7 @@ func TestConcurrentAcceptAndCreateRespectQuota(t *testing.T) {
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
 		// O caminho de InProjectTx com a transação aberta: escopo de C (um
-		// manager de PA) no projeto, e o ProjectTitular de quem cria.
+		// manager de PA) no projeto, e o ProjectTitularPlan de quem cria.
 		q := db.New(tx)
 		if err := q.ScopeToUser(ctx, c.c); err != nil {
 			t.Fatal(err)
@@ -692,7 +711,7 @@ func TestConcurrentAcceptAndCreateRespectQuota(t *testing.T) {
 		if err := q.ScopeToProject(ctx, c.pa); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := q.ProjectTitular(ctx, c.pa); err != nil {
+		if _, err := q.ProjectTitularPlan(ctx, c.pa); err != nil {
 			t.Fatal(err)
 		}
 

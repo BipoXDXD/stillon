@@ -22,11 +22,6 @@ import (
 )
 
 const (
-	// MaxChannels é o limite de canais por titular, somando os projetos
-	// dele (spec §Cotas e abuso; ver cabe e Create para onde ele é contado).
-	// Canal é destino de envio: sem teto, cada canal novo seria mais um alvo
-	// de mensagem.
-	MaxChannels = 10
 	// VerifyTTL é a validade do link de verificação (spec §5.8).
 	VerifyTTL = 24 * time.Hour
 	// tokenBytes é o tamanho do token de verificação, como o do refresh
@@ -256,39 +251,41 @@ func (s *ChannelService) exigir(ctx context.Context, scope tenancy.ProjectScope,
 
 // cabe é a pré-conferência do limite, antes do envio, sem trava. Roda sob
 // InProjectTx e conta o mesmo que a conferência definitiva (cabeNa com a
-// trava, em Create): os canais do titular em todos os projetos dele.
+// trava, em Create): os canais do projeto do escopo.
 func (s *ChannelService) cabe(ctx context.Context, scope tenancy.ProjectScope) error {
 	return storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		return s.cabeNa(ctx, q, atual, false)
 	})
 }
 
-// cabeNa conta os canais do titular do projeto do escopo e recusa no teto.
-// Com travar, toma antes as duas travas do titular: a linha de users, que o
-// binário anterior tomava (o titular era o único membro), para os dois
-// contarem em fila durante a release, e a chave advisory, que não depende da
-// RLS de users.
+// cabeNa conta os canais do projeto do escopo e recusa no teto do plano do
+// titular (tenancy.LimitesDe, nunca o de quem age; canal é destino de envio:
+// sem teto, cada canal novo seria mais um alvo de mensagem). Com travar, toma
+// antes as duas travas do titular, que continuam as do binário anterior (ele
+// soma os projetos do titular com teto 10): a linha de users, que ele tomava
+// (o titular era o único membro), para os dois contarem em fila durante a
+// release, e a chave advisory, que não depende da RLS de users.
 func (s *ChannelService) cabeNa(ctx context.Context, q *db.Queries, sc tenancy.ProjectScope, travar bool) error {
+	titular, err := q.ProjectTitularPlan(ctx, sc.ProjectID)
+	if err != nil {
+		return fmt.Errorf("ler o titular do projeto: %w", err)
+	}
 	if travar {
-		titular, err := q.ProjectTitular(ctx, sc.ProjectID)
-		if err != nil {
-			return fmt.Errorf("ler o titular do projeto: %w", err)
-		}
-		if err := q.LockUser(ctx, titular); err != nil {
+		if err := q.LockUser(ctx, titular.TitularID); err != nil {
 			return fmt.Errorf("travar o titular: %w", err)
 		}
-		if err := q.LockTitularChannels(ctx, titular); err != nil {
+		if err := q.LockTitularChannels(ctx, titular.TitularID); err != nil {
 			return fmt.Errorf("travar canais do titular: %w", err)
 		}
 	}
-	n, err := q.CountTitularChannels(ctx, sc.ProjectID)
+	n, err := q.CountProjectChannels(ctx, sc.ProjectID)
 	if err != nil {
 		return fmt.Errorf("contar canais: %w", err)
 	}
 	if travar && s.depoisDeContar != nil {
 		s.depoisDeContar()
 	}
-	if n >= MaxChannels {
+	if n >= tenancy.LimitesDe(titular.TitularIsOperator).CanaisPorProjeto {
 		return ErrLimitReached
 	}
 	return nil

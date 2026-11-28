@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/BipoXDXD/stillon/internal/storage/testdb"
+	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
 // encherAlvosComoAdmin grava n alvos de 60 s no projeto, por fora da RLS e do
@@ -92,5 +93,49 @@ func TestTargetQuotaErrorsOnBothRoutes(t *testing.T) {
 				t.Errorf("%d alvos depois das recusas, queria %d", n, c.alvos)
 			}
 		})
+	}
+}
+
+// Canais contam por projeto (spec §Cotas): com A, o Projeto padrão do titular
+// grátis, no teto, o POST em A dá 409 sem mandar o e-mail de verificação (a
+// pré-conferência conta igual), e o POST em B, outro projeto dele, dá 201.
+func TestChannelQuotaIsPerProject(t *testing.T) {
+	a := newAPI(t)
+	tok := tokenDe(t, a, a.userID)
+	projetoA := testdb.ProjetoPadrao(t, a.userID)
+	projetoB := testdb.NovoProjeto(t, a.userID, "B")
+	teto := tenancy.LimitesDe(false).CanaisPorProjeto
+	if _, err := testdb.Admin(t).Exec(context.Background(), `
+		INSERT INTO notif_channels (id, user_id, project_id, kind, config_enc, verified_at, created_at)
+		SELECT gen_random_uuid(), $1, $2, 'discord', '\x01', now(), now()
+		  FROM generate_series(1, $3::int) i`, a.userID, projetoA, teto); err != nil {
+		t.Fatalf("encher A: %v", err)
+	}
+
+	resp := chamar(t, a, http.MethodPost, "/api/v1/projects/"+projetoA.String()+"/channels", tok,
+		map[string]string{"kind": "email", "email": "pessoa@exemplo.com"})
+	codigo, _ := erroDoCorpo(t, resp)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict || codigo != "channel_limit_reached" {
+		t.Errorf("POST em A no teto: %d/%s, queria 409/channel_limit_reached", resp.StatusCode, codigo)
+	}
+	a.email.mu.Lock()
+	enviados := len(a.email.links)
+	a.email.mu.Unlock()
+	if enviados != 0 {
+		t.Errorf("com A no teto, %d e-mail(s) de verificação saíram", enviados)
+	}
+	if n := contarNoProjetoComoAdmin(t, "notif_channels", projetoA); n != teto {
+		t.Errorf("%d canais em A depois da recusa, queria %d", n, teto)
+	}
+
+	resp = chamar(t, a, http.MethodPost, "/api/v1/projects/"+projetoB.String()+"/channels", tok,
+		map[string]string{"kind": "discord", "url": webhookDeTeste})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Errorf("POST em B com A no teto: %d, queria 201", resp.StatusCode)
+	}
+	if n := contarNoProjetoComoAdmin(t, "notif_channels", projetoB); n != 1 {
+		t.Errorf("%d canais em B, queria 1", n)
 	}
 }

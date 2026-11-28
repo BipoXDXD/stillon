@@ -14,6 +14,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/crypto"
 	"github.com/BipoXDXD/stillon/internal/storage/db"
 	"github.com/BipoXDXD/stillon/internal/storage/testdb"
+	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
 type testadorFalso struct {
@@ -300,38 +301,36 @@ func TestResendRefusesWhatIsNotPending(t *testing.T) {
 	}
 }
 
-// O limite é conferido ANTES do envio: o 11º canal não chega a mandar a
-// mensagem de teste. (A segunda conferência, na gravação, é a que vale sob
-// concorrência; este teste trava a primeira.)
+// O limite é conferido ANTES do envio: com o titular grátis no teto do
+// projeto, o canal seguinte não chega a mandar a mensagem de teste. (A
+// segunda conferência, na gravação, é a que vale sob concorrência; este teste
+// trava a primeira.)
 func TestChannelLimitIsCheckedBeforeSending(t *testing.T) {
 	b := novaBancadaCanais(t, true)
-	for range MaxChannels {
+	teto := tenancy.LimitesDe(false).CanaisPorProjeto
+	for range teto {
 		if _, err := b.svc.Create(context.Background(), b.escopo(t, b.dono), ChannelInput{Kind: KindDiscord, URL: webhookValido}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	_, err := b.svc.Create(context.Background(), b.escopo(t, b.dono), ChannelInput{Kind: KindDiscord, URL: webhookValido})
 	if !errors.Is(err, ErrLimitReached) {
-		t.Fatalf("canal %d deu %v, queria ErrLimitReached", MaxChannels+1, err)
+		t.Fatalf("canal %d deu %v, queria ErrLimitReached", teto+1, err)
 	}
-	if n := b.discord.quantos(); n != MaxChannels {
-		t.Errorf("%d mensagens de teste, queria %d: o canal recusado também recebeu", n, MaxChannels)
+	if n := int64(b.discord.quantos()); n != teto {
+		t.Errorf("%d mensagens de teste, queria %d: o canal recusado também recebeu", n, teto)
 	}
 }
 
-// A segunda conferência do limite, a da gravação, é serializada pela trava
-// na linha do usuário (LockUser). O código já tinha a trava, e faltava esta
-// prova. Com nove canais, duas criações simultâneas se encontram depois da
-// contagem: sem a trava, as duas contam nove e gravam, e o usuário fica com
-// onze.
+// A segunda conferência do limite, a da gravação, é serializada pelas travas
+// do titular (LockUser e LockTitularChannels). Com o titular grátis um canal
+// abaixo do teto, duas criações simultâneas se encontram depois da contagem:
+// sem a trava, as duas contam e gravam, e o projeto passa do teto.
 func TestConcurrentCreatesDoNotPassTheChannelLimit(t *testing.T) {
 	b := novaBancadaCanais(t, true)
 	ctx := context.Background()
-	for range MaxChannels - 1 {
-		if _, err := b.svc.Create(ctx, b.escopo(t, b.dono), ChannelInput{Kind: KindDiscord, URL: webhookValido}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	teto := tenancy.LimitesDe(false).CanaisPorProjeto
+	encherCanais(t, b.dono, testdb.ProjetoPadrao(t, b.dono), teto-1)
 
 	// As duas criações esperam uma pela outra depois de contar, por no
 	// máximo 500 ms. Com a trava, a segunda nem chega a contar antes do
@@ -360,8 +359,8 @@ func TestConcurrentCreatesDoNotPassTheChannelLimit(t *testing.T) {
 	}
 	wg.Wait()
 
-	if n := len(b.listar(t, b.dono)); n != MaxChannels {
-		t.Errorf("%d canais depois de duas criações simultâneas (erros: %v), queria %d", n, erros, MaxChannels)
+	if n := contarCanaisComoAdmin(t, testdb.ProjetoPadrao(t, b.dono)); n != teto {
+		t.Errorf("%d canais depois de duas criações simultâneas (erros: %v), queria %d", n, erros, teto)
 	}
 	recusadas := 0
 	for _, err := range erros {

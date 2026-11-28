@@ -362,24 +362,6 @@ func (q *Queries) LockTitularProjects(ctx context.Context, titularID uuid.UUID) 
 	return err
 }
 
-const projectTitular = `-- name: ProjectTitular :one
-SELECT titular_id FROM projects WHERE id = $1 FOR KEY SHARE
-`
-
-// O titular do projeto, para as cotas (trava e contagem). Roda sob
-// InProjectTx: projects_member_select deixa o membro ver o projeto, e
-// projects_do_projeto_update (00048), que o FOR KEY SHARE também pede, só
-// alcança o projeto do escopo. O FOR KEY SHARE segura o titular lido até o
-// commit: o aceite da transferência (ProjectTransferState, FOR UPDATE) espera
-// a criação em voo terminar e a conta; e a criação que chega depois do aceite
-// espera ele e lê o titular novo, com a trava e a contagem dele.
-func (q *Queries) ProjectTitular(ctx context.Context, projectID uuid.UUID) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, projectTitular, projectID)
-	var titular_id uuid.UUID
-	err := row.Scan(&titular_id)
-	return titular_id, err
-}
-
 const projectTitularPlan = `-- name: ProjectTitularPlan :one
 SELECT p.titular_id, u.is_operator AS titular_is_operator
   FROM projects p JOIN users u ON u.id = p.titular_id
@@ -392,8 +374,14 @@ type ProjectTitularPlanRow struct {
 	TitularIsOperator bool
 }
 
-// O titular e o plano dele, com o mesmo FOR KEY SHARE de ProjectTitular (o
-// aceite da transferência espera a criação em voo). users não tem RLS.
+// O titular do projeto e o plano dele, para as cotas (trava e contagem). Roda
+// sob InProjectTx: projects_member_select deixa o membro ver o projeto, e
+// projects_do_projeto_update (00048), que o FOR KEY SHARE também pede, só
+// alcança o projeto do escopo. O FOR KEY SHARE segura o titular lido até o
+// commit: o aceite da transferência (ProjectTransferState, FOR UPDATE) espera
+// a criação em voo terminar e a conta; e a criação que chega depois do aceite
+// espera ele e lê o titular novo, com a trava e a contagem dele. users não tem
+// RLS.
 func (q *Queries) ProjectTitularPlan(ctx context.Context, projectID uuid.UUID) (ProjectTitularPlanRow, error) {
 	row := q.db.QueryRow(ctx, projectTitularPlan, projectID)
 	var i ProjectTitularPlanRow
@@ -421,7 +409,7 @@ type ProjectTransferStateRow struct {
 // (00051) é a barreira do banco.
 // O estado da titularidade, com a linha travada até o commit: serializa a
 // proposta, o cancelamento e o aceite com as criações em voo no projeto
-// (ProjectTitular, FOR KEY SHARE).
+// (ProjectTitularPlan, FOR KEY SHARE).
 func (q *Queries) ProjectTransferState(ctx context.Context, projectID uuid.UUID) (ProjectTransferStateRow, error) {
 	row := q.db.QueryRow(ctx, projectTransferState, projectID)
 	var i ProjectTransferStateRow

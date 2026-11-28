@@ -22,6 +22,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/storage"
 	"github.com/BipoXDXD/stillon/internal/storage/db"
 	"github.com/BipoXDXD/stillon/internal/storage/testdb"
+	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
 type discordFalso struct {
@@ -475,7 +476,7 @@ func TestChannelLimitIs409(t *testing.T) {
 	ctx := context.Background()
 	agora := a.clk.Now()
 	err := testdb.NoProjetoPadrao(t, a.pool, a.userID, func(q *db.Queries, projeto uuid.UUID) error {
-		for range notify.MaxChannels {
+		for range tenancy.LimitesDe(false).CanaisPorProjeto {
 			if err := q.InsertChannel(ctx, db.InsertChannelParams{
 				ID: uuid.Must(uuid.NewV7()), UserID: a.userID, ProjectID: projeto, Kind: "discord", ConfigEnc: []byte{1},
 				VerifiedAt: &agora, CreatedAt: agora,
