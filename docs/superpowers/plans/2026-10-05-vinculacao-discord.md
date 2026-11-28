@@ -1,534 +1,536 @@
-# Plano de implementação — vinculação Discord
+# Vinculação Discord: plano de implementação
 
-> **Para agentes:** usar `superpowers:subagent-driven-development` para executar este plano por tarefa. Etapas usam caixas de seleção para registrar conclusão comprovada.
+> **Para agentes:** SUB-SKILL OBRIGATÓRIA: `superpowers:subagent-driven-development` (escolhida) ou `superpowers:executing-plans`, tarefa por tarefa. Os passos usam caixas (`- [ ]`) para registrar o que foi comprovado.
 
-**Estado:** plano revisado em 2026-11-07 contra a `main` (`42715ac`), com as decisões D1, D2 e D3 tomadas pelo dono, e de novo contra `f16edc2`, com os achados de uma revisão independente aplicados (RLS das tentativas, teste de arquitetura do cargo, contratos em passo 0, entre outros). Pronto para executar; nada foi implementado. Antes de começar, ver "O que precisa existir antes".
+**Objetivo:** vincular uma conta Discord à conta autenticada do StillOn e gerenciar o cargo Verificado só como identificação, sem restringir canais.
 
-**Objetivo:** vincular uma conta Discord ao dono autenticado do StillOn e gerenciar o cargo Verificado como identificação, sem restringir canais.
+**Arquitetura:** OAuth Authorization Code com PKCE S256 no backend. O verifier vive só num cookie de ponte, e a tentativa guarda os hashes. Uma linha por DiscordID em `discord_links` é ao mesmo tempo o vínculo e o estado desejado. Um worker no papel API reconcilia apenas o cargo configurado. O vínculo é da **conta**, fora do modelo de projeto: RLS por `app.user_id`, e os papéis de projeto não se aplicam.
 
-**Arquitetura:** OAuth com PKCE no backend; o verifier fica no cookie de ponte e a tentativa guarda só hashes, vinculada à família original. Uma linha por DiscordID em `discord_links` é o vínculo e o estado desejado; um worker no papel API reconcilia somente o cargo configurado. Configurações consulta estado próprio, separado dos webhooks.
+**Stack:** Go 1.26.11 e net/http, pgx/sqlc/PostgreSQL 17 e 18, React/TypeScript/TanStack Query/Zod, Vitest e Playwright. Nenhuma dependência nova, nem SDK do Discord.
 
-**Stack:** Go e net/http, pgx/sqlc/PostgreSQL, React/TypeScript/TanStack Query/Zod e as ferramentas de testes já presentes. Sem SDK Discord nem dependência nova prevista.
+**Spec:** [`docs/superpowers/specs/2026-10-05-vinculacao-discord-design.md`](../specs/2026-10-05-vinculacao-discord-design.md). Onde as rulings abaixo divergem dela, valem as rulings. A Task 10 emenda a spec.
 
-**Spec:** [especificação emendada](../specs/2026-10-05-vinculacao-discord-design.md).
+**Estado:** reescrito em 2026-11-28 contra `origin/main` `e6833286` (projetos com membros e papéis, cotas do titular, RLS por pertença, migrations até a 00054, exportação 6.4). D1, D2 e D3 continuam valendo. Nada foi implementado. A versão de 2026-11-07 está no histórico do git.
 
-## Decisões do dono
+## Global Constraints
 
-| Decisão | Escolha | Consequência no plano |
+- Tudo em português do Brasil. Commits `tipo(escopo): descrição` (`feat(discord): …`, `docs(discord): …`). Rodar `sh deploy/ci/checar-nome.sh` antes de cada commit. `main` só por PR. `[skip ci]` só em mudança apenas de documentação.
+- Teste novo só vale depois de visto falhar com a sabotagem da sua linha, ser restaurado e passar (RED, GREEN). Gates sem segredo real.
+- Verificação: `go build ./... && go vet ./... && make test` (Docker, PG18 por padrão). PG17: `TEST_POSTGRES_IMAGE=postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24`. Web: `npm run typecheck && npm run lint && npm run build && npx vitest run`.
+- Migrations só de expand, com `SET LOCAL lock_timeout = '5s';` no Up e no Down. Número: **o próximo livre na `origin/main` na hora do PR (provisório)**. Os PRs 5.2, 6.2 (00055) e 6.3 entram antes. Ao renumerar, rodar `make generate`. Nunca editar `internal/storage/db/*` à mão.
+- Merge é deploy, e o binário anterior roda junto durante o release. Toda mudança tem de funcionar com ele: tabela nova sem leitor antigo, rota nova só usada pelo painel depois de estar no ar.
+- Nenhum segredo no repositório. Client secret e token do bot ficam no Bitwarden (pasta "StillOn") e nas variáveis privadas do recurso do Coolify.
+- OAuth: escopo `identify`. `state` e `code_verifier` com 32 bytes de `crypto/rand` cada, verifier base64url sem padding (43 caracteres), validade de 5 min, consumo único, `code_challenge_method=S256` sempre. Tokens do Discord não são persistidos.
+- Cookie de ponte: `stillon_discord_oauth`, HttpOnly, SameSite=Lax, `Path=/api/v1/oauth/discord/callback`, `Max-Age=300`, `Secure` derivado de `PUBLIC_BASE_URL`. O cookie de refresh não muda.
+- Cliente Discord: origem fixa `https://discord.com` (API `/api/v10`), sem seguir redirects, corpo de resposta até 64 KiB, 5 s por chamada.
+- Worker: rodada a cada 10 s, lote de 25, prazo de 60 s por rodada, backoff `min(15 min, 10 s × 2^(n−1))`, pausa em 10 falhas, Retry-After com teto de 24 h, limpeza das tentativas com `expires_at < now − 24 h`.
+- Sem `SELECT *` nem `RETURNING *` (`TestSqlcQueriesHaveNoStar`). Query de `discord_links` tem nome com prefixo `DiscordLink`, e a de `discord_oauth_attempts`, `DiscordAttempt`.
+- O cargo nunca autoriza nada no produto: só `internal/discordlink` lê o estado do cargo.
+
+## Review Focus
+
+1. **Segunda aba ou segundo início.** O novo início invalida a tentativa anterior da família. O callback da primeira aba tem de virar `last_result=expired`, nunca 500 nem vínculo. Teste `TestSegundoInicioInvalidaOCallbackDoPrimeiro` (Task 4).
+2. **Saiu do servidor depois do cargo confirmado.** Em **Verificar participação**, o estado tem de passar a `awaiting_member`, sem continuar mostrando "Cargo confirmado". Teste `TestMembroQueSaiuVoltaAAguardarParticipacao` (Task 6).
+3. **Conta do cadastro público sem e-mail confirmado** tenta vincular: 403 `email_not_verified`, sem tentativa gravada. Teste `TestContaNaoConfirmadaNaoIniciaVinculo` (Task 5).
+4. **Exclusão de conta (6.3) com vínculo vivo ou remoção pendente.** Tem de dar 409 `discord_link_active` antes de gastar senha e 2FA, e nunca 500 por FK. Testes `TestExcluirContaComVinculoDiscordDa409` e `TestExcluirContaMapeiaFKDoVinculo` (Task 7).
+5. **429 do Discord com `retry_after` fracionário no corpo e cabeçalho ausente ou menor.** O prazo gravado tem de ser o maior dos dois, arredondado para cima, e nunca 0. Teste `TestRetryAfterUsaOMaiorEArredondaParaCima` (Task 2).
+
+## Decisões
+
+D1, D2 e D3 (dono, 2026-11-07) continuam valendo:
+
+| | Escolha | No plano |
 |---|---|---|
-| D1 | PKCE S256, com o verifier no cookie de ponte | O verifier substitui o nonce de navegador: um valor só, que amarra o navegador e prova a troca. `browser_hash` é o SHA-256 dele; o banco nunca o guarda |
-| D2 | Reconciliação por estado desejado, em linha por DiscordID, sem leases nem compensação | Duas tabelas, sem tabela de operações, geração ou tombstone. A linha nasce `present`, vira `absent` e é apagada. Rodadas serializadas por advisory lock de sessão |
-| D3 | Build tag `e2e` para provar o OAuth de ida e volta | A origem do Discord é constante no binário comum; só o binário `-tags e2e` aceita loopback. O spec roda num passo próprio, porque o Playwright do CI usa a imagem de produção |
+| D1 | PKCE S256, verifier no cookie de ponte | Um valor só: amarra o navegador e prova a troca. `browser_hash` é o SHA-256 do verifier, e o banco nunca guarda o verifier |
+| D2 | Reconciliação por estado desejado, uma linha por DiscordID, sem lease nem compensação | A linha nasce `present`, vira `absent` e é apagada. Início recusado com qualquer linha existente. Rodadas serializadas por advisory lock de sessão |
+| D3 | Build tag `e2e` para a ida e volta do OAuth | Origem constante no binário comum. Só o binário `-tags e2e` aceita loopback, e a imagem é conferida |
 
-Dois detalhes foram fechados nesta revisão, dentro das decisões:
+As decisões abaixo surgiram com a `main` nova. O dono delegou e mandou seguir a recomendação. Cada uma fica registrada como `Ruling:`.
 
-- Em D1, um único valor no cookie, em vez de nonce e verifier separados. Dois valores só somariam parsing; os dois ficariam no mesmo cookie, com a mesma exposição.
-- Em D2, o início é recusado com qualquer linha existente. Assim `desired` nunca volta de `absent` para `present`, e religar não abre um segundo caminho no worker. Custo: quem desvincula espera a remoção terminar para religar.
+**R1. Escopo do vínculo.**
 
-## O que precisa existir antes
+| Opção | Custo |
+|---|---|
+| A. Conta (usuário) | Tabelas fora do modelo de projeto, com `InUserTx` e mais uma entrada em `chamadoresDeInUserTx` (`guarda_escopo_test.go`) |
+| B. Projeto | Não faz sentido: a guild e o cargo são únicos e globais, e a mesma pessoa teria N vínculos |
+| C. Conta, só para owner ou titular de algum projeto | Liga identidade a papel, e o membro convidado fica sem o cargo |
 
-Do código, nada: a implementação e os gates usam só cliente controlado e provedor falso, sem credencial real. A aceitação real da Tarefa 6 depende de:
+Recomendação: A. Ruling: **A.** RLS por `app.user_id`, sem `project_id`. Os papéis de projeto não entram, e um viewer também vincula. Sem cota: o `UNIQUE (user_id)` já limita a um vínculo por conta. Exportação em R4, exclusão em R3, suspensão em R7.
 
-| O quê | Quem | Onde fica |
-|---|---|---|
-| Aplicativo no portal do Discord com dois redirects exatos: o de produção, `https://stillon.tech/api/v1/oauth/discord/callback`, e um de loopback, `http://127.0.0.1:<porta fixa>/callback`, que só serve à prova do PKCE da Tarefa 6 (o Discord compara o redirect por igualdade; confirmar ao cadastrar que o portal aceita `http` em loopback). O de loopback sai do portal depois da prova | dono, logado no Discord | portal |
-| Servidor, cargo Verificado e URL de convite | dono | Discord |
-| Bot convidado só com Gerenciar cargos, cargo do bot acima de Verificado | dono | Discord |
-| Client secret e token do bot | dono cria a entrada antes de gerar | Bitwarden, pasta "StillOn", e variáveis privadas do recurso no Coolify. O script da prova do PKCE lê o client secret de uma variável de ambiente local do terminal do dono, preenchida a partir do Bitwarden; o segredo nunca passa pelo chat, por argumento de linha de comando nem por arquivo |
-| Conta Discord de teste que aceite o consentimento | dono | Discord |
+**R2. E-mail confirmado para iniciar.** A: o `POST …/authorize` passa pelo `criacao` (403 `email_not_verified`), e o `check` entra em `postsQueNaoCriam`, porque só reconfere um vínculo que já existe. B: sem trava. Recomendação: A. Com o cadastro aberto, a trava impede que uma conta descartável ganhe o cargo. Custo: um 403 a mais na tela. Ruling: **A.**
 
-## Ordem de integração
+**R3. Exclusão de conta (6.3, `InAccountDeletionTx`).** A FK de `discord_links.user_id` é RESTRICT (spec).
 
-1. Migration `internal/storage/migrations/00023_discord_links.sql`, se nada entrar antes. A `main` vai até a `00022`, e a `00015` fica vaga para sempre.
-2. O número tem de ser maior que todos os da `main` no momento do merge: `storage.Migrate` recusa número menor que o aplicado, e a imagem nova não subiria ([spec de heartbeats](../specs/2026-11-05-heartbeats-design.md)). Antes do merge, conferir `ls internal/storage/migrations | tail -1` contra a `origin/main`; ao renumerar ou rebasear, rodar `make generate` (sqlc) e nunca mesclar à mão arquivo gerado.
-3. A migration só cria tabelas e políticas: o binário anterior convive com ela, o que mantém o rollback por imagem.
+| Opção | Custo |
+|---|---|
+| A. Recusar com 409 `discord_link_active` | Quem tem vínculo faz duas etapas (desvincular, esperar a remoção). Mexe no `exclusaohandlers.go` e no `exclusao.go` do 6.3 |
+| B. A exclusão grava `desired=absent` e recusa até a remoção | Um pedido recusado que muda estado. Mesma espera |
+| C. CASCADE | O cargo fica concedido sem linha para retirá-lo |
 
-Merge é deploy. O PR de código segue os congelamentos registrados em `docs/deploy/` e confere o run do `Coolify release` do SHA antes de dizer que algo está no ar.
+Recomendação: A, em duas camadas. O handler pergunta `LinkService.HasLink` antes de reservar a prova da família, para não gastar senha nem código de recuperação. `ExcluirConta` traduz o 23503 da constraint `discord_links_user_id_fkey` para `account.ErrVinculoDiscordAtivo`, que cobre a corrida. Ruling: **A.** Pré-requisito: o 6.3 está na `main` antes do sub-PR D.2.
 
-A branch `feat/painel-vintage` não é mais o redesign nem colide com a Tarefa 5. Ela entrou na `main` pelo #54 e não tem commit fora dela; o visual dela foi substituído pela direção C ("Editorial claro", PRs 1 a 8, último #141). A Tarefa 5 parte do painel atual, e nenhuma rebase sobre essa branch é necessária.
+**R4. Exportação (6.4).** A: chave de topo `discord`, objeto ou `null`, com `version` mantida em 1, porque a adição é compatível. B: `version` 2. C: deixar de fora (lacuna de LGPD, porque DiscordID e nome são dado pessoal). Recomendação: A. Custo: a lista exata de chaves de `TestExportacaoChavesDaVersao1` muda. Ruling: **A.** Campos: `discord_id`, `display_name`, `linked_at`, `role_confirmed_at`, `removal_pending`. Nada de `guild_id`, `role_id`, falha nem contador.
 
-## Restrições globais
+**R5. Variáveis em produção.** O `TestManifestoNoArBateComOComposeProvado` compara `deploy/coolify/app.json` com `deploy/vps/compose.prod.yaml`, e `variaveisDoRecurso` exige que todo nome do `app.json` já esteja cadastrado no recurso.
 
-- Cargo apenas identifica contas vinculadas: não bloqueia canais e não concede administração.
-- Escopo OAuth mínimo: `identify`; tokens OAuth não são persistidos.
-- State e verifier independentes, 32 bytes cada; validade de cinco minutos; consumo único. `code_challenge_method=S256` em toda autorização, sem fluxo alternativo.
-- Refresh existente permanece HttpOnly/SameSite=Strict; cookie ponte usa Lax e caminho do callback.
-- HTTP apenas com `DISCORD_ALLOW_INSECURE_LOOPBACK=true` e origem local validada; padrão false. Essa variável é só de desenvolvimento local: não vai para `deploy/coolify/app.json`.
-- Worker consulta a cada dez segundos; dez tentativas; backoff máximo de quinze minutos, respeitando Retry-After maior, com teto de 24 horas; contador e prazo vivem na linha.
-- Produção é `deploy/coolify/app.json`. `deploy/vps/compose.prod.yaml` e `deploy/vps/env.exemplo` não mudam: sem as variáveis, a função fica desligada no job `vps` do CI.
-- Tudo em português do Brasil; commits assinados no formato `tipo(escopo): descrição em português`; main somente por PR; só mudança de documentação leva `[skip ci]` no título do commit e do PR.
-- Em todo passo que termina em commit: rodar `sh deploy/ci/checar-nome.sh` antes de commitar.
-- Teste novo requer sabotagem compilável detectada, restauração e GREEN; não usar segredos reais em gates.
-- Gates finais: `go build ./...`, `go vet ./...`, `go vet -tags e2e ./internal/discordapi/...`, `make test` e web. O `make test` usa o PG18 por padrão (o de produção); para o PG17 rodar com `TEST_POSTGRES_IMAGE=postgres:17-alpine@sha256:<digest>`, usando o digest da matriz em `.github/workflows/ci.yml` (linha 108). Fechar com o CI do HEAD final.
-- Não interferir em volumes/contêineres preexistentes.
+| Opção | Custo |
+|---|---|
+| A. Precedente do cadastro: as seis vão já em `compose.prod.yaml` e `env.exemplo`, com `:-`. O `app.json` só as ganha na ativação (Task 10), e até lá ficam seis entradas em `diferencasAceitas` | Um sub-PR pequeno de ativação |
+| B. Só no `app.json`, com `:-` (plano de 07/11) | Reprova os dois testes |
+| C. Nos dois agora | Viola a regra de `variaveisDoRecurso` antes de o dono cadastrar |
+
+Recomendação: A. Ruling: **A.** Ganho: com o `app.json` sem as variáveis, o dono cadastra as seis no Coolify quando quiser, sem risco de configuração parcial derrubar o boot.
+
+**R6. Limites de taxa.** A: baldes compartilhados no banco: `baldeUsuario(BaldeUsuario{Nome: "discord", ACada: 10 * time.Second, Rajada: 3})` para authorize e check, e `RateLimitIPCompartilhado(…BaldeIP{Nome: "discord_callback", PorMinuto: 20, Rajada: 10}…)` no callback. B: em memória, como em 07/11. Recomendação: A, porque é o padrão atual das rotas que custam chamada externa, e as réplicas somam. Custo: uma escrita por pedido, em rotas de baixo volume. Ruling: **A.**
+
+**R7. Suspensão (5.6).** A: a suspensão não mexe no vínculo, e o worker não lê `users`. B: o worker retira o cargo de contas suspensas. Recomendação: A, porque o cargo não autoriza nada e a suspensão já revoga as sessões. Custo: o suspenso mantém o cargo até um administrador do servidor retirá-lo. Ruling: **A.** Um callback depois da suspensão falha por família morta (teste na Task 4).
+
+**R8. Caminhos da API.** A: `GET` e `DELETE /api/v1/me/discord`, `POST /api/v1/me/discord/authorize` e `POST /api/v1/me/discord/check`, como `/me` e `/me/export`. B: `/api/v1/account/discord`, da spec, sem nenhum `/account` na API. O callback continua `GET /api/v1/oauth/discord/callback`. Recomendação: A. Custo: emendar a spec. Ruling: **A.**
+
+**R9. Escopo do callback.** Com a RLS de `sessions`, `FamilyIsLive` não enxerga nada num escopo só de hashes: o plano de 07/11 conferia a família onde ela é invisível. A: `storage.InDiscordCallbackTx` liga as GUCs dos dois hashes, acha o dono pela política `FOR SELECT` do callback e, na mesma transação, liga `app.user_id` desse dono (o `scope.go` já pode) antes de chamar `fn`. B: reserva no escopo dos hashes, com políticas de SELECT e UPDATE, e família só na segunda transação. Recomendação: A. Custo: depois da prova dupla, a transação vê os dados do próprio dono. Ganho: uma política a menos, e a ordem de travas da spec (sessões antes da tentativa) dentro de uma transação. Ruling: **A.**
+
+**R10. Divisão.** A: quatro sub-PRs (tabela abaixo), cada um publicando com a função desligada. B: um PR só (07/11). Recomendação: A, porque são blocos revisáveis e cada merge é um deploy inofensivo. Custo: quatro rodadas de CI (~2 h de Actions) em vez de uma. Ruling: **A.**
+
+## Sub-PRs e ordem
+
+| Sub-PR | Tasks | Migration | Pré-requisito |
+|---|---|---|---|
+| D.1 Persistência, cliente e configuração | 1, 2, 3 | sim (número provisório) | — |
+| D.2 Serviço, rotas, worker, exportação e exclusão | 4, 5, 6, 7 | — | D.1 e 6.3 na `main` |
+| D.3 Painel e E2E | 8, 9 | — | D.2 **no ar** (o painel novo não pode chamar rota que o binário anterior não tem) |
+| D.4 Ativação | 10 | — | D.3 no ar e pré-requisitos do dono |
+
+Antes do merge de D.1: `ls internal/storage/migrations | tail -1` na `origin/main`; se o número já foi usado, renumerar, `make generate` e rodar a suíte de novo. Merge é deploy: conferir o run do `Coolify release` do SHA (`gh run list --workflow coolify.yml`) antes de dizer que algo está no ar.
+
+O que o dono faz antes de D.4 (nenhuma task depende disto para ficar pronta):
+
+| O quê | Onde |
+|---|---|
+| Aplicativo no portal do Discord com dois redirects exatos: `https://stillon.tech/api/v1/oauth/discord/callback` e `http://127.0.0.1:<porta fixa>/callback` (só para a prova do PKCE, removido depois). Conferir ao cadastrar que o portal aceita `http` em loopback | portal do Discord |
+| Servidor, cargo Verificado e URL de convite | Discord |
+| Bot convidado só com Gerenciar cargos, com cargo acima de Verificado e sem Administrador | Discord |
+| Client secret e token do bot. A entrada no Bitwarden nasce **antes** de gerar | Bitwarden "StillOn", depois as variáveis do recurso no Coolify |
+| Conta Discord de teste | Discord |
 
 ## Modelo de ameaças (STRIDE)
 
-Cada ameaça tem uma mitigação e um teste que falha sem ela. Os nomes dos testes são propostos e se confirmam na implementação. O que não se testa daqui está marcado como conferência manual.
-
-| Ameaça | Caso | Mitigação | Teste |
-|---|---|---|---|
-| Spoofing | callback vindo de outro navegador, ou forçado na vítima com code e state do atacante | SHA-256 do cookie comparado ao `browser_hash` da tentativa; a família viva é conferida | `TestCallbackOutroNavegadorRejeitado` |
-| Spoofing | code interceptado no retorno ou em log de proxy | PKCE: sem o verifier, o provedor recusa a troca; o cliente sempre envia o da tentativa | `TestTrocaEnviaOVerifierDaTentativa`; recusa real na Tarefa 6 |
-| Spoofing | provedor falso alcançável em produção (D3) | origem fixa em arquivo `//go:build !e2e`; a tag não aparece no `Dockerfile`; o binário `e2e` só aceita loopback | `TestOrigemDoBinarioComumEFixa`; `deploy/ci/checar-imagem.sh` (job `image`) falha se o binário da imagem contém `STILLON_E2E_DISCORD_ORIGEM` |
-| Tampering | `state` adulterado | `state` só vale pelo hash gravado; adulterado não reserva tentativa | `TestCallbackStateAdulterado` |
-| Tampering | desvínculo durante um PUT em voo | gravação condicional ao `desired` lido; a rodada seguinte faz o DELETE | `TestDesvinculoDuranteConcessaoTerminaSemCargo` |
-| Tampering | resposta hostil do provedor: Retry-After absurdo, nome com controle ou longo demais | teto de 24 h; o nome é normalizado antes do `CHECK` e não vira 500 | `TestRetryAfterAbsurdoFicaNoTeto`, `TestNomeDeExibicaoHostilENormalizado` |
-| Tampering | nome de exibição vindo do Discord (controlado por terceiro) com HTML ou script, renderizado no painel | `CHECK` e normalização barram controles; o painel o renderiza como texto, nunca como HTML | `TestNomeDeExibicaoRenderizaComoTexto` (Tarefa 5: nome `<img src=x onerror=...>` aparece literal, sem elemento criado) |
-| Repudiation | vínculo, desvínculo e efeito no cargo sem rastro | auditoria na mesma transação (`InsertAuditEntry`), inclusive a do worker, com IP nulo | `TestVinculoGravaAuditoriaNaMesmaTransacao`, `TestCargoConfirmadoGravaAuditoria` |
-| Info disclosure | `code`, `state` ou verifier em log, resposta ou `next`; conflito que revela outra conta | retorno 303 fixo sem query; logs sem query nem cookie; `ErrIdentityInUse` vira `failed` sem dado alheio | `TestCallbackNaoVazaCanarioEmLogNemResposta` (canário também no cookie), `TestIdentidadeEmUsoNaoRevelaOutraConta` |
-| Info disclosure | client secret ou token do bot em log, erro de boot ou banco | `Config.LogValue` redige; o erro de configuração parcial só nomeia variáveis; o banco guarda só hashes | `TestConfigLogValueRedigeSegredosDiscord`, `TestConfigParcialSemValoresNoErro` |
-| Info disclosure | vínculo lido por outro usuário; dado pessoal retido depois de sair | FORCE RLS no dono; rotas agem só sobre o principal, sem id no caminho; a remoção confirmada apaga a linha | `TestRLSVinculoAlheioInvisivel`, `TestRemocaoConfirmadaApagaALinha` |
-| DoS | tentativas em excesso; check usado para gastar o bot; 429 do Discord no worker | balde por usuário dividido entre início e check, limitador por IP no callback, backoff com teto e Retry-After, 429 encerra a rodada | `TestInicioECheckDividemOBalde`, `TestCallbackRateLimitPorIP`, `TestNextAttemptPreservesProviderWait` |
-| DoS | configuração parcial impede o boot depois de um release | variáveis com padrão vazio em `app.json`; as seis definidas juntas, depois de publicar desligado | `TestCoolifyAppDiscordVaziaPorPadrao`, `TestConfigParcialSemValoresNoErro` |
-| Elevation | cargo que autoriza algo no produto; bot com Administrador; vazamento do token do bot | o produto nunca lê o cargo para autorizar; bot só com Gerenciar cargos, um cargo acima de Verificado, rotação pelo portal | `TestSoODiscordlinkLeOEstadoDoCargo` (teste AST da Tarefa 4); conferência manual na ativação |
-| Elevation | escopo do worker usado para ler ou criar dados | política própria: lê, atualiza e apaga `discord_links`; lê e apaga tentativas (o `DELETE ... WHERE` exige SELECT, ver Tarefa 1); sem INSERT em nenhuma; nada em outras tabelas | `TestEscopoDoWorkerSoAlcancaDiscordLinks` |
-
-O limite conhecido da borda, descrito na tabela de segurança do README, vale também para este fluxo. O que reduz o efeito aqui é o escopo `identify`, o prazo de cinco minutos e o consumo único.
-
-## Foco da revisão
-
-1. Logout durante a troca OAuth não pode concluir vínculo: teste de barreira na tarefa 3.
-2. Efeito em voo não pode sobreviver a um desvínculo: teste concorrente na tarefa 4.
-3. Duplo clique ou callback repetido não pode trocar dois codes: testes nas tarefas 3 e 5.
-4. Resposta externa ambígua não pode virar confirmação falsa: testes 429/timeout nas tarefas 2 e 4.
-5. Retorno sem sessão não pode carregar code/state no `next`: prova HTTP e navegador na tarefa 5.
-6. O binário de produção não pode conter a origem do E2E: teste e gate da tarefa 2.
-
-## Equipe, isolamento e ordem
-
-A execução usa os agentes do projeto, no máximo 3–4 por sessão: `complexo` para o que é delicado
-(persistência e RLS, reserva da tentativa, worker e corridas, revisão de segurança) e
-`simples` para o que é mecânico (configuração, documentação, componentes e testes de
-renderização). O coordenador (a sessão principal) possui configuração, handlers, composição
-(`cmd/stillon/main.go`) e documentação; leva ao dono só as decisões importantes. Cada agente
-trabalha em worktree exclusivo da fase; nenhum agente reverte trabalho alheio. Arquivos
-gerados por sqlc não se editam à mão: `make generate`.
-
-O passo 0 precede tudo: o coordenador, dono único dos dois `types.go`, escreve os contratos
-abaixo e os comita antes de abrir a Tarefa 1 ou a 2 (commit `feat(discord): declarar contratos
-compartilhados`; só declarações, compila sem teste próprio). Tarefa 1 precede 3/4; tarefa 2
-pode avançar em paralelo à 1, porque as duas só consomem os contratos. Mudança de interface
-exige aviso ao coordenador e atualização dos consumidores. Cada tarefa termina em commit
-assinado e revisão; um PR funcional reúne o fluxo completo, sem publicar uma função parcialmente
-ativada.
+| Ameaça | Mitigação | Teste (Task) |
+|---|---|---|
+| Callback de outro navegador ou forçado na vítima | SHA-256 do cookie igual ao `browser_hash`; família viva | `TestCallbackOutroNavegadorRejeitado` (4) |
+| Code interceptado | PKCE: o cliente sempre envia o verifier da tentativa | `TestTrocaEnviaOVerifierDaTentativa` (2); recusa real (10) |
+| Provedor falso em produção (D3) | Origem em `//go:build !e2e`; `checar-imagem.sh` procura `STILLON_E2E_DISCORD_ORIGEM` no binário | `TestOrigemDoBinarioComumEFixa` (2) |
+| `state` adulterado; replay; dois callbacks | Só vale pelo hash; `UPDATE` condicional de consumo único | `TestCallbackStateAdulterado`, `TestCallbacksConcorrentesTrocamUmCode` (4) |
+| Desvínculo durante PUT em voo | Gravação condicional ao `desired` lido | `TestDesvinculoDuranteConcessaoTerminaSemCargo` (6) |
+| Resposta hostil: Retry-After absurdo, nome com controle, HTML no nome | Teto de 24 h; normalização antes do `CHECK`; o painel renderiza como texto | `TestRetryAfterAbsurdoFicaNoTeto` (2), `TestNomeDeExibicaoHostilENormalizado` (2), `TestNomeDeExibicaoRenderizaComoTexto` (8) |
+| Sem rastro | `InsertAuditEntry` na mesma transação; worker com IP nulo | `TestVinculoGravaAuditoriaNaMesmaTransacao` (4), `TestCargoConfirmadoGravaAuditoria` (6) |
+| Vazamento de code, state, verifier ou de outra conta | 303 fixo sem query; nada de query ou cookie em log; `ErrIdentityInUse` vira `failed` | `TestCallbackNaoVazaCanario` (5), `TestIdentidadeEmUsoNaoRevelaOutraConta` (4) |
+| Segredo em log ou erro de boot | `Config.LogValue` redige; o erro de configuração parcial só nomeia variáveis | `TestLogValueRedigeCadaCampoSensivel` (3), `TestConfigDiscordParcialSemValoresNoErro` (3) |
+| Vínculo de outro usuário | FORCE RLS por `app.user_id`; rotas sem id no caminho | `TestRLSVinculoAlheioInvisivel` (1), `TestDiscordDeOutroUsuarioNaoEhVisivelNemAlteravel` (6) |
+| Escopo de serviço trocando o dono ou a identidade | Gatilho de imutabilidade em `discord_links` | `TestVinculoNaoTrocaDonoNemIdentidade` (1) |
+| Abuso de início, check e callback; 429 do Discord | Baldes de R6; backoff e Retry-After; o 429 encerra a rodada | `TestInicioECheckDividemOBalde` (5), callback em `rotasLimitadas` (5), `TestNextAttempt*` (6) |
+| Cargo usado para autorizar; bot com poder demais | Só `discordlink` lê cargo (teste AST); bot só com Gerenciar cargos | `TestSoODiscordlinkLeOEstadoDoCargo` (6); conferência manual (10) |
+| Worker lendo ou criando dado | Políticas próprias: lê, atualiza e apaga vínculos; lê e apaga tentativas; sem INSERT | `TestEscopoDoWorkerSoAlcancaDiscordLinks` (1) |
 
 ## Contratos compartilhados
 
-**Passo 0, antes da Tarefa 1 e da 2; dono único: o coordenador.** Criar
-`internal/discordlink/types.go` e `internal/discordapi/types.go` com o que segue; nenhuma
-tarefa cria nem edita esses dois arquivos. A interface do
-cliente é declarada em `discordlink`, que a consome; `discordapi` exporta só o tipo concreto
-e os tipos de dados. Handlers recebem o tipo concreto `*discordlink.LinkService` (sem
-interface `Service`: há uma única implementação) e nunca acessam o token do bot.
+Cada tipo tem uma task dona. Quem consome lê o bloco Interfaces da dona.
 
 ```go
-// package discordapi
-type Identity struct { ID, DisplayName string }
-type Member struct { Exists, Pending bool; Roles []string }
+// internal/discordapi/types.go (Task 2)
+type Identity struct{ ID, DisplayName string }
+type Member struct{ Exists, Pending bool; Roles []string }
+type FailureKind string // rate_limited, unauthorized, forbidden, not_found (10007), config (10004, 10011), server, timeout, invalid_response
+type Failure struct{ Kind FailureKind; RetryAfter time.Duration }
+func (e *Failure) Error() string // "discord: " + Kind, e nada mais
 
-type FailureKind string
+// internal/discordlink/invite.go (Task 3)
+type InviteURL struct{ raw string } // só nasce de ParseInviteURL
+func (u InviteURL) String() string
+func ParseInviteURL(raw string) (InviteURL, error)
 
-const (
-    FailureRateLimited FailureKind = "rate_limited"
-    FailureUnauthorized FailureKind = "unauthorized"
-    FailureForbidden FailureKind = "forbidden"
-    FailureNotFound FailureKind = "not_found" // código 10007 (membro desconhecido)
-    FailureConfig FailureKind = "config"      // códigos 10004 (guild) e 10011 (cargo)
-    FailureServer FailureKind = "server"
-    FailureTimeout FailureKind = "timeout"
-    FailureInvalidResponse FailureKind = "invalid_response"
-)
-
-type Failure struct { Kind FailureKind; RetryAfter time.Duration }
-func (e *Failure) Error() string { return "discord: " + string(e.Kind) }
-```
-
-Um 404 do Discord não diz sozinho o que faltou: o cliente lê o código do corpo JSON (decodificação
-limitada, como nas outras respostas) e distingue. `10007` (membro desconhecido) é o caso normal de
-quem ainda não entrou: `Member` devolve `Member{Exists: false}` sem erro, e `AddRole`/`RemoveRole`
-devolvem `FailureNotFound`, que o worker trata como membro ausente. `10004` (guild) e `10011` (cargo)
-são `FailureConfig`, que pausa de imediato, como 401/403. Qualquer outro 404, ou 404 sem código
-legível, é `FailureInvalidResponse`. A distinção vale nos três endpoints (membro, PUT e DELETE do
-cargo) e tem teste em cada um.
-
-```go
-// package discordlink
-// API é o que o serviço e o worker usam do Discord; discordapi.HTTPClient a satisfaz.
+// internal/discordlink/types.go (Task 4)
 type API interface {
     IdentityFromCode(ctx context.Context, code, verifier, redirectURL string) (discordapi.Identity, error)
     Member(ctx context.Context, guildID, userID string) (discordapi.Member, error)
     AddRole(ctx context.Context, guildID, userID, roleID string) error
     RemoveRole(ctx context.Context, guildID, userID, roleID string) error
 }
-
-// Meta é o auth.Meta (IP e User-Agent) que o handler já monta em
-// internal/httpapi/accounthandlers.go:100, com middleware.ClientIP e r.UserAgent().
-// O serviço calcula crypto.HashIP(ipKey, meta.IP), como account.go:200, e grava o
-// hash na auditoria (InsertAuditEntry, com IpHash). O worker audita com IP nulo.
-type Principal struct { UserID, FamilyID uuid.UUID; Meta auth.Meta }
-
-// Status não tem tags JSON: a forma do JSON é do DTO do handler, em
-// internal/httpapi, para a regra de domínio não depender do contrato HTTP.
+type Principal struct{ UserID, FamilyID uuid.UUID; Meta auth.Meta }
+type State string     // unavailable, unlinked, awaiting_member, awaiting_screening, role_pending, confirmed, removal_pending, paused
+type LastResult string // "", cancelled, expired, failed, linked
 type Status struct {
-    Enabled bool
-    State State
-    DisplayName string
-    LastResult LastResult
-    ConfirmedAt *time.Time
-    RetryAt *time.Time
-    InviteURL string
+    Enabled bool; State State; DisplayName string; LastResult LastResult
+    ConfirmedAt, RetryAt *time.Time; InviteURL string
 }
-type Start struct { AuthorizationURL, Verifier string; ExpiresAt time.Time }
-type Callback struct { State, Verifier, Code, ProviderError string; Meta auth.Meta }
-
-// InviteURL é a URL de convite já validada: só nasce de ParseInviteURL (Tarefa 2).
-type InviteURL struct { raw string }
-func (u InviteURL) String() string { return u.raw }
+type Start struct{ AuthorizationURL, Verifier string; ExpiresAt time.Time }
+type Callback struct{ State, Verifier, Code, ProviderError string; Meta auth.Meta }
+type Options struct{ Enabled bool; ClientID, GuildID, RoleID, RedirectURL string; InviteURL InviteURL }
+var ErrSessionGone, ErrInvalidAttempt, ErrIdentityInUse, ErrUnavailable, ErrAlreadyLinked error
 ```
 
-Métodos de `*LinkService`: `Get(ctx, Principal) (Status, error)`, `Begin(ctx, Principal) (Start, error)`,
-`Complete(ctx, Callback) error`, `Check(ctx, Principal) (Status, error)` e `Unlink(ctx, Principal) (Status, error)`.
+`State` vem da linha, nesta ordem: sem linha, `unlinked`; `paused_at` preenchido, `paused`; `desired=absent`, `removal_pending`; senão `observed`, com `unknown` lido como `role_pending`. `LastResult` vem da tentativa mais recente da pessoa: `result` gravado; consumida sem `result`, `failed`; vencida sem consumo, `expired`. Com `Enabled=false`, `Get` devolve `{Enabled: false, State: unavailable}` sem ler o banco, e `Begin`, `Complete`, `Check` e `Unlink` devolvem `ErrUnavailable` antes de tocar no banco ou em `api`, que pode ser nil.
 
-`Status.State` admite somente `unavailable`, `unlinked`, `awaiting_member`,
-`awaiting_screening`, `role_pending`, `confirmed`, `removal_pending`, `paused`. O estado é
-calculado da linha, nesta ordem: sem linha, `unlinked`; `paused_at` preenchido, `paused`;
-`desired=absent`, `removal_pending`; depois `observed`, com `unknown` como `role_pending`.
-`LastResult` admite vazio, `cancelled`, `expired`, `failed`, `linked`; sem texto do
-provedor. Erros de domínio exportados: `ErrSessionGone`, `ErrInvalidAttempt`,
-`ErrIdentityInUse`, `ErrUnavailable`, `ErrAlreadyLinked`. `ErrIdentityInUse` não chega ao
-cliente como erro próprio: vira `LastResult=failed` (ver Tarefa 3). `ErrAlreadyLinked` é o
-409 do início. `Check` não falha por estar cedo: devolve o estado e o `RetryAt` atuais.
-Construtores: `discordapi.NewClient(clientID string, clientSecret, botToken crypto.Secret) *HTTPClient`
-e `NewService(pool *pgxpool.Pool, cfg Options, api API, clk clock.Clock, ipKey []byte) *LinkService`.
-`ipKey` é o `cfg.IPHashKey`; como `auth.NewManager` (`session.go:77`), o construtor entra em panic
-com chave de menos de 32 bytes, para o erro aparecer na partida e não no primeiro callback.
-`TestNewServiceRecusaChaveCurta` prova o panic com `nil` e com 31 bytes e a aceitação de 32;
-sabotar removendo a checagem e ver o teste falhar.
-`Options` contém Enabled, ClientID, GuildID, RoleID, RedirectURL e `InviteURL InviteURL`; nenhum
-segredo. `crypto.Secret` (`internal/crypto/secret.go`) já se redige sozinho em log.
+JSON (`snake_case`, chaves sempre presentes, datas RFC 3339 UTC; DTOs no handler, Task 5):
 
-**Função desligada.** `cmd/stillon/main.go` monta sempre o `LinkService` e registra as rotas (a
-allowlist e `TestEveryRegisteredRouteDeniesByDefault` enumeram rotas pelos fontes), com
-`Options.Enabled` vindo de `cfg.DiscordEnabled()`, no padrão de `cfg.EmailEnabled()`
-(`config.go:114`). Desligada, `api` pode ser nil, porque nada o chama, e o `Worker` nem é criado.
-`unavailable` vence qualquer linha: com `Enabled=false`, `Get` devolve `Status{Enabled: false,
-State: unavailable}` antes de ler o banco, mesmo havendo vínculo gravado, e `Begin`, `Check` e
-`Unlink` devolvem `ErrUnavailable` sem tocar em nada (o handler o traduz em
-`apierr.CodeUnavailable`, 503, sem iniciar OAuth). `Complete` entra na mesma lista, e com um
-motivo a mais: o callback é rota pública, e uma tentativa criada antes de a função ser desligada
-vale por até cinco minutos, então um callback legítimo pode chegar com `api` nil. `Complete`
-devolve `ErrUnavailable` **antes** de tocar no banco ou em `api`, e o handler do callback
-responde com o 303 fixo para `/settings`, sem query, como nos outros retornos; a tentativa não é
-consumida e expira sozinha. Teste `TestCallbackComFuncaoDesligadaNaoTocaBancoNemApi` (ver
-Tarefa 3). As linhas ficam como estão e retomam quando a
-função volta.
+| DTO | Chaves |
+|---|---|
+| `discordStatusResponse` | `enabled` bool, `state`, `display_name` (`""`), `last_result` (`""`), `confirmed_at` (null), `retry_at` (null), `invite_url` (`""` desligada) |
+| `discordStartResponse` | `authorization_url`, `expires_at`. O verifier sai só no cookie |
 
-**Forma do JSON.** As chaves são `snake_case`, como o resto da API (`new_password`), e são
-exatamente as da tabela: o DTO do handler (`statusDTO`, `startDTO`) e o schema Zod estrito do
-painel (Tarefa 5) saem dela. As chaves do `statusDTO` estão sempre presentes; o que falta vem
-como `null` (datas) ou `""` (texto). Datas em RFC 3339, UTC.
+---
 
-| DTO | Chave JSON | Tipo | Quando ausente |
-|---|---|---|---|
-| `statusDTO` | `enabled` | boolean | nunca |
-| `statusDTO` | `state` | um dos oito estados | nunca |
-| `statusDTO` | `display_name` | string | `""` sem vínculo |
-| `statusDTO` | `last_result` | `""`, `cancelled`, `expired`, `failed` ou `linked` | `""` |
-| `statusDTO` | `confirmed_at` | string de data | `null` |
-| `statusDTO` | `retry_at` | string de data | `null` |
-| `statusDTO` | `invite_url` | string | `""` com a função desligada |
-| `startDTO` | `authorization_url` | string | nunca |
-| `startDTO` | `expires_at` | string de data | nunca |
+## Sub-PR D.1: persistência, cliente e configuração
 
-`Start.Verifier` não tem chave: sai só no cookie.
+### Task 1: Migration, queries e escopos
 
-### Tarefa 1: persistência, isolamento e sessão
+**Files:**
+- Create: `internal/storage/migrations/NNNNN_vinculacao_discord.sql` (NNNNN provisório, ver Global Constraints).
+- Create: `internal/storage/queries/discord_links.sql`; gerar `internal/storage/db/discord_links.sql.go` com `make generate`.
+- Modify: `internal/storage/scope.go`.
+- Modify: `internal/storage/guarda_escopo_test.go` (entrada `"internal/discordlink/store.go": "vínculo Discord da própria conta (conta, não projeto)"` em `chamadoresDeInUserTx`).
+- Create: `internal/discordlink/store.go`, `internal/storage/discord_rls_test.go`, `internal/discordlink/store_test.go`.
 
-**Arquivos:** criar `internal/storage/migrations/00023_discord_links.sql` (ver "Ordem de integração"), `internal/storage/queries/discord_links.sql`,
-`internal/discordlink/{store,store_test}.go` (o `types.go` é do passo 0); alterar `internal/storage/scope.go` e gerar
-`internal/storage/db/*` com `make generate`. Toda query sobre `discord_links` leva o prefixo
-`DiscordLink` no nome (`DiscordLinkByUser`, ...): o teste de arquitetura da Tarefa 4 depende disso.
+**Interfaces:**
+- Produces (storage):
+  - `func InDiscordCallbackTx(ctx context.Context, b Beginner, stateHash, browserHash []byte, fn func(q *db.Queries, owner uuid.UUID) error) error`. `ErrNoToken` se algum hash não tiver 32 bytes. Liga `app.discord_state_hash` e `app.discord_browser_hash` (hex), roda `DiscordAttemptOwnerByHashes`, devolve `ErrNoAttempt` (novo, em `scope.go`) sem linha, liga `ScopeToUser(owner)` e chama `fn`.
+  - `func InDiscordWorkerTx(ctx context.Context, b Beginner, fn func(*db.Queries) error) error`, com `app.scope = 'discord_worker'`.
+- Produces (`discordlink`, sem exportar; todo uso de escopo do pacote fica neste arquivo):
+  - `type store struct{ pool *pgxpool.Pool }`
+  - `criarTentativa(ctx, p Principal, stateHash, browserHash []byte, expiresAt, now time.Time) error`: `InUserTx`; `LockUserSessions`, `FamilyIsLive` (`ErrSessionGone`), `DiscordLinkByUser` existente (`ErrAlreadyLinked`), cancela as abertas da família (`result='cancelled'`) e insere.
+  - `reservarTentativa(ctx, stateHash, browserHash []byte, now time.Time) (tentativa, error)`: `InDiscordCallbackTx`; `LockUserSessions(owner)`, o `UPDATE` de reserva e `FamilyIsLive`. `ErrNoAttempt` ou zero linhas viram `ErrInvalidAttempt`, e família morta, `ErrSessionGone`.
+  - `cancelarTentativa(ctx, stateHash, browserHash []byte, now time.Time) error`: mesma prova; consome com `result='cancelled'`.
+  - `gravarVinculo(ctx, t tentativa, discordID, displayName, guildID, roleID string, ipHash []byte, now time.Time) error`: `InUserTx(t.UserID)`; `LockUserSessions`, `FamilyIsLive` (`ErrSessionGone`), `INSERT … ON CONFLICT DO NOTHING` (zero linhas: `ErrIdentityInUse`), `result='linked'` e `InsertAuditEntry` (`discord.linked`, entidade `discord_link`), tudo na mesma transação.
+  - `linhaDoUsuario(ctx, userID uuid.UUID) (linha, bool, error)` e `ultimoResultado(ctx, userID uuid.UUID, now time.Time) (LastResult, error)`.
+  - `tentativa{ID, UserID, FamilyID uuid.UUID; ExpiresAt time.Time}`; `linha` com os campos da tabela.
 
-**Produz:** tentativas com hashes e uma linha por DiscordID em `discord_links`. Dois escopos
-novos, no padrão de `InPingTx` (`scope.go:70`): `InDiscordCallbackTx`, que lê e reserva apenas
-`discord_oauth_attempts` pela prova dupla (os dois hashes, em GUCs próprias), e
-`InDiscordWorkerTx`, com `app.scope = 'discord_worker'`. Sem ampliar prober/verify. A advisory
-lock serializa rodadas, mas não substitui o escopo: sem ele a RLS esconde as linhas dos donos
-do worker. Todo o resto do callback usa `storage.InUserTx` (`scope.go:34`).
+- [ ] **Passo 1: testes que falham** (PostgreSQL real, fixture `testdb`, sempre relendo o dado depois do commit ou rollback)
 
-- [ ] Escrever testes PostgreSQL de FORCE RLS, conexão reutilizada, tentativa usada/vencida, UNIQUE de DiscordID entre dois donos e UNIQUE de `user_id` com dois DiscordIDs. Entra também o `DELETE` do escopo do worker sobre tentativas vencidas, que confere as linhas afetadas (nunca só a ausência de erro): apaga as vencidas e preserva as vivas, e `TestEscopoDoWorkerSoAlcancaDiscordLinks` prova que ele não faz INSERT nem UPDATE de tentativa. Cada teste usa a fixture Docker existente e verifica dados reais após commit/rollback.
-- [ ] Criar o DDL. Regras fixas:
-  - `discord_oauth_attempts`: `id uuid` PK, `user_id uuid NOT NULL` FK com `ON DELETE CASCADE` (a tentativa não vale sem o dono), `family_id uuid NOT NULL` lógico, `state_hash bytea NOT NULL UNIQUE CHECK(octet_length(state_hash)=32)`, `browser_hash bytea NOT NULL CHECK(octet_length(browser_hash)=32)`, `expires_at timestamptz NOT NULL`, `consumed_at` (nulo até o consumo), `result text CHECK (result IN ('cancelled','linked'))` (nulo até haver resultado) e `created_at timestamptz NOT NULL`. Consumida sem `result` lê-se `failed`, inclusive depois de queda; vencida sem consumo lê-se `expired`;
-  - `discord_links`: `id uuid` PK (UUIDv7, é o `entity_id` da auditoria), `discord_id text NOT NULL UNIQUE`, `user_id uuid NOT NULL UNIQUE` com FK `ON DELETE RESTRICT`, `display_name text NOT NULL`, `guild_id text NOT NULL`, `role_id text NOT NULL`, `desired text NOT NULL CHECK (desired IN ('present','absent'))`, `observed text NOT NULL DEFAULT 'unknown' CHECK (observed IN ('unknown','awaiting_member','awaiting_screening','present'))`, `confirmed_at`, `next_attempt_at`, `attempts int NOT NULL DEFAULT 0 CHECK (attempts >= 0)`, `last_failure text`, `paused_at` (os quatro nulos de propósito: sem confirmação, sem trabalho agendado, sem falha e sem pausa), `created_at timestamptz NOT NULL` e `updated_at timestamptz NOT NULL`;
-  - índice em toda coluna de FK (o `UNIQUE` já cobre `discord_links.user_id`; `discord_oauth_attempts.user_id` ganha o seu). Sem índice de fila: a tabela é pequena, e índice só com query medida;
-  - snowflakes como `text` com `CHECK (discord_id ~ '^[1-9][0-9]{16,19}$')`, inclusive guild e cargo;
-  - nome de exibição com `CHECK (char_length(display_name) <= 100 AND display_name !~ '[[:cntrl:]]')`;
-  - políticas no padrão da 00016 (`00016_heartbeats.sql`: dono, escopo do sondador, escopo do ping, cada um com a sua política). Com FORCE RLS, `UPDATE` e `DELETE` com `WHERE` e o `RETURNING` leem as linhas, então exigem política de SELECT: só com `FOR DELETE`, um `DELETE ... WHERE expires_at < ...` apaga 0 linhas, em silêncio (reproduzido no PostgreSQL 18). Por isso cada escopo ganha o SELECT de que a sua escrita precisa:
-    - `discord_links`: dono em `USING` e `WITH CHECK` (`FOR ALL`); worker com SELECT, UPDATE e DELETE;
-    - `discord_oauth_attempts`, dono: `FOR ALL`, em `USING` e `WITH CHECK`;
-    - `discord_oauth_attempts`, escopo do callback (`app.discord_state_hash` e `app.discord_browser_hash`, os dois hashes em hexadecimal, no padrão de `heartbeats_ping_select` e `_update`): política `FOR SELECT` e política `FOR UPDATE` (esta com `WITH CHECK`), as duas por `state_hash` e `browser_hash` iguais aos das GUCs, com `decode(NULLIF(current_setting(...), ''), 'hex')`. O SELECT cobre `DiscordAttemptOwnerByHashes` e o `UPDATE ... RETURNING` da reserva;
-    - `discord_oauth_attempts`, worker: `FOR SELECT` e `FOR DELETE`, ambas por `app.scope = 'discord_worker'`; sem UPDATE e sem INSERT;
-    - o worker não tem INSERT em tabela nenhuma.
-- [ ] Auditoria do vínculo e do desvínculo reusa `InsertAuditEntry` (`internal/storage/queries/users.sql:40`), na mesma transação do efeito local; não criar query de auditoria nova.
-- [ ] Escrever a reserva atômica da tentativa, em três tempos, sem `RETURNING *`:
-  1. ler o dono sem trava, pela prova dupla, com `DiscordAttemptOwnerByHashes`, no padrão de `SessionUserByHash` (`sessions.sql:7`), que existe para saber qual trava pegar;
-  2. `LockUserSessions(owner)` (`sessions.sql:14`), antes de qualquer trava de linha;
-  3. o `UPDATE` com a condição completa, e só depois `FamilyIsLive` (`sessions.sql:35`):
+| Teste | Afirma | Sabotagem |
+|---|---|---|
+| `TestRLSVinculoAlheioInvisivel` | no escopo de B, `SELECT` e `UPDATE` da linha de A afetam 0 linhas, nas duas tabelas | política do dono sem filtro de `user_id` |
+| `TestDonoNaoApagaVinculo` | `DELETE` do dono em `discord_links` afeta 0 linhas; o worker apaga | política do dono `FOR ALL` |
+| `TestDiscordIDUnicoEntreDonos` | o segundo dono com o mesmo DiscordID recebe `ErrIdentityInUse`, e a linha de A fica intacta (o `DO NOTHING` vale com a linha alheia invisível) | tirar o `UNIQUE (discord_id)` |
+| `TestUmVinculoPorConta` | segundo DiscordID para o mesmo dono: `ErrIdentityInUse` | tirar o `UNIQUE (user_id)` |
+| `TestReservaConsomeUmaVez` | duas reservas da mesma prova: uma passa e a outra dá `ErrInvalidAttempt`; tentativa vencida também | tirar `consumed_at IS NULL` do `UPDATE` |
+| `TestReservaComFamiliaMortaFalha` | família revogada: `ErrSessionGone` e tentativa intacta (rollback) | não chamar `FamilyIsLive` |
+| `TestEscopoDoCallbackSoAchaPelaProvaDupla` | só o state certo, ou só o browser certo: `ErrInvalidAttempt` | política do callback só por `state_hash` |
+| `TestEscopoDoWorkerSoAlcancaDiscordLinks` | o worker não faz INSERT em nenhuma das tabelas nem UPDATE de tentativa (42501 ou 0 linhas); o `DELETE` das vencidas devolve o número de linhas apagadas e preserva as vivas | tirar a política `FOR SELECT` do worker em tentativas (o `DELETE` passa a apagar 0 linhas) |
+| `TestVinculoNaoTrocaDonoNemIdentidade` | `UPDATE` de `user_id`, `discord_id`, `guild_id` ou `role_id`, no escopo do dono e no do worker: 42501, linha igual | sem o gatilho |
+| `TestScopeDiscordSobreviveAoReusoDaConexao` | numa `*pgxpool.Conn` reusada, as GUCs do callback e do worker não vazam para a transação seguinte | `set_config(…, false)` |
+| `TestRollbackNaoDeixaVinculoNemAuditoria` | erro injetado depois do `INSERT`: nem linha nem `audit_log` | auditoria fora da transação |
+
+- [ ] **Passo 2:** `go test ./internal/storage/ ./internal/discordlink/ -run 'RLSVinculo|DonoNaoApaga|DiscordID|UmVinculo|Reserva|EscopoDo|VinculoNaoTroca|ScopeDiscord|RollbackNaoDeixa' -count=1`. Esperado: FAIL (não compila).
+
+- [ ] **Passo 3: migration.** Regras:
+  - `discord_oauth_attempts`: `id uuid PK`; `user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE`, com índice; `family_id uuid NOT NULL`; `state_hash bytea NOT NULL UNIQUE CHECK (octet_length(state_hash) = 32)`; `browser_hash bytea NOT NULL CHECK (octet_length(browser_hash) = 32)`; `expires_at`, `created_at timestamptz NOT NULL`; `consumed_at timestamptz` (nulo até o consumo); `result text CHECK (result IN ('cancelled','linked'))`.
+  - `discord_links`: `id uuid PK` (UUIDv7, o `entity_id` da auditoria); `discord_id text NOT NULL UNIQUE`; `user_id uuid NOT NULL UNIQUE`, com `CONSTRAINT discord_links_user_id_fkey FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT` (o nome é contrato da Task 7); `display_name text NOT NULL CHECK (char_length(display_name) <= 100 AND display_name !~ '[[:cntrl:]]')`; `guild_id`, `role_id text NOT NULL`; snowflakes (`discord_id`, `guild_id`, `role_id`) com `CHECK (… ~ '^[1-9][0-9]{16,19}$')`; `desired text NOT NULL CHECK (desired IN ('present','absent'))`; `observed text NOT NULL DEFAULT 'unknown' CHECK (observed IN ('unknown','awaiting_member','awaiting_screening','present'))`; `confirmed_at`, `next_attempt_at`, `last_failure text`, `paused_at` (anuláveis de propósito); `attempts int NOT NULL DEFAULT 0 CHECK (attempts >= 0)`; `created_at`, `updated_at timestamptz NOT NULL`. Sem índice de fila: só com query medida.
+  - Gatilho `guard_discord_links_imutavel()`, no padrão de `guard_projects_imutavel` (00048): `BEFORE UPDATE`, 42501 se `user_id`, `discord_id`, `guild_id`, `role_id` ou `created_at` mudarem.
+  - ENABLE e FORCE RLS nas duas tabelas. Políticas por comando (o padrão desde a 00034), com `NULLIF(current_setting(…, true), '')`:
+    - dono (`user_id = app.user_id`): `discord_links` SELECT, INSERT e UPDATE; `discord_oauth_attempts` SELECT, INSERT e UPDATE. O dono não tem DELETE;
+    - callback: `discord_oauth_attempts` só `FOR SELECT`, com `state_hash` e `browser_hash` iguais a `decode(NULLIF(current_setting('app.discord_state_hash', true), ''), 'hex')` e ao equivalente do browser;
+    - worker (`app.scope = 'discord_worker'`): `discord_links` SELECT, UPDATE e DELETE; `discord_oauth_attempts` SELECT e DELETE. Com FORCE RLS, `UPDATE`, `DELETE … WHERE` e `RETURNING` leem pela política de SELECT, e sem ela apagam 0 linhas em silêncio.
+  - Down: `DROP TABLE` das duas e da função do gatilho.
+
+- [ ] **Passo 4: queries e escopos.** As queries: `DiscordAttemptInsert`, `DiscordAttemptCancelOpenForFamily`, `DiscordAttemptCancelOpenForUser`, `DiscordAttemptOwnerByHashes` (sem trava, como `SessionUserByHash`), `DiscordAttemptReserve`, `DiscordAttemptCancelByProof`, `DiscordAttemptMarkLinked`, `DiscordAttemptLatestForUser`, `DiscordLinkInsert` (`:execrows`, `ON CONFLICT DO NOTHING` sem alvo, porque `DO UPDATE` sob RLS vira erro de política com a linha alheia) e `DiscordLinkByUser`. A reserva:
 
 ```sql
-UPDATE discord_oauth_attempts
-SET consumed_at = sqlc.arg(now)
-WHERE state_hash = sqlc.arg(state_hash)
-  AND browser_hash = sqlc.arg(browser_hash)
-  AND user_id = sqlc.arg(owner)
-  AND consumed_at IS NULL AND expires_at > sqlc.arg(now)
+-- name: DiscordAttemptReserve :one
+UPDATE discord_oauth_attempts SET consumed_at = sqlc.arg(now)
+ WHERE state_hash = sqlc.arg(state_hash) AND browser_hash = sqlc.arg(browser_hash)
+   AND user_id = sqlc.arg(owner) AND consumed_at IS NULL AND expires_at > sqlc.arg(now)
 RETURNING id, user_id, family_id, expires_at;
 ```
 
-- [ ] Criar o vínculo e a auditoria na mesma transação (`InUserTx`), com `INSERT … ON CONFLICT DO NOTHING` sem alvo, que cobre as duas chaves únicas. Zero linhas vira `ErrIdentityInUse`. Não usar `ON CONFLICT DO UPDATE`: sob RLS, a linha de outro dono é erro de política, e não conflito. Provar no teste de dois donos que o `DO NOTHING` se comporta assim com a linha alheia invisível.
-- [ ] Executar testes focados; sabotar separadamente o filtro de dono, o consumo único, UNIQUE do DiscordID e a política `FOR SELECT` do worker sobre as tentativas (o `DELETE` passa a apagar 0 linhas). Esperar falha por isolamento/replay/duplicação/limpeza, restaurar e executar GREEN.
-- [ ] Confirmar que tentativa errada não lê identidade e que rollback não deixa auditoria/vínculo órfão. Rodar `sh deploy/ci/checar-nome.sh`. Commit `feat(discord): persistir vínculos e tentativas isoladas`.
+  Implementar os dois escopos e o `store`. Auditoria só por `InsertAuditEntry` (`users.sql`), sem query de auditoria nova.
 
-### Tarefa 2: cliente Discord e configuração
+- [ ] **Passo 5:** o comando do Passo 2 passa, e também `go test ./internal/storage/ -run 'Guarda|RLSCobertura|Sqlc' -count=1`. Aplicar cada sabotagem da tabela, ver o teste dela falhar e restaurar.
 
-**Arquivos:** criar `internal/discordapi/{client,client_test,origem_producao,origem_e2e}.go` e
-`internal/discordlink/{invite,invite_test}.go` (os dois `types.go` são do passo 0); alterar
-`deploy/ci/checar-imagem.sh` e `internal/config/config.go` (campos, `Load` e `Config.LogValue`, `config.go:445-464`) e seus
-testes, `internal/config/compose_test.go`, `.env.example`, `compose.yaml` e
-`deploy/coolify/app.json` (bloco `environment` do serviço `app`, em ordem alfabética), pelo coordenador.
+- [ ] **Passo 6:** `sh deploy/ci/checar-nome.sh` e commit `feat(discord): persistir vínculos e tentativas isoladas`.
 
-**Consome:** `crypto.Secret` (o `main` o aplica aos `string` da `Config`); **produz:** `NewClient(clientID string, clientSecret, botToken crypto.Secret) *HTTPClient`.
-Produção usa exclusivamente origem HTTPS fixa do Discord. Transporte/URL de teste são
-injetados apenas por constructor privado no mesmo pacote dos testes.
+### Task 2: Cliente Discord e gate da imagem
 
-- [ ] Origem (D3): `origem_producao.go` (`//go:build !e2e`) devolve a constante `https://discord.com`; `origem_e2e.go` (`//go:build e2e`) lê `STILLON_E2E_DISCORD_ORIGEM` e encerra o processo se não for `http://127.0.0.1:<porta>`. O teste comum `TestOrigemDoBinarioComumEFixa` prova a constante. O gate da imagem fica em `deploy/ci/checar-imagem.sh` (job `image`, `ci.yml:262`, passo "checagens da imagem", `ci.yml:313`), que já extrai o binário com `docker cp` no passo 4: logo depois do `grep` do painel, que prova que o arquivo foi extraído, entra `grep -aq STILLON_E2E_DISCORD_ORIGEM "$tmp/stillon" && falhar "..."`, que falha se a string estiver presente (ela só existe no binário `-tags e2e`). O `Dockerfile` continua sem a tag; sabotar compilando a imagem com `-tags e2e` e ver o gate falhar. Não há gate de `go version -m` no job `e2e`.
-- [ ] Escrever `httptest.Server` que exige método, caminho, autenticação e corpo esperados para token, `/users/@me`, membro e PUT/DELETE de cargo. Servidor falha se receber bearer do usuário na operação de bot ou segredo em query.
-- [ ] Implementar troca form-urlencoded em `/api/v10/oauth2/token`, com autenticação Basic, `grant_type`, `code`, `redirect_uri` e `code_verifier`; o servidor de teste confere que o S256 do verifier recebido bate com o challenge da tentativa (`TestTrocaEnviaOVerifierDaTentativa`). Decodificação limitada e rejeição de ID inválido. Descartar access/refresh depois de identificar. `AddRole` e `RemoveRole` alteram um único cargo (PUT/DELETE de `/guilds/{guild}/members/{user}/roles/{role}`), nunca substituem o array de cargos do membro; não há `SetRole(bool)`.
-- [ ] Normalizar o nome de exibição antes de devolvê-lo: sem caracteres de controle, no máximo 100 caracteres, com o `username` como reserva. Nome hostil não pode virar violação de `CHECK` nem 500.
-- [ ] Desabilitar redirects no cliente e limitar corpo de resposta a 64 KiB e chamada a cinco segundos. `Failure.Error` contém só categoria segura; não incluir corpo, token, code, verifier, URL de webhook ou header Authorization.
-- [ ] Exercitar 401, 403, 429, 5xx, JSON inválido, corpo excessivo e timeout depois de registrar efeito, e o 404 distinguido pelo código do corpo (ver "Contratos compartilhados"), **nos três endpoints** (membro, PUT e DELETE do cargo): `10007` vira membro ausente (`Member{Exists: false}` na leitura, `FailureNotFound` no PUT/DELETE), `10004` e `10011` viram `FailureConfig`, e 404 com outro código ou sem JSON vira `FailureInvalidResponse`. Caso 429 deve produzir `Failure{Kind: FailureRateLimited, RetryAfter: ...}` a partir da indicação válida do provedor, limitada a 24 horas.
-- [ ] Configuração, em `internal/config/config.go`:
-  - os seis campos da spec (`DISCORD_OAUTH_CLIENT_ID`, `DISCORD_OAUTH_CLIENT_SECRET`, `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`, `DISCORD_VERIFIED_ROLE_ID`, `DISCORD_INVITE_URL`), mais `DISCORD_ALLOW_INSECURE_LOOPBACK`; client secret e token do bot como `string`, no padrão de `ResendAPIKey` (`config.go:109`); o `main` aplica `crypto.Secret(cfg.DiscordOAuthClientSecret)` e `crypto.Secret(cfg.DiscordBotToken)` ao chamar `NewClient`, como faz com `crypto.Secret(cfg.ResendAPIKey)` (`main.go:206`);
-  - todos ausentes: função desligada; parcial: erro de inicialização sem valores, no padrão do par `RESEND_API_KEY`/`EMAIL_FROM` (`config.go:314`);
-  - `DISCORD_ALLOW_INSECURE_LOOPBACK=true` exige `PUBLIC_BASE_URL` local (`hostLocal`, `config.go:380`); com https ou host remoto, o boot recusa. Teste de tabela `TestConfigDiscordLoopbackRecusaHTTPSEHostRemoto`, em `config_test.go`: https com a flag, http em host remoto com a flag e IP remoto com a flag são recusados; http em `localhost` e em `127.0.0.1` com a flag são aceitos. Sabotar trocando `hostLocal` por `true` e ver o boot aceitar o host remoto;
-  - função ligada (as seis definidas) com `PUBLIC_BASE_URL` que não seja https e **sem** a flag de loopback também recusa o boot: o cookie sairia sem `Secure` e o redirect deixaria de ser o https cadastrado no portal. Vale para http remoto, para http em localhost e para `PUBLIC_BASE_URL` vazia (sem ela o callback não tem como ser derivado). Teste de tabela `TestConfigDiscordLigadoExigeHTTPSOuLoopbackExplicito`, em `config_test.go`, com os três casos recusados e dois aceitos (https; http em localhost com a flag); sabotar removendo a checagem e ver o boot aceitar o http remoto;
-  - `Config.DiscordEnabled()` (as seis definidas), no padrão de `EmailEnabled()`; `Config` guarda `DiscordInviteURL` como `string`, porque `internal/config` só importa a biblioteca padrão e não deve passar a importar `discordlink`;
-  - `Config.LogValue` redige o client secret e o token do bot como `[REDACTED]`, com teste que registra a `Config` e procura um canário nos dois campos;
-  - em `deploy/coolify/app.json`, as seis variáveis entram **vazias** (`${DISCORD_BOT_TOKEN:-}`), com a função desligada por padrão, no padrão do `RESEND_API_KEY`; `.env.example` e `compose.yaml` na raiz idem. `TestCoolifyAppDiscordVaziaPorPadrao`, em `compose_test.go`, exige o `:-` nas seis e a ausência da variável de loopback;
-  - `deploy/vps/compose.prod.yaml` e `deploy/vps/env.exemplo` não mudam;
-  - os segredos vão só ao papel API, nunca ao frontend ou seed.
-- [ ] Validar o convite com `ParseInviteURL(raw string) (InviteURL, error)`: devolve o tipo já válido ou erro, nunca `bool` que joga o resultado fora (parse, don't validate), no estilo de validação de `notify.ValidateDiscordURL` (`internal/notify/discord.go:38`). O tipo `InviteURL` vive em `internal/discordlink` (declarado no passo 0, é o tipo de `Options.InviteURL`) e `ParseInviteURL` em `internal/discordlink/invite.go`, o único jeito de obter um valor dele. Quem a chama é `cmd/stillon/main.go`, uma vez, ao montar o `LinkService` com a função ligada, sobre `cfg.DiscordInviteURL`; convite inválido derruba o boot com um erro que nomeia a variável e não repete o valor. Aceita somente HTTPS, host exato `discord.gg` ou `discord.com` (este exige o caminho `/invite/<código>`), sem credencial, porta, query nem fragmento. Tabela de validação, incluindo os negativos abaixo, e provar RED removendo cada validação, depois GREEN:
+**Files:**
+- Create: `internal/discordapi/types.go`, `client.go`, `client_test.go`, `origem_producao.go` (`//go:build !e2e`), `origem_e2e.go` (`//go:build e2e`).
+- Modify: `deploy/ci/checar-imagem.sh` (passo 4, logo depois do `grep` que prova o painel no binário extraído).
 
-```go
-for _, raw := range []string{
-    "http://discord.gg/convite",              // sem TLS
-    "https://discord.gg.evil.test/convite",   // host parecido
-    "https://user:secret@discord.gg/convite", // credencial
-    "https://discord.gg/convite?token=x",     // query
-    "https://discord.gg:8443/convite",        // porta
-    "https://discord.gg/convite#frag",        // fragmento
-    "https://discord.com/convite",            // discord.com sem /invite/
-    "https://discord.gg/",                    // sem código de convite
-    "https://discord.com/invite/",            // /invite/ sem código
-    "https://discord.gg./convite",            // host com ponto final
-    "https://dıscord.gg/convite",             // IDN com letra parecida
-    "https://xn--dscord-n3a.gg/convite",      // punycode
-} {
-    if _, err := ParseInviteURL(raw); err == nil { t.Fatalf("convite indevido aceito: %s", raw) }
-}
-```
+**Interfaces:**
+- Produces: os tipos de `discordapi` (Contratos) e `func NewClient(clientID string, clientSecret, botToken crypto.Secret) *HTTPClient`, que satisfaz `discordlink.API`. Construtor sem exportar, para os testes do pacote: `newClient(clientID string, clientSecret, botToken crypto.Secret, origem string, hc *http.Client) *HTTPClient`.
 
-Maiúsculas no host (`HTTPS://DISCORD.GG/convite`) são aceitas e normalizadas para minúsculas;
-o teste prova a forma normalizada devolvida. Commit `feat(discord): integrar cliente OAuth e cargos`.
+- [ ] **Passo 1: testes que falham.** O `httptest.Server` exige método, caminho, autenticação e corpo. Recusa bearer de usuário em operação de bot e segredo em query.
 
-### Tarefa 3: autorização, retorno e handlers
+| Teste | Afirma | Sabotagem |
+|---|---|---|
+| `TestTrocaEnviaOVerifierDaTentativa` | `POST /api/v10/oauth2/token` form-urlencoded, Basic, com `grant_type=authorization_code`, `code`, `redirect_uri` e `code_verifier`; o S256 do verifier recebido bate com o challenge | omitir `code_verifier` |
+| `TestIdentidadeDescartaTokens` | depois de `/users/@me`, devolve `Identity` com ID canônico; ID não canônico vira `FailureInvalidResponse` | aceitar ID numérico |
+| `TestNomeDeExibicaoHostilENormalizado` | `global_name` com controle ou com mais de 100 caracteres vira texto sem controle e com até 100; vazio usa o `username` | não normalizar |
+| `TestCargoUnicoSemSubstituirArray` | `AddRole`/`RemoveRole` fazem PUT/DELETE em `/guilds/{g}/members/{u}/roles/{r}`, com `Authorization: Bot …`; nunca PATCH do membro | PATCH com array |
+| `Test404DistinguidoPeloCodigo` (por endpoint: membro, PUT, DELETE) | `10007`: `Member{Exists: false}` na leitura e `FailureNotFound` no PUT/DELETE; `10004`/`10011`: `FailureConfig`; outro código ou sem JSON: `FailureInvalidResponse` | tratar todo 404 como membro ausente |
+| `TestFalhasCategorizadas` | 401, 403, 5xx, JSON inválido, corpo acima de 64 KiB, timeout depois do efeito e redirect, cada um na sua `FailureKind`; `Error()` sem corpo, token, code, verifier, URL nem header | incluir o corpo no erro |
+| `TestRetryAfterUsaOMaiorEArredondaParaCima` | 429 com corpo `{"retry_after": 1.234}` e cabeçalho ausente dá 2 s; cabeçalho `5` com corpo `1.2` dá 5 s; os dois ausentes, 0 | ler só o cabeçalho |
+| `TestRetryAfterAbsurdoFicaNoTeto` | `retry_after` de 10⁹ dá 24 h | sem teto |
+| `TestOrigemDoBinarioComumEFixa` | `origemDiscord()` é `https://discord.com` | — (constante) |
 
-**Arquivos:** criar `internal/discordlink/{service,service_test}.go`,
-`internal/httpapi/{discordhandlers,discordhandlers_integration_test}.go`; alterar `routes.go`,
-`rotas_negar_por_padrao_integration_test.go`, `cmd/stillon/main.go` e o `Deps` de `httpapi`.
+- [ ] **Passo 2:** `go test ./internal/discordapi/ -count=1` e `go vet -tags e2e ./internal/discordapi/...`. Esperado: FAIL.
+- [ ] **Passo 3:** implementar. `origem_e2e.go` lê `STILLON_E2E_DISCORD_ORIGEM` e encerra o processo se ela não for `http://127.0.0.1:<porta>`. No `checar-imagem.sh`: `grep -aq STILLON_E2E_DISCORD_ORIGEM "$tmp/stillon" && falhar "o binário da imagem contém a origem do E2E (-tags e2e)"`. O `Dockerfile` não muda.
+- [ ] **Passo 4:** os comandos do Passo 2 passam. Sabotar cada linha e, para o gate, compilar localmente com `-tags e2e` e rodar o `grep` do script sobre esse binário: ele tem de acusar.
+- [ ] **Passo 5:** `sh deploy/ci/checar-nome.sh` e commit `feat(discord): cliente OAuth e de cargos com origem fixa`.
 
-**Consome:** persistência e cliente; **produz:** os métodos de `*LinkService` e os handlers
-`Get`, `Authorize`, `Callback`, `Check`, `Unlink` em `DiscordHandlers`, que recebe `*discordlink.LinkService`.
-O DTO de resposta com as tags JSON é do handler (`statusDTO`).
+### Task 3: Configuração, convite e manifestos
 
-- [ ] Escrever testes com verifier/state errados, ausentes, vencidos e repetidos, incluindo dois callbacks concorrentes. Cliente controlado conta trocas: exatamente uma quando ambos competem pela mesma tentativa.
-- [ ] `Begin` recusa com `ErrAlreadyLinked` se houver linha do dono, em qualquer estado. Gera duas leituras independentes de crypto/rand, persiste os SHA-256 em transação com sessão viva e devolve URL construída por `net/url`, não concatenação de input, com `response_type=code`, `client_id`, `scope=identify`, `redirect_uri`, `state`, `code_challenge` (base64url do mesmo SHA-256 do verifier) e `code_challenge_method=S256`. Segunda tentativa invalida a anterior da família. O verifier sai só em `Start.Verifier`, para o cookie.
-- [ ] No callback, reservar a tentativa como na Tarefa 1 (`InDiscordCallbackTx`), fechar a transação, chamar `IdentityFromCode` com o verifier do cookie e abrir a segunda transação com `storage.InUserTx` (`scope.go:34`), já com `LockUserSessions` e `FamilyIsLive`, antes de vínculo/auditoria. Não manter conexão transacional durante HTTP. `error` do provedor (cancelamento) com prova dupla válida consome a tentativa com `result='cancelled'`, sem troca. Os handlers preenchem `Principal.Meta` e `Callback.Meta` (`middleware.ClientIP(r, proxies)` e `r.UserAgent()`, como `accounthandlers.go:100`), e o serviço grava `crypto.HashIP(ipKey, meta.IP)` na auditoria do vínculo e do desvínculo (`account.go:200` e `:556`); o teste do vínculo confere que o `ip_hash` gravado é o do IP da requisição, e não nulo.
-- [ ] `ErrIdentityInUse` vira `LastResult=failed`: teste em que o usuário B tenta vincular o DiscordID já vinculado ao usuário A e recebe `failed`, sem nenhum dado de A na resposta, e o vínculo de A segue intacto (conferido relendo o banco).
-- [ ] Provar revogação concorrente com barreira no cliente controlado: iniciar callback, bloquear troca, revogar família no banco, liberar resposta; esperar `ErrSessionGone`, nenhum vínculo. Refresh legítimo da mesma família deve passar.
-- [ ] Implementar cookie e retorno sem query. O `Secure` vem de `secureCookie` (`routes.go:76`, derivado de `PUBLIC_BASE_URL`); o gosec G124 exige o literal `true`, então a chamada leva `#nosec G124 -- <justificativa>`, como em `authhandlers.go:317`. Trecho contratual do handler:
+**Files:**
+- Modify: `internal/config/config.go` (campos, `Load`, `DiscordEnabled`, `LogValue`), `config_test.go`, `fronteiras_test.go`, `compose_test.go`, `manifestos_coolify_test.go`.
+- Modify: `deploy/vps/compose.prod.yaml` e `deploy/vps/env.exemplo` (as seis, vazias), `compose.yaml` e `.env.example` na raiz (as seis e `DISCORD_ALLOW_INSECURE_LOOPBACK`).
+- Create: `internal/discordlink/invite.go`, `invite_test.go`.
 
-```go
-// #nosec G124 -- falso positivo: Secure é derivado de PUBLIC_BASE_URL (secureCookie, routes.go) para permitir desenvolvimento local sem TLS; em produção a URL é https e o cookie sai Secure, com HttpOnly e SameSite=Lax fixos.
-http.SetCookie(w, &http.Cookie{
-    Name: "stillon_discord_oauth", Value: started.Verifier,
-    Path: "/api/v1/oauth/discord/callback", HttpOnly: true,
-    Secure: secureCookie, SameSite: http.SameSiteLaxMode,
-    MaxAge: 300, Expires: started.ExpiresAt,
-})
-// Depois de callback validado: limpar o mesmo cookie e retornar 303 para /settings.
-```
+**Interfaces:**
+- Produces: campos `DiscordOAuthClientID`, `DiscordOAuthClientSecret`, `DiscordBotToken`, `DiscordGuildID`, `DiscordVerifiedRoleID`, `DiscordInviteURL string` e `DiscordAllowInsecureLoopback bool`; `func (c *Config) DiscordEnabled() bool` (as seis definidas); `ParseInviteURL` e `InviteURL` (Contratos). `internal/config` continua importando só a biblioteca padrão.
 
-- [ ] Registrar GET/POST/DELETE nas rotas da spec, em `routes.go`, no `mux` da cadeia `/api/`: o registro das rotas fica em `routes.go:162-203` (de `protegida` ao último `status-pages`), e `221-235` é a cadeia de middlewares que envolve esse `mux`. O callback cai nessa cadeia: o `RequireCustomHeader` deixa o GET passar (`csrf.go:22`), os cabeçalhos `Cache-Control: no-store` e `Referrer-Policy: no-referrer` já vêm do `SecurityHeaders` (`secheaders.go`) e o balde geral é de 120/30 por IP. Falta o que é próprio do callback: um limitador por IP dedicado, no padrão da `verificacao` (`routes.go:325`, `middleware.RateLimit(ctx, clk, 20, 10, proxiesDe(cfg))`), aplicado só a esse handler. Callback malformado não ecoa dados externos.
-- [ ] Rate limit: `middleware.RateLimitUserEvery(ctx, d.Clock, 10*time.Second, 3)`, 1 a cada 10 s com burst 3, declarado com constantes nomeadas ao lado de `envioACada`/`envioBurst` (`routes.go:35`) e ligado como o `comEnvio` (`routes.go:191-192`). Uma instância só para `POST …/authorize` e `POST …/check`: cada check pode virar chamadas do bot, e o orçamento é do usuário. GET e DELETE usam `protegida` (`routes.go:162`); DELETE com família viva na transação.
-- [ ] Log do callback: já foi conferido que nenhum código fora de teste loga `r.URL`, `RawQuery` ou `RequestURI` e que o Caddy do StillOn (`deploy/vps/Caddyfile`) não tem `log`. Não há logger a alterar. O proxy da frente fica fora deste repositório, e o desenho não depende dele: o code sozinho não completa a troca. O passo é um teste com canário, reusando o `logCapturado` de `canario_integration_test.go`: rodar dois cenários e afirmar, nos dois, que nada do que foi semeado aparece no log, na resposta, nos cabeçalhos nem no `Location`. (a) `CANARY-<uuid>` em `code`, em `state` e no cookie, sem tentativa correspondente: o callback é rejeitado cedo. (b) Tentativa **válida**, criada por `Begin`, com os hashes de verdade (o state e o verifier devolvidos por `Begin` seguem para o callback, e o teste afirma que esses dois valores também não vazam) e o canário no `code`, com o provedor falso devolvendo o canário no corpo do erro da troca (por exemplo `{"error":"invalid_grant","error_description":"CANARY-<uuid>"}`). Sem o (b), o canário nunca chega ao ponto em que o corpo do provedor seria tratado, e o teste passaria sem testar nada.
-- [ ] Testes de segurança, cada um falhando sem a mitigação:
-  - `TestEveryRegisteredRouteDeniesByDefault` (`rotas_negar_por_padrao_integration_test.go`) enumera as rotas pelos fontes e já cobre as 4 autenticadas novas; o callback entra em `rotasPublicas`, com o porquê (a credencial é a prova dupla de state e cookie). `TestEveryMutationRequiresTheAntiCSRFHeader` cobre as mutações sem mudança;
-  - corpo com campo extra (`user_id`, `discord_id`, `role`) → 400 e banco inalterado, no padrão de `DisallowUnknownFields` (`authhandlers.go:420`);
-  - o conjunto de chaves do JSON do GET é exatamente o esperado (`statusDTO`), e `Start.Verifier` não aparece no JSON do início;
-  - `redirect_uri` enviado ao provedor é o fixo derivado de `PUBLIC_BASE_URL`, mesmo com o cabeçalho `Host` adulterado;
-  - erro no callback (provedor recusa, code inválido) devolve resposta cujo **corpo** não tem as palavras `discord` nem `token` nem o corpo do provedor (o canário do cenário (b) acima é o corpo do provedor). A regra vale para o corpo: os cabeçalhos carregam o nome do cookie (`stillon_discord_oauth`) e o caminho do callback na limpeza do cookie, e o `Location` é só `/settings`.
-- [ ] Callback com a função desligada: `TestCallbackComFuncaoDesligadaNaoTocaBancoNemApi`. Criar uma tentativa válida com um serviço ligado, montar sobre o mesmo pool um `LinkService` com `Enabled=false` e `api` nil, e chamar `Complete` e o handler do callback com o state e o cookie dessa tentativa. Afirmar `ErrUnavailable` no serviço; 303 com `Location: /settings` e sem query no handler; nenhum panic; a tentativa intacta (`consumed_at` nulo), nenhum vínculo e nenhuma auditoria nova. Sabotar tirando a guarda `Enabled` de `Complete`: o `api` nil derruba o teste com panic, e com um `api` falso ele falha porque a tentativa é consumida.
-- [ ] Testar status HTTP/JSON, integração desligada, CSRF, ausência de sessão, 409 com vínculo existente e redirecionamento fixo. Sabotar vínculo da família, comparação de cookie e limpeza de query; registrar RED/GREEN. Rodar `sh deploy/ci/checar-nome.sh`. Commit `feat(discord): vincular identidade à sessão autenticada`.
+- [ ] **Passo 1: testes que falham**
 
-### Tarefa 4: reconciliação do cargo e desvinculação
+| Teste | Afirma | Sabotagem |
+|---|---|---|
+| `TestConfigDiscordParcialSemValoresNoErro` | uma a cinco das seis: erro de boot que nomeia as variáveis e não contém nenhum valor (canário) | aceitar parcial |
+| `TestConfigDiscordLoopbackRecusaHTTPSEHostRemoto` | com a flag: https, http remoto e IP remoto recusados; http em `localhost` e `127.0.0.1` aceitos | `hostLocal` → `true` |
+| `TestConfigDiscordLigadoExigeHTTPSOuLoopbackExplicito` | ligada sem a flag: http remoto, http local e `PUBLIC_BASE_URL` vazia recusados; https aceito | remover a checagem |
+| `TestLogValueRedigeCadaCampoSensivel` (estender) | canário no client secret e no token do bot não aparece; os dois saem `[REDACTED]` | registrar o campo |
+| `TestComposeProdDiscordVaziaPorPadrao` | as seis em `compose.prod.yaml` como `${NOME:-}` e em `env.exemplo` vazias; nenhuma das duas tem a variável de loopback | tirar o `:-` |
+| `TestManifestoNoArBateComOComposeProvado` (existente) | verde com seis entradas em `diferencasAceitas` (`provado: "${NOME:-}"`, `noAr: campoAusente`, `motivoDiscord`) | tirar uma entrada |
+| `TestParseInviteURL` (tabela) | aceita `https://discord.gg/<código>` e `https://discord.com/invite/<código>` e normaliza o host para minúsculas; recusa os 12 negativos de 07/11 (sem TLS, host parecido, credencial, query, porta, fragmento, `discord.com` sem `/invite/`, sem código, `/invite/` sem código, host com ponto final, IDN e punycode) | remover cada validação, uma de cada vez |
 
-**Arquivos:** criar `internal/discordlink/{worker,worker_test,arquitetura_test}.go` e
-`internal/httpapi/discord_dono_integration_test.go`; ampliar queries em
-`discord_links.sql`; o coordenador conecta o ciclo de vida em `cmd/stillon/main.go`.
+- [ ] **Passo 2:** `go test ./internal/config/ ./internal/discordlink/ -run 'Discord|LogValue|Manifesto|ParseInvite' -count=1`. Esperado: FAIL.
+- [ ] **Passo 3:** implementar no padrão do par `RESEND_API_KEY`/`EMAIL_FROM` e de `hostLocal`/`EhHTTPS`. Segredos como `string`, como `ResendAPIKey`: o `main` aplica `crypto.Secret(…)` ao montar o cliente (Task 5). `motivoDiscord = "a vinculação Discord fica desligada no ar até a ativação: o app.json só repassa as variáveis depois de cadastradas no recurso do Coolify (Task 10)"`.
+- [ ] **Passo 4:** o comando do Passo 2 passa, e também `go test ./internal/config/ -count=1`. Sabotar e restaurar.
+- [ ] **Passo 5:** `sh deploy/ci/checar-nome.sh` e commit `feat(discord): configuração desligada por padrão e convite validado`.
 
-**Produz:** `NewWorker(pool *pgxpool.Pool, api API, clk clock.Clock) *Worker` (sem `Options`: o worker
-age só com o que está na linha, ver o passo da guild e do cargo, e nada nele lê a configuração),
-`Run(context.Context) error` e `RunOnce(context.Context) error`. Run usa ticker de dez
-segundos e encerra no contexto da API. Em `cmd/stillon/main.go` o worker entra **dentro do
-bloco `if cfg.Role.RunsAPI()`** (linha 177) com `g.Go(func() error { return worker.Run(gctx) })`,
-e só quando a integração está ligada; o `RunMaintenance` (que roda no bloco do sondador, linha
-158) não é tocado. A produção roda `--role=all`, e o filtro vale do mesmo jeito.
+## Sub-PR D.2: serviço, rotas, worker, exportação e exclusão
 
-- [ ] Escrever testes com banco real e cliente controlado para ausência de membro, triagem pendente, concessão, cargo já presente, remoção, membro ausente na remoção, timeout ambíguo e `desired` alterado com PUT em voo.
-- [ ] O worker age com a guild e o cargo **gravados na linha** (`guild_id`, `role_id`), nunca com os da configuração: nem a remoção, que é o caso que a spec fixa, nem a concessão ou a leitura do membro. O `Worker` não recebe `Options`, então o teste põe a configuração nova do lado do serviço: vincular com guild e cargo A, montar o `LinkService` com `Options` de guild e cargo B (a configuração alterada depois do vínculo), desvincular e rodar o worker; o cliente controlado tem de receber o DELETE com os ids de A e nenhuma chamada com os de B. Sabotar fazendo o worker usar uma guild e um cargo fixos diferentes dos da linha e ver o teste falhar.
-- [ ] Rodada: tomar `pg_try_advisory_lock` numa conexão dedicada do pool, sem transação; se outra instância a tem, encerrar sem erro. A `TryLockRollups` da manutenção é de transação e não serve aqui, porque a rodada faz HTTP. Soltar a lock e devolver a conexão ao fim; se o unlock falhar, fechar a conexão. Testar duas rodadas simultâneas: só uma chama o cliente.
-- [ ] Ler o lote em `InDiscordWorkerTx`, em transação curta: até 25 linhas com `next_attempt_at <= now` e `paused_at IS NULL`, por `next_attempt_at`. Para cada linha, fora de transação, aplicar a decisão da spec (ler membro, no máximo um efeito, reler) e gravar o resultado em nova transação com `WHERE id = $1 AND desired = $2`. Zero linhas afetadas não é erro: `Unlink` já agendou a linha, e a rodada seguinte reconcilia.
-- [ ] Prazo total por rodada: `prazoDaRodada = 60 * time.Second`, um campo do `Worker` que o teste sobrescreve por um valor curto, aplicado com `context.WithTimeout` sobre o contexto de cada rodada. Sem ele, 25 linhas com três chamadas no caminho do efeito (ler o membro, PUT ou DELETE, reler), de até cinco segundos cada, seguram a lock por até 375 s, mais de seis minutos. Ao estourar, a rodada sai do lote, solta a lock e devolve a conexão; as linhas não processadas ficam como estão (`next_attempt_at` já vencido) e entram na rodada seguinte, e um efeito aplicado sem gravação se resolve na leitura dessa rodada, sem repetir. Teste: cliente controlado lento, `prazoDaRodada` curto, lote de várias linhas; só parte delas é tocada, a lock é solta e a segunda rodada termina o resto. Sabotar tirando o `WithTimeout` e ver o lote inteiro ser processado.
-- [ ] Teste de corrida: PUT bloqueado em barreira, `Unlink` commita, PUT termina. A gravação não confirma, e a rodada seguinte faz DELETE e apaga a linha. Sabotar tirando `desired` do `WHERE` e ver o cargo ficar confirmado.
-- [ ] Consultar membro antes de concessão; pending impede concessão. Após efeito incerto, manter pendente: a leitura da rodada seguinte confirma sem repetir o efeito. Nunca modificar outros cargos ou ingressar/expulsar usuário. `awaiting_*` zera `next_attempt_at`: só `Check` agenda de novo. A **confirmação** (`observed='present'` com `desired='present'`) também zera `next_attempt_at`, `attempts` e `last_failure` e grava `confirmed_at`: uma linha confirmada não é relida a cada rodada de dez segundos; só `Check` a agenda de novo. Teste "duas rodadas seguidas fazem um só GET de membro": linha que confirma na primeira rodada; na segunda, o cliente controlado conta zero chamadas novas. Sabotar deixando o `next_attempt_at` intacto na confirmação e ver o segundo GET.
-- [ ] Implementar scheduler puro `nextAttempt(now time.Time, attempt int, providerWait time.Duration) time.Time`; atraso exponencial com teto local de quinze minutos, aumentado pelo prazo externo quando maior. A fórmula é `now + max(min(15 min, 10 s × 2^(attempt−1)), providerWait)`, com `attempt < 1` tratado como 1 e o deslocamento limitado para não estourar. `attempt` é o número da falha que acabou de acontecer (o contador já incrementado). Sem jitter: uma rodada só roda por vez, sob a lock. Teste de tabela, que cobre o crescimento e o teto:
+### Task 4: LinkService
 
-| `attempt` | atraso local |
+**Files:**
+- Create: `internal/discordlink/types.go`, `service.go`, `service_test.go`.
+
+**Interfaces:**
+- Consumes: `store` (Task 1), `API` e `discordapi.Identity` (Task 2), `InviteURL` (Task 3).
+- Produces: `func NewService(pool *pgxpool.Pool, opts Options, api API, clk clock.Clock, ipKey []byte) *LinkService`, que entra em panic com `ipKey` menor que 32 bytes, como `auth.NewManager`. Métodos de `*LinkService`:
+  - `Get(ctx, Principal) (Status, error)`;
+  - `Begin(ctx, Principal) (Start, error)`;
+  - `Complete(ctx, Callback) error`;
+  - `Check(ctx, Principal) (Status, error)`;
+  - `Unlink(ctx, Principal) (Status, error)`;
+  - `HasLink(ctx, userID uuid.UUID) (bool, error)`, que lê o banco mesmo com a função desligada (usado na Task 7).
+
+  O IP da auditoria é `crypto.HashIP(ipKey, meta.IP)`.
+
+- [ ] **Passo 1: testes que falham** (banco real e uma `API` falsa que conta chamadas e aceita barreira)
+
+| Teste | Afirma | Sabotagem |
+|---|---|---|
+| `TestNewServiceRecusaChaveCurta` | panic com `nil` e com 31 bytes; 32 bytes aceita | tirar a checagem |
+| `TestBeginMontaURLComPKCE` | `net/url` com `response_type=code`, `client_id`, `scope=identify`, `redirect_uri` fixo, `state`, `code_challenge` = base64url(SHA-256(verifier)) e `code_challenge_method=S256`; state e verifier de 43 caracteres e diferentes | reusar o state como verifier |
+| `TestBeginComVinculoDa409` | linha em qualquer estado: `ErrAlreadyLinked` | não consultar a linha |
+| `TestSegundoInicioInvalidaOCallbackDoPrimeiro` | `Complete` da primeira tentativa: `ErrInvalidAttempt`, nenhuma troca, e `Get` mostra `last_result=expired` ou `failed`, nunca `linked` | não cancelar as abertas da família |
+| `TestCallbackOutroNavegadorRejeitado` | verifier de outra tentativa: `ErrInvalidAttempt`, zero trocas | comparar só o state |
+| `TestCallbackStateAdulterado` | state alterado: `ErrInvalidAttempt`, a tentativa continua aberta | — |
+| `TestCallbacksConcorrentesTrocamUmCode` | dois `Complete` simultâneos com a mesma prova: exatamente 1 troca e 1 vínculo | reserva sem `consumed_at IS NULL` |
+| `TestRevogacaoDuranteATrocaNaoVincula` | barreira na troca, família revogada no banco e barreira solta: `ErrSessionGone`, sem vínculo. O refresh legítimo da mesma família passa | não reconferir a família na segunda transação |
+| `TestCallbackDepoisDaSuspensaoNaoVincula` | `user suspend` entre o início e o callback: `ErrSessionGone`, sem troca | — (prova a R7) |
+| `TestCancelamentoNoProvedor` | `ProviderError` com prova válida: consumida com `cancelled`, sem troca | trocar mesmo com erro |
+| `TestIdentidadeEmUsoNaoRevelaOutraConta` | B com o DiscordID de A: `Complete` devolve `ErrIdentityInUse`, `Get` de B mostra `failed` sem dado de A, e a linha de A fica igual | `ON CONFLICT DO UPDATE` |
+| `TestVinculoGravaAuditoriaNaMesmaTransacao` | `discord.linked` com `entity_id` igual ao id da linha e `ip_hash` igual a `HashIP` do IP da requisição, não nulo | `ip_hash` nulo |
+| `TestDesligadoNaoTocaBancoNemApi` | `Enabled=false` e `api` nil: `Get` dá `unavailable` mesmo com linha gravada; os outros quatro métodos dão `ErrUnavailable`, sem panic; a tentativa criada antes com o serviço ligado continua intacta | tirar a guarda de `Complete` |
+
+- [ ] **Passo 2:** `go test ./internal/discordlink/ -run 'NewService|Begin|Segundo|Callback|Revogacao|Cancelamento|Identidade|VinculoGrava|Desligado' -count=1`. Esperado: FAIL.
+- [ ] **Passo 3:** implementar. No `Complete`: reservar (transação curta), **fechar a transação**, chamar `IdentityFromCode` com o verifier do cookie, depois `gravarVinculo`. Nenhuma conexão fica presa durante HTTP. Uma falha depois de consumir exige nova autorização, sem repetir a troca. `Check` e `Unlink` ficam para a Task 6.
+- [ ] **Passo 4:** o comando do Passo 2 passa. Sabotar e restaurar.
+- [ ] **Passo 5:** `sh deploy/ci/checar-nome.sh` e commit `feat(discord): vincular identidade à sessão autenticada`.
+
+### Task 5: Handlers, rotas e montagem
+
+**Files:**
+- Create: `internal/httpapi/discordhandlers.go`, `discord_integration_test.go`, `discord_contrato_internal_test.go`, `testdata/contrato-discord.json`.
+- Modify: `internal/httpapi/routes.go` (campo `Discord *discordlink.LinkService` em `Deps`, com panic se nil, como `Exportacao`), `internal/apierr/errors.go`, `cmd/stillon/main.go`.
+- Modify (allowlists): `rotas_negar_por_padrao_integration_test.go` (`rotasPublicas`), `email_confirmado_integration_test.go` (`postsQueNaoCriam`), `limites_por_ip_test.go` (`rotasLimitadas`), `chaves_de_resposta_internal_test.go`.
+
+**Interfaces:**
+- Consumes: os métodos de `*LinkService` (Task 4), `cfg.DiscordEnabled()` e os campos (Task 3), `discordapi.NewClient` (Task 2).
+- Produces: `NewDiscordHandlers(svc *discordlink.LinkService, proxies middleware.Proxies, secureCookie bool) *DiscordHandlers`, com `Get`, `Authorize`, `Callback`, `Check` e `Unlink`; os códigos `CodeDiscordAlreadyLinked = "discord_already_linked"` (409) e `CodeDiscordLinkActive = "discord_link_active"` (409, usado na Task 7). Rotas (R8):
+
+| Rota | Cadeia |
 |---|---|
-| 1 | 10 s |
-| 2 | 20 s |
-| 3 | 40 s |
-| 4 | 1 min 20 s |
-| 5 | 2 min 40 s |
-| 6 | 5 min 20 s |
-| 7 | 10 min 40 s |
-| 8 | 15 min (seriam 21 min 20 s sem o teto) |
-| 9 a 12 | 15 min |
+| `GET /api/v1/me/discord` | `protegida` |
+| `POST /api/v1/me/discord/authorize` | `authn(porUsuario(porDiscord(viva(criacao(…)))))` |
+| `POST /api/v1/me/discord/check` | `authn(porUsuario(porDiscord(viva(…))))` |
+| `DELETE /api/v1/me/discord` | `protegida` |
+| `GET /api/v1/oauth/discord/callback` | `RateLimitIPCompartilhado(…"discord_callback"…)`, público |
 
-Mais três casos: `providerWait` menor que o atraso local (5 s no `attempt` 8) não encurta o atraso; `providerWait` de 20 min no `attempt` 1 vale 20 min; `attempt` 100 não estoura e dá 15 min. O contador pausa em dez, então o 11 e o 12 só existem na função pura. Sabotar o teto e o `max` com o prazo do provedor. O caso do prazo do provedor mantém o formato abaixo:
+  `porDiscord` é uma instância só de `baldeUsuario(…"discord"…)` (R6). Constantes `discordACada = 10 * time.Second` e `discordBurst = 3` ao lado de `exportarACada`.
 
-```go
-func TestNextAttemptPreservesProviderWait(t *testing.T) {
-    now := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
-    got := nextAttempt(now, 1, 20*time.Minute)
-    if got.Before(now.Add(20*time.Minute)) { t.Fatal("Retry-After antecipado") }
-}
-```
+- [ ] **Passo 1: testes que falham**
 
-- [ ] 429 grava o prazo na linha e encerra a rodada. Ao atingir dez falhas ou configuração inválida, gravar `paused_at`, mantendo em `next_attempt_at` o prazo do provedor, e registrar no log só a categoria. O 401/403 e `FailureConfig` (guild ou cargo desconhecidos, códigos 10004 e 10011) pausam de imediato. `FailureNotFound` (10007) não é falha: na concessão vira `awaiting_member`, e na remoção conta como cargo já fora.
-- [ ] `Check` é um `UPDATE` único e condicional. Sem trabalho pendente, agenda agora. Com trabalho ativo, não muda nada. Pausado, retoma só depois de `paused_at + 15 min` e de `next_attempt_at`, zerando o contador. Testar dez cliques concorrentes: nenhuma linha nova e nenhuma redução do prazo.
-- [ ] `Unlink`, sob sessão viva: grava `desired='absent'`, cancela tentativas abertas do dono, limpa pausa e contador, agenda com `GREATEST(next_attempt_at, now)` e audita. Linha já `absent` não muda; sem linha, é sucesso. Testar que a morte do processo entre efeito e confirmação é recuperável.
-- [ ] Remoção confirmada apaga a linha e grava a auditoria na mesma transação. A confirmação do cargo audita só na transição para `present` e zera o agendamento, o contador e a falha, como no passo da rodada.
-- [ ] Limpeza: `DELETE FROM discord_oauth_attempts WHERE expires_at < now - 24 h` (consumidas ou não, porque toda tentativa expira em cinco minutos). Roda **no próprio worker do Discord**, no papel API, em intervalo mais longo que a rodada; não no `storage.RunMaintenance`, que pertence ao papel sondador. Teste: com o papel API sozinho, a limpeza roda e o `RunMaintenance` não é necessário; confere as linhas apagadas, e que uma tentativa vencida há menos de 24 h fica.
-- [ ] Teste HTTP de dono, no padrão de `idor_integration_test.go` (`discord_dono_integration_test.go`, `TestDiscordDeOutroUsuarioNaoEhVisivelNemAlteravel`). As rotas não têm `{id}`, então não há 404 a comparar; o que se prova é o escopo: com A vinculado (nome de exibição canário) e B sem vínculo, o GET de B volta `unlinked`, sem nada de A no corpo; o `POST .../check` e o `DELETE` de B respondem sobre o estado de B e deixam a linha de A byte a byte como estava (releitura do banco: `desired`, `next_attempt_at`, `attempts`, `paused_at`, `updated_at`) e o GET de A inalterado. Sabotar fazendo `Check` e `Unlink` rodarem no escopo do worker, sem filtro de dono, e ver a linha de A mudar.
-- [ ] Teste de arquitetura `TestSoODiscordlinkLeOEstadoDoCargo`, em `internal/discordlink/arquitetura_test.go`, no padrão de `rotasRegistradas` (`rotas_negar_por_padrao_integration_test.go`, que enumera as rotas com `go/parser`): percorre os fontes não-teste do módulo e falha se, **fora** de `internal/discordlink`, de `internal/storage/db` (código gerado, onde as queries nascem) e de `cmd/stillon` (a montagem), (a) algum identificador ou seletor começar com `DiscordLink` (as queries e o modelo de `discord_links`, daí o prefixo da Tarefa 1) ou (b) um arquivo que importe `internal/discordapi` usar o seletor `.Roles` (o campo de `Member`). Garante o que o STRIDE promete: o produto nunca lê o cargo para autorizar. Sabotar de duas formas: um arquivo descartável em `internal/httpapi` chamando `q.DiscordLinkByUser`, e outro em `internal/targets` lendo `member.Roles`; o teste tem de falhar nos dois, e passar com os arquivos removidos.
-- [ ] Sabotar a condição pós-efeito, a lock da rodada, o respeito ao prazo, a limpeza e o filtro de papel API. Obter RED/GREEN, rodar `sh deploy/ci/checar-nome.sh` e commit `feat(discord): reconciliar cargo e desvinculação`.
+| Teste | Afirma | Sabotagem |
+|---|---|---|
+| `TestEveryRegisteredRouteDeniesByDefault` (existente) | o callback está em `rotasPublicas` com o porquê ("a credencial é a prova dupla de state e cookie"); as quatro outras pedem token | registrar o GET sem `protegida` |
+| `TestContaNaoConfirmadaNaoIniciaVinculo` | 403 `email_not_verified` no authorize, sem tentativa gravada; o check está em `postsQueNaoCriam` | tirar `criacao` |
+| `TestInicioECheckDividemOBalde` | 3 pedidos alternados passam e o 4º dá 429, somando os dois caminhos | duas instâncias do balde |
+| callback em `rotasLimitadas` | burst 10, depois 429 (com a função desligada, dentro do limite dá 303) | sem o limitador |
+| `TestAuthorizeGravaCookieEDevolveURL` | 200 com `discordStartResponse` de chaves exatas; `Set-Cookie` com nome, Path, HttpOnly, SameSite=Lax e Max-Age dos Global Constraints; o verifier não aparece no JSON | cookie sem Path |
+| `TestRedirectURIIgnoraHostAdulterado` | `Host: evil.test` e o `redirect_uri` continua o derivado de `PUBLIC_BASE_URL` | derivar de `r.Host` |
+| `TestCallbackRetornaSemQuery` | sucesso, falha validada e função desligada: 303 com `Location: /settings` exato e cookie apagado (Max-Age 0, mesmo Path) | redirecionar com `?error=` |
+| `TestCallbackNaoVazaCanario` | (a) `CANARY-<uuid>` em code, state e cookie, sem tentativa; (b) tentativa válida de `Begin` com o canário no code, e o provedor falso devolvendo `{"error":"invalid_grant","error_description":"CANARY-…"}`. Nos dois casos, nem o canário nem o state e o verifier reais aparecem no log (`logCapturado`), no corpo, nos cabeçalhos ou no `Location`. O corpo de erro não contém `discord` nem `token` | logar `r.URL` |
+| `TestAlreadyLinkedDa409` | 409 `discord_already_linked` | mapear para 500 |
+| `TestDesligadoDa503SemOAuth` | authorize, check e DELETE dão 503 `unavailable`; GET dá `{"enabled":false,"state":"unavailable",…}` | — |
+| `TestCorpoIgnoradoNaoMudaOPrincipal` | authorize e check com `{"user_id":"<B>"}` agem só sobre o principal | ler o corpo |
+| `TestDiscordStatusKeepsThePanelContract` | regrava ou compara `testdata/contrato-discord.json` (variável `STILLON_REGRAVAR_CONTRATO`), com um caso por estado | — |
 
-### Tarefa 5: interface e prova de navegador
+- [ ] **Passo 2:** `go test ./internal/httpapi/ -run 'Discord|Callback|Authorize|Redirect|AlreadyLinked|Desligado|CorpoIgnorado|EveryRegistered|ContaNaoConfirmada|Limited|DTOs' -count=1`. Esperado: FAIL.
+- [ ] **Passo 3:** implementar. O cookie sai com `#nosec G124 -- falso positivo: Secure é derivado de PUBLIC_BASE_URL (secureCookie, routes.go) para permitir desenvolvimento local sem TLS; em produção a URL é https e o cookie sai Secure, com HttpOnly e SameSite=Lax fixos.`, como em `authhandlers.go`. `Principal.Meta` e `Callback.Meta` são `auth.Meta{IP: middleware.ClientIP(r, proxies), UserAgent: r.UserAgent()}`. No `main`, dentro de `if cfg.Role.RunsAPI()`, o `LinkService` é montado sempre: ligado com `discordapi.NewClient(cfg.DiscordOAuthClientID, crypto.Secret(cfg.DiscordOAuthClientSecret), crypto.Secret(cfg.DiscordBotToken))` e `ParseInviteURL(cfg.DiscordInviteURL)`, cujo erro derruba o boot nomeando a variável sem repetir o valor. Desligado, com `api` nil.
+- [ ] **Passo 4:** o comando do Passo 2 passa. Sabotar e restaurar.
+- [ ] **Passo 5:** `sh deploy/ci/checar-nome.sh` e commit `feat(discord): rotas de vínculo e callback`.
 
-**Arquivos:** criar `web/src/features/configuracoes/{SecaoDiscord,SecaoDiscord.test}.tsx`, `web/e2e/discord.spec.ts` e `web/e2e/discord-falso.ts`; estender
-`web/src/lib/api/schemas.ts`, `consultas.ts` e `cliente.ts` (não criar `discord.ts`: o padrão
-atual concentra schemas, consultas e cliente nesses três arquivos); alterar `PaginaConfiguracoes.tsx`,
-as fixtures existentes (`configuracoes.test.tsx`, `web/src/test/fixtures.ts`), as APIs falsas
-(`web/src/test/api-falsa.ts`, `web/e2e/api-imitada.ts`), `web/e2e/{pilha,global-setup,global-teardown}.ts` e o job `e2e` do `ci.yml`.
+### Task 6: Worker, Check e Unlink
 
-**Consome:** DTO Status e rotas; **produz:** `SecaoDiscord`, uma **seção própria** em Configurações
-(`<section aria-labelledby="t-discord">`, com `estiloDeCartao`, entre "Verificação em duas etapas" e "Sessões ativas",
-`PaginaConfiguracoes.tsx:889`), irmã de `t-sessoes` e fora do `EstadoDaConsulta` de `/me`, porque
-tem consulta própria. Segue a direção C e o sistema atual: `Botao` em pirâmide, com **Desvincular** rebaixado e
-vermelho só na confirmação. Não altera a página de webhooks. A consulta entra em `chaves`
-(`consultas.ts:9`) como `['account','discord']` e some com o `qc.clear()` do logout (`app/contexto.tsx:42`).
+**Files:**
+- Create: `internal/discordlink/worker.go`, `worker_test.go`, `agenda.go`, `agenda_test.go`, `arquitetura_test.go`, `internal/httpapi/discord_dono_integration_test.go`.
+- Modify: `internal/storage/queries/discord_links.sql` (queries do worker, do Check e do Unlink), `internal/discordlink/store.go`, `service.go`, `cmd/stillon/main.go`.
 
-- [ ] Escrever testes de renderização dos oito estados e dos resultados cancelado/expirado. Nome é texto; CTA de alertas vai a Canais. Só estado `confirmed` mostra cargo confirmado. `TestNomeDeExibicaoRenderizaComoTexto` renderiza um nome como `<img src=x onerror=alert(1)>` e afirma que o texto aparece literal e que nenhum elemento `img` existe na seção; sabotar com `dangerouslySetInnerHTML` e ver o teste falhar.
-- [ ] Adicionar schema Zod estrito para estados/resultados e datas em `schemas.ts`, com as chaves da tabela "Forma do JSON" (`snake_case`; `display_name`, `last_result`, `confirmed_at`, `retry_at`, `invite_url`, e `authorization_url` e `expires_at` no início); `useDiscordAccount` (em `consultas.ts`) faz GET dedicado. Não reutilizar cache infinito de `/me`, query de retorno ou localStorage como prova.
-- [ ] Atualização enquanto pendente: `useDiscordAccount` usa `refetchInterval` em forma de função, de 4 s (constante nomeada, entre 3 e 5 s) enquanto o estado for `role_pending` ou `removal_pending`, e `false` nos demais; os estados `awaiting_*` e `paused` não mudam sozinhos, só por `Check`. `refetchIntervalInBackground` segue falso (`contexto.tsx:29`). Teste com relógio falso: pendente refaz o GET a cada tique, `confirmed` e `awaiting_member` não; sabotar com `refetchInterval: false` e com um intervalo fixo, nos moldes do teste de incidentes (`incidentes.test.tsx:189`).
-- [ ] Implementar início por POST com trava síncrona de clique e URL de autorização validada antes de navegar na mesma aba. A validação compara as partes de `new URL(...)`, nunca prefixo de string: `protocol === 'https:'`, `host === 'discord.com'` (o `host` inclui a porta, então porta alheia falha), `pathname === '/oauth2/authorize'` e `username` e `password` vazios. Testes de tabela com `https://discord.com.evil.test/oauth2/authorize` (host parecido) e `https://discord.com@evil.test/oauth2/authorize` (o `discord.com` é a credencial, o host é `evil.test`), além de `http://`, porta e outro caminho: nenhum navega; sabotar com `startsWith('https://discord.com')` e ver os dois primeiros passarem a navegar. Check e unlink obedecem estado e retorno 202; GET não provoca mutação. O 409 do início vira orientação para concluir a remoção.
-- [ ] Executar prova comportamental de duplo clique, com teste equivalente a:
+**Interfaces:**
+- Consumes: `InDiscordWorkerTx` (Task 1), `API` (Task 2/4).
+- Produces: `func NewWorker(pool *pgxpool.Pool, api API, clk clock.Clock) *Worker` (sem `Options`: age só com a guild e o cargo **da linha**); `Run(ctx context.Context) error`; `RunOnce(ctx context.Context) error`; campo `prazoDaRodada time.Duration` (60 s, que o teste encurta); `func nextAttempt(now time.Time, attempt int, providerWait time.Duration) time.Time`. No `main`: `g.Go(func() error { return worker.Run(gctx) })`, só dentro de `RunsAPI()` e com `cfg.DiscordEnabled()`. O `RunMaintenance` do sondador não muda.
 
-```tsx
-const button = screen.getByRole('button', { name: 'Vincular Discord' })
-await user.dblClick(button)
-expect(startCalls).toBe(1)
-expect(screen.queryByText('Cargo confirmado')).not.toBeInTheDocument()
-```
+- [ ] **Passo 1: testes que falham**
 
-`startCalls` é incrementado pelo handler HTTP da fixture; não por mock do componente.
-O teste usa renderização/cliente reais da suíte existente e resposta inicial bloqueada
-até as duas interações terminarem, evitando uma prova que só conte um clique.
+| Teste | Afirma | Sabotagem |
+|---|---|---|
+| `TestNextAttemptTabela` | atrasos locais de 10 s, 20 s, 40 s, 1 min 20 s, 2 min 40 s, 5 min 20 s e 10 min 40 s para `attempt` de 1 a 7, e 15 min do 8 ao 12; `attempt < 1` vale como 1; `attempt` 100 dá 15 min sem estourar | sem teto |
+| `TestNextAttemptPreservesProviderWait` | 20 min no `attempt` 1 dá 20 min; 5 s no `attempt` 8 continua 15 min | sem o `max` |
+| `TestRodadasConcorrentesUmaSoChamaOCliente` | duas `RunOnce` simultâneas: só uma chama o cliente (`pg_try_advisory_lock(hashtextextended('stillon.discord_worker', 0))` em conexão dedicada, sem transação); a lock é solta, e a conexão fecha se o unlock falhar | sem a lock |
+| `TestDecisoesDaRodada` (subtestes) | membro ausente dá `awaiting_member`; pending dá `awaiting_screening`, os dois com `next_attempt_at` nulo; cargo presente confirma sem PUT; sem cargo, PUT e releitura; remoção com membro ausente ou cargo fora apaga a linha; `FailureNotFound` no DELETE conta como cargo fora | PUT sem ler o membro |
+| `TestConfirmacaoZeraAgenda` | duas rodadas seguidas: um só GET de membro; a confirmação zera `next_attempt_at`, `attempts` e `last_failure` e grava `confirmed_at` | não zerar `next_attempt_at` |
+| `TestDesvinculoDuranteConcessaoTerminaSemCargo` | PUT preso em barreira, `Unlink` commita, PUT termina: a gravação afeta 0 linhas, e a rodada seguinte faz DELETE e apaga a linha | tirar `desired` do `WHERE` |
+| `TestWorkerUsaGuildECargoDaLinha` | vínculo com A, serviço com `Options` B, desvínculo: DELETE com os ids de A e nenhuma chamada com os de B | worker com ids fixos |
+| `TestPrazoDaRodadaSoltaALock` | cliente lento e prazo curto: só parte do lote é tocada, a lock é solta e a rodada seguinte termina o resto | tirar o `WithTimeout` |
+| `TestFalhasPausam` | 429 grava o prazo e encerra a rodada; 10 falhas, 401, 403 e `FailureConfig` gravam `paused_at` e mantêm o prazo do provedor; o log só tem a categoria | não encerrar no 429 |
+| `TestCheckCondicional` | sem trabalho, agenda agora; com trabalho ativo, nada muda; pausado, só retoma depois de `paused_at + 15 min` e de `next_attempt_at` e zera o contador; dez checks concorrentes não criam linha nem reduzem o prazo | `Check` reagenda trabalho ativo |
+| `TestMembroQueSaiuVoltaAAguardarParticipacao` | confirmado, membro sai e `Check` roda: `awaiting_member`, `State` deixa de ser `confirmed`, `confirmed_at` fica com a última confirmação | confirmar sem ler |
+| `TestUnlink` | grava `absent`, cancela as tentativas abertas, limpa pausa e contador, agenda `GREATEST(next_attempt_at, now)` e audita; repetir não muda nada; sem linha é sucesso | antecipar o prazo |
+| `TestCargoConfirmadoGravaAuditoria` | `discord.role_confirmed` só na transição para `present`; `discord.unlinked_confirmed` na remoção apagada, as duas com IP nulo e na mesma transação | auditar toda rodada |
+| `TestLimpezaDasTentativasNoWorker` | só o papel API: as vencidas há mais de 24 h somem, a vencida há menos fica | — |
+| `TestDiscordDeOutroUsuarioNaoEhVisivelNemAlteravel` | A vinculado (nome canário), B sem: GET de B dá `unlinked` sem o canário; check e DELETE de B deixam a linha de A byte a byte (`desired`, `next_attempt_at`, `attempts`, `paused_at`, `updated_at`) | `Check` no escopo do worker |
+| `TestSoODiscordlinkLeOEstadoDoCargo` | AST dos fontes não-teste: fora de `internal/discordlink`, `internal/storage/db`, `cmd/stillon` e `internal/exportacao` (R4), nenhum identificador começa com `DiscordLink`; arquivo que importa `internal/discordapi` não usa o seletor `.Roles` | arquivos descartáveis em `internal/httpapi` (`q.DiscordLinkByUser`) e em `internal/targets` (`member.Roles`) |
 
-- [ ] Pilha do E2E (D3). O job `e2e` do CI roda contra a imagem de produção, que não tem o caminho falso; por isso `discord.spec.ts` usa a pilha própria (`pilha.ts`) e fica em `test.skip(!process.env.E2E_DISCORD, …)`, como o `capturas.spec.ts`. Com `E2E_DISCORD=1`, `pilha.ts` compila com `-tags e2e` e passa ao binário as seis variáveis com valores de mentira, `DISCORD_ALLOW_INSECURE_LOOPBACK=true` e `STILLON_E2E_DISCORD_ORIGEM`. O `discord-falso.ts` sobe no `globalSetup` (`global-setup.ts`), numa porta de loopback livre, **antes** de `subir()`, porque o binário precisa da origem ao iniciar; o `globalSetup` publica a URL em `process.env.E2E_DISCORD_FALSO_URL`, que chega aos workers do mesmo jeito que `E2E_BASE_URL` (`global-setup.ts:13`), e o `global-teardown.ts` o encerra. Como o fake roda no processo do `globalSetup` e o spec, no de um worker, o fake expõe um endpoint de controle para o spec registrar o `code_challenge` que viu na URL interceptada.
-- [ ] O navegador continua indo a `https://discord.com/oauth2/authorize`: o spec intercepta essa URL com `page.route` e serve uma página de consentimento falsa com links de autorizar e cancelar, que abrem o callback como navegação de topo. A SPA não ganha exceção de origem, e a fixture de CSP do `fixtures.ts` segue valendo. `discord-falso.ts` guarda o `code_challenge` visto na URL e recusa o token sem o verifier correspondente.
-- [ ] E2E: login real local → iniciar → consentimento falso controlado → callback backend
-→ /settings limpo → pendente → cargo confirmado; acrescentar cancelamento, sessão
-revogada, F5, logout/cache e desvinculação. Falhar se code/state aparecer em next,
-storage, logs capturados ou URL final. O worker roda a cada 10 s e a tela refaz o GET a cada 4 s, então as esperas pelo estado confirmado e pela remoção usam `expect(...).toBeVisible({ timeout: 30_000 })`, e não o prazo padrão do Playwright.
-- [ ] CI: um passo novo no job `e2e`, depois do Playwright do compose e com `setup-go`, `npm run build` e `E2E_DISCORD=1 npx playwright test discord.spec.ts --trace off`, sem `E2E_BASE_URL`. Passo, e não job: a lista de jobs obrigatórios está no `gate.py` e no ruleset, e o job já tem Node e Docker. Conferir que o `timeout-minutes` de 20 ainda basta. O gate contra `-tags e2e` na imagem não mora neste job: é o `grep` de `STILLON_E2E_DISCORD_ORIGEM` em `deploy/ci/checar-imagem.sh` (Tarefa 2, job `image`).
-- [ ] Verificar teclado, foco, anúncios, CSP, claro/escuro e 360px. Sabotar confirmação
-prematura, trava, isolamento do cache e query limpa; RED/GREEN. Rodar `sh deploy/ci/checar-nome.sh`. Commit
-`feat(painel): apresentar vinculação de conta Discord`.
+- [ ] **Passo 2:** `go test ./internal/discordlink/ ./internal/httpapi/ -run 'NextAttempt|Rodada|Decisoes|Confirmacao|Desvinculo|Worker|Prazo|Falhas|Check|Membro|Unlink|CargoConfirmado|Limpeza|OutroUsuario|SoODiscordlink' -count=1`. Esperado: FAIL.
+- [ ] **Passo 3:** implementar. O lote vem de `InDiscordWorkerTx`, em transação curta: até 25 linhas com `next_attempt_at <= now` e `paused_at IS NULL`, ordenadas por `next_attempt_at`. Para cada linha, fora de transação: ler o membro, no máximo um efeito, reler. O resultado é gravado em transação nova com `WHERE id = $1 AND desired = $2`. Zero linhas não é erro. Sem jitter: só uma rodada roda por vez. A limpeza das tentativas roda no próprio worker, a cada 60 rodadas.
+- [ ] **Passo 4:** o comando do Passo 2 passa. Sabotar e restaurar.
+- [ ] **Passo 5:** `sh deploy/ci/checar-nome.sh` e commit `feat(discord): reconciliar cargo e desvinculação`.
 
-### Tarefa 6: integração, documentação e ativação
+### Task 7: Exportação e exclusão de conta
 
-**Arquivos:** atualizar README (tabela de segurança e configuração), `.env.example`, `compose.yaml` e `deploy/coolify/app.json`;
-registrar relatório sem segredos em `docs/superpowers/reports/`, com a data da execução.
+**Files:**
+- Modify: `internal/exportacao/exportacao.go` (chave `discord`, comentário do pacote), `exportacao_test.go`; `internal/storage/queries/discord_links.sql` (`DiscordLinkForExport`).
+- Modify: `internal/account/exclusao.go` e `exclusao_test.go` (6.3); `internal/httpapi/exclusaohandlers.go` e `exclusao_integration_test.go` (6.3), que recebem `*discordlink.LinkService`.
 
-- [ ] Conferir spec item a item, diff completo, queries geradas, ausência de credenciais,
-licenças/dependências e comportamento desligado no ambiente atual (variáveis vazias em `app.json`).
-- [ ] Executar `go build ./...`, `go vet ./...`, `go vet -tags e2e ./internal/discordapi/...` e `make test` (PG18 por padrão) e de novo com
-`TEST_POSTGRES_IMAGE` do PG17 e o digest de `ci.yml:108`; web typecheck, lint, build, Vitest e E2E, inclusive `discord.spec.ts`, e
-`sh deploy/ci/checar-nome.sh`. Preservar contêineres/volumes preexistentes; sem cleanup global.
-Registrar hashes e comandos/resultados reais.
-- [ ] Revisão independente de autorização, RLS, corridas de cargo e UI. Corrigir achados
-e repetir somente gates afetados, depois gate final conforme exigências do projeto.
-- [ ] Commit final assinado, verificar assinatura, push e PR em português, sem `[skip ci]`. Aguardar CI
-do HEAD exato e conferir árvore/base antes do merge autorizado na main. Confirmar antes que o número da
-migration ainda é o maior (ver "Ordem de integração") e que o sqlc foi regerado.
-- [ ] Depois do merge, conferir o run do `Coolify release` do SHA. O release só troca a imagem, e a
-função segue desligada: `app.json` só chega ao container quando o commit de infraestrutura fixado
-no recurso é atualizado e o recurso é publicado de novo ([README do Coolify](../../../deploy/coolify/README.md)).
-Fazer isso ainda sem as variáveis, confirmar `/readyz` 200 e o estado `unavailable` no painel.
-- [ ] Preparar aplicativo/bot, cargo e URLs de retorno (a de produção e a de loopback da prova do PKCE) para revisão. Antes de gerar
-segredos, preparar entrada Bitwarden. Confirmar no navegador o acesso Gerenciar cargos,
-sem Administrador; credenciais pelas variáveis privadas do recurso, nunca chat. Etapas que exigem ação
-pessoal do dono são entregues no ponto concreto, sem simular resultado.
-- [ ] Definir as seis variáveis de uma vez e publicar o recurso. Validar consentimento e cargo com
-conta do operador, depois unlink e remoção; capturar apenas telas sem segredos.
-- [ ] Provar o PKCE real, num caminho fora do produto: uma tentativa legítima, com o code trocado por
-verifier errado, tem de ser recusada. O script é descartável, não entra no repositório nem na imagem.
-Ele monta a URL de autorização com `code_challenge` S256 e o redirect de loopback cadastrado no portal
-(`http://127.0.0.1:<porta fixa>/callback`, o segundo redirect da tabela de pré-requisitos), recebe o
-`code` num servidor local e tenta a troca primeiro com um verifier errado (esperado: recusa) e, em
-outra tentativa com outro `code`, com o verifier certo (esperado: aceita, como controle). O client
-secret vem de uma variável de ambiente local, preenchida pelo dono a partir do Bitwarden, e nunca do
-chat, de argumento de linha de comando ou de arquivo; o script não o imprime. Depois da prova, o
-dono remove o redirect de loopback do portal. Se o Discord recusar o fluxo ou aceitar o verifier errado,
-limpar as seis variáveis, publicar de novo e levar a decisão ao dono (D1).
-Se faltar credencial, entregar código/gates/PR e marcar ativação real pendente.
+**Interfaces:**
+- Consumes: `LinkService.HasLink` (Task 4); `CodeDiscordLinkActive` (Task 5); a constraint `discord_links_user_id_fkey` (Task 1).
+- Produces: `var ErrVinculoDiscordAtivo = errors.New("account: a conta tem vínculo Discord; desvincule e aguarde a remoção do cargo")` em `internal/account`; a chave de topo `discord` na exportação (R4).
 
-## Revisão do plano
+- [ ] **Passo 1: testes que falham**
 
-Cobertos: escopo de identificação, cookie/state/PKCE/sessão, RLS e unicidade, reconciliação
-por estado desejado, configuração parcial, retorno limpo, retry, desvinculação, retenção,
-interface, gates e ativação real. Contratos de tipos estão definidos acima (passo 0, dono único); não há etapa de
-login Discord, cadastro público, leitura de mensagens ou bloqueio de canais.
+| Teste | Afirma | Sabotagem |
+|---|---|---|
+| `TestExportacaoChavesDaVersao1` (alterar) | topo = `account, audit, discord, format, generated_at, memberships, projects, sessions, version`; `discord` com chaves exatas `discord_id, display_name, linked_at, removal_pending, role_confirmed_at`, ou `null` sem vínculo | omitir a chave |
+| `TestExportacaoNaoVazaSegredoNemProjetoAlheio` (estender) | `guild_id`, `role_id`, `last_failure` e o DiscordID de outra conta não aparecem nos bytes | exportar a linha inteira |
+| `TestExcluirContaComVinculoDiscordDa409` | com linha `present` ou `absent`: 409 `discord_link_active` **antes** da prova: o contador da família não muda, o código de recuperação não é consumido, nada é apagado | checar depois da senha |
+| `TestExcluirContaMapeiaFKDoVinculo` | `ExcluirConta` com linha criada depois da pré-checagem: `errors.Is(err, ErrVinculoDiscordAtivo)`, rollback total (projetos e conta intactos) | devolver o 23503 cru (vira 500) |
+| `TestExcluirContaSemVinculoApagaTentativas` | tentativas da conta somem pelo CASCADE | — |
 
-Revisado em 2026-10-14 contra `8ca962d` e em 2026-11-07 contra `42715ac`: caminhos e linhas
-conferidos no código atual, migration 00023, produção em `deploy/coolify/app.json`, tabela
-STRIDE ampliada e decisões D1–D3 aplicadas à spec e às tarefas. Revisado de novo em 2026-11-07
-contra `f16edc2`, com os achados de uma revisão independente: políticas de SELECT que a RLS exige
-para o `DELETE` e o `UPDATE ... RETURNING`, teste de arquitetura do cargo, worker com guild e cargo
-da linha, `FailureNotFound` e `FailureConfig`, `Meta` e chave de hash de IP, confirmação que zera o
-agendamento, gate de `-tags` em `checar-imagem.sh`, contratos em passo 0 e as demais correções
-listadas nas tarefas.
+- [ ] **Passo 2:** `go test ./internal/exportacao/ ./internal/account/ ./internal/httpapi/ -run 'Exportacao|ExcluirConta' -count=1`. Esperado: FAIL.
+- [ ] **Passo 3:** implementar. Exportação: ler a linha em `lerPessoal` (mesma `InUserTx`) e escrever `,"discord":` entre `audit` e `memberships`. Exclusão: `errors.As` para `*pgconn.PgError` com `Code == "23503"` e `ConstraintName == "discord_links_user_id_fkey"`. O handler chama `HasLink` antes de `provas.reservar`.
+- [ ] **Passo 4:** o comando do Passo 2 passa. Sabotar e restaurar. Gate do sub-PR D.2: `go build ./... && go vet ./... && make test`, e de novo com o PG17.
+- [ ] **Passo 5:** `sh deploy/ci/checar-nome.sh` e commit `feat(discord): vínculo na exportação e na exclusão de conta`.
+
+## Sub-PR D.3: painel e E2E
+
+### Task 8: Seção Discord em Configurações
+
+**Files:**
+- Create: `web/src/features/configuracoes/SecaoDiscord.tsx`, `SecaoDiscord.test.tsx`.
+- Modify: `web/src/lib/api/schemas.ts`, `consultas.ts` (`chaves.discord: ['me','discord']`), `cliente.ts`, `schemas-contrato.test.ts` (lê `internal/httpapi/testdata/contrato-discord.json`), `web/src/features/configuracoes/PaginaConfiguracoes.tsx`, `web/src/test/api-falsa.ts`, `web/src/test/fixtures.ts`, `web/e2e/api-imitada.ts`.
+
+**Interfaces:**
+- Consumes: o JSON da Task 5.
+- Produces: `DiscordStatus` e `DiscordStart` (Zod `strictObject`); `useDiscordAccount()`; `iniciarDiscord()`, `verificarDiscord()` e `desvincularDiscord()` em `cliente.ts`; `<SecaoDiscord />`, uma `<section aria-labelledby="t-discord">` com `estiloDeCartao`, entre "Verificação em duas etapas" e "Sessões ativas", fora do `EstadoDaConsulta` de `/me`.
+
+- [ ] **Passo 1: testes que falham**
+
+| Teste | Afirma | Sabotagem |
+|---|---|---|
+| estados (tabela) | texto e ações dos oito estados e de `cancelled` e `expired`; "Cargo confirmado" só em `confirmed`; o CTA de alertas leva a Canais | mostrar confirmado em `role_pending` |
+| `TestNomeDeExibicaoRenderizaComoTexto` | `<img src=x onerror=alert(1)>` aparece literal, e a seção não tem `img` | `dangerouslySetInnerHTML` |
+| atualização | com relógio falso: `refetchInterval` de 4 s (`INTERVALO_PENDENTE_MS`) em `role_pending` e `removal_pending`, falso nos outros | intervalo fixo |
+| duplo clique | `user.dblClick` em "Vincular Discord" com a resposta presa: `startCalls === 1`, contado pelo handler da API falsa | sem trava síncrona |
+| URL de autorização | navega só com `protocol === 'https:'`, `host === 'discord.com'`, `pathname === '/oauth2/authorize'` e sem credenciais; recusa `https://discord.com.evil.test/…`, `https://discord.com@evil.test/…`, `http://`, porta e outro caminho | `startsWith('https://discord.com')` |
+| respostas | 409 `discord_already_linked` orienta concluir a remoção; 403 `email_not_verified` orienta confirmar o e-mail; check e DELETE mostram o estado do 202; GET não muta | tratar 409 como erro genérico |
+| contrato | cada caso de `contrato-discord.json` passa no `DiscordStatus` | schema frouxo |
+| logout | `qc.clear()` do logout apaga `['me','discord']` | chave fora de `chaves` |
+
+- [ ] **Passo 2:** `npx vitest run src/features/configuracoes src/lib/api`. Esperado: FAIL.
+- [ ] **Passo 3:** implementar na direção C (`Botao` em pirâmide; **Desvincular** como terciário, vermelho só no diálogo de confirmação). Teclado, foco, anúncios, claro e escuro e 360 px.
+- [ ] **Passo 4:** `npm run typecheck && npm run lint && npm run build && npx vitest run`. Sabotar e restaurar.
+- [ ] **Passo 5:** `sh deploy/ci/checar-nome.sh` e commit `feat(painel): seção de vinculação Discord`.
+
+### Task 9: Prova de navegador com o provedor falso (D3)
+
+**Files:**
+- Create: `web/e2e/discord.spec.ts`, `web/e2e/discord-falso.ts`, `web/playwright.discord.config.ts`.
+- Modify: `web/playwright.config.ts` (`testIgnore: ['**/capturas.spec.ts', '**/discord.spec.ts']`), `web/e2e/pilha.ts` (com `E2E_DISCORD=1`: `go build -tags e2e`, as seis variáveis com valores de mentira, `DISCORD_ALLOW_INSECURE_LOOPBACK=true` e `STILLON_E2E_DISCORD_ORIGEM`), `web/e2e/global-setup.ts` e `global-teardown.ts` (sobem e derrubam o falso antes de `subir()` e publicam `E2E_DISCORD_FALSO_URL`), `web/src/test/pilha-e2e.test.ts`, `.github/workflows/ci.yml` (job `e2e`).
+
+**Interfaces:**
+- Consumes: o binário `-tags e2e` (Task 2) e a seção (Task 8).
+- Produces: `playwright.discord.config.ts`, que estende o principal com `testMatch: '**/discord.spec.ts'` e `testIgnore: []` e liga `process.env.E2E_DISCORD = '1'`. O falso expõe um endpoint de controle para o spec registrar o `code_challenge` visto.
+
+- [ ] **Passo 1: testes que falham.** `pilha-e2e.test.ts`: com `E2E_DISCORD=1`, o build recebe `-tags e2e` e o ambiente as oito variáveis; sem ela, nenhuma. `discord.spec.ts`: login real, iniciar, `page.route` em `https://discord.com/oauth2/authorize` com consentimento falso, callback de topo, `/settings` limpo, pendente e "Cargo confirmado" (`timeout: 30_000`); mais cancelamento, sessão revogada, F5, logout e cache, desvinculação até sumir. Falha se code ou state aparecerem em `next`, storage, log capturado ou URL final. O falso recusa o token sem o verifier certo.
+- [ ] **Passo 2:** `npx vitest run src/test/pilha-e2e.test.ts` e `npm run build && npx playwright test -c playwright.discord.config.ts --trace off`. Esperado: FAIL.
+- [ ] **Passo 3:** implementar. No CI, um passo novo no job `e2e`, depois do Playwright do compose: `setup-go`, `npm run build`, o Playwright com `-c playwright.discord.config.ts --reporter=list,json` e `python3 ../deploy/ci/sem-pulados.py playwright …` (teste pulado reprova). Conferir que os 20 min de `timeout-minutes` bastam. A SPA não ganha exceção de origem, e a CSP da fixture segue valendo.
+- [ ] **Passo 4:** os comandos do Passo 2 passam; o Playwright principal continua com zero pulados. Sabotar a limpeza da query e a trava de clique e ver o spec falhar.
+- [ ] **Passo 5:** `sh deploy/ci/checar-nome.sh` e commit `test(e2e): ida e volta do OAuth Discord com provedor falso`.
+
+## Sub-PR D.4: ativação
+
+### Task 10: Manifesto, documentação e ativação real
+
+**Files:**
+- Modify: `deploy/coolify/app.json` (as seis, `${NOME:-}`, em ordem alfabética), `internal/config/manifestos_coolify_test.go` (tirar as seis entradas e `motivoDiscord`), `internal/config/infra_fixada_test.go` (`variaveisDoRecurso` com valores sintéticos válidos: snowflakes de 18 dígitos, convite `https://discord.gg/sintetico`, segredos `sintetico-…`), README (tabela de segurança e configuração), `docs/deploy/vps.md` (seção "Vinculação Discord"), `docs/superpowers/specs/2026-10-05-vinculacao-discord-design.md` (emendas de R1 a R9).
+- Create: `docs/superpowers/reports/<data>-ativacao-discord.md`, sem segredos.
+
+- [ ] **Passo 1:** `TestOAppDesteCommitSobeComOManifestoDaArvore` falha quando um dos seis nomes sai de `variaveisDoRecurso`. Restaurar: passa. `TestManifestoNoArBateComOComposeProvado` passa sem as entradas.
+- [ ] **Passo 2:** gates: `go build ./... && go vet ./... && go vet -tags e2e ./internal/discordapi/... && make test`, o PG17 e o web. PR sem `[skip ci]`. Antes do merge, o dono já cadastrou as seis no recurso (um passo por vez, com um **Confira** em cada um, como no runbook do cadastro: Bitwarden primeiro, colar do Bitwarden para o Coolify, sem Redeploy).
+- [ ] **Passo 3:** merge, `Coolify release` verde do SHA e `GET /api/v1/me/discord` ainda com `"enabled":false`. Depois o Passo 7 do runbook: fila vazia, revisar `git diff <infra-fixada>..<SHA> -- deploy/coolify/`, trocar o commit de infraestrutura e publicar. Confira: `readyz` 200 e `"enabled":true`. Em seguida, PR de `deploy/coolify/infra-fixada`.
+- [ ] **Passo 4:** com a conta de teste do dono: vincular, entrar no servidor, verificar, ver o cargo no Discord, desvincular e ver a remoção. Só capturas sem segredo.
+- [ ] **Passo 5:** prova do PKCE real, fora do produto. Um script descartável, fora do repositório e da imagem, com o redirect de loopback: o code trocado com verifier errado tem de ser recusado, e outro code com o verifier certo, aceito. O client secret vem de uma variável de ambiente do terminal do dono, preenchida do Bitwarden, e nunca do chat, de argumento nem de arquivo. Depois, o dono remove o redirect de loopback. Se o Discord aceitar o verifier errado: voltar o commit de infraestrutura e levar a D1 ao dono.
+- [ ] **Passo 6:** relatório, emendas da spec e `CLAUDE.md` (orientação atual). Commit `docs(discord): ativação e emendas da spec`.
+
+---
+
+## Execução (SDD)
+
+Uma task por subagente implementador (Opus, esforço medium), com revisão de task por outro subagente (Opus, medium) antes da seguinte, e revisão final da branch de cada sub-PR (Opus, medium). Cada sub-PR sai de `origin/main` atualizada, numa worktree própria. Tasks do mesmo sub-PR são sequenciais: 2 e 3 não dependem da 1 e podem ir em paralelo, se a sessão tiver folga.
+
+## O que mudou desde 07/11
+
+- Escopo explícito de conta (R1), com allowlist de `InUserTx`, sem papéis nem cota de projeto.
+- Políticas por comando, sem DELETE do dono; o callback só com SELECT e o escopo do dono provado (R9), o que corrige o `FamilyIsLive` invisível sob RLS; gatilho de imutabilidade.
+- Migration com número provisório, em vez de 00023.
+- Variáveis: `compose.prod.yaml` e `env.exemplo` agora, `app.json` só na ativação (R5). O plano antigo reprovava `TestManifestoNoArBateComOComposeProvado`.
+- Baldes compartilhados no banco (R6) e trava de e-mail confirmado (R2).
+- Rotas em `/api/v1/me/discord` (R8).
+- Exportação (R4) e exclusão de conta (R3), que antes não existiam.
+- E2E num config próprio do Playwright, porque o CI reprova teste pulado (`sem-pulados.py`).
+- Contrato JSON compartilhado Go e Vitest (`testdata/contrato-discord.json`).
+- Quatro sub-PRs (R10), em vez de um PR só.
+
+## Autorrevisão
+
+- **Spec:** fluxo, estados, PKCE, cookie, reserva atômica, rede fora da transação, RLS, worker, 429 e backoff, desvínculo, limpeza, configuração, convite, D3, interface e aceitação real têm task. A exclusão pública de conta, que a spec deixava para depois, agora existe (6.3) e está em R3.
+- **Tipos:** `HasLink` (Task 4) é consumido na Task 7; `CodeDiscordLinkActive` nasce na Task 5; `discord_links_user_id_fkey` é fixado na Task 1 e usado na 7; `InDiscordCallbackTx` passa `owner` ao `fn` nas Tasks 1 e 4.
+- **Review Focus:** os cinco itens têm teste nas Tasks 2, 4, 5, 6 e 7.
+- **Proporção:** o plano dá as assinaturas, as regras e os testes. Os corpos ficam com o implementador, salvo a reserva SQL.

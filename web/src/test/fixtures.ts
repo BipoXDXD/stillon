@@ -164,7 +164,15 @@ export function pagina(p: Partial<z.input<typeof PaginaDeStatus>> = {}): z.input
 }
 
 export function projeto(p: Partial<z.input<typeof Projeto>> = {}): z.input<typeof Projeto> {
-  return { id: 'proj-padrao', name: 'Padrão', is_default: true, role: 'owner', created_at: '2026-09-01T10:00:00Z', ...p }
+  return {
+    id: 'proj-padrao',
+    name: 'Padrão',
+    is_default: true,
+    role: 'owner',
+    created_at: '2026-09-01T10:00:00Z',
+    pending_titular: false,
+    ...p,
+  }
 }
 
 export function membro(p: Partial<z.input<typeof Membro>> = {}): z.input<typeof Membro> {

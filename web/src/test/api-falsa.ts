@@ -42,8 +42,9 @@ type Contexto = { request: Request; params: Record<string, string>; corpo: Json;
 type Tratador = (a: Contexto) => Response | Promise<Response>
 
 export const EMAIL = 'dono@exemplo.com'
-// O id do usuário logado na falsa (o user_id dele nas listas de membros).
-export const USUARIO = 'usr-dono'
+// O id do usuário logado na falsa (o user_id dele nas listas de membros):
+// uuid, como no servidor.
+export const USUARIO = '00000000-0000-4000-8000-00000000d0e0'
 export const SENHA = 'uma senha bem comprida'
 export const TOTP_OK = '123456'
 export const RECUPERACAO_OK = 'ABCDEFGHIJKLMNOP'
@@ -217,10 +218,14 @@ export type RecursosFalsos = ReturnType<typeof novosRecursos>
 // O convite da falsa só nasce com um dos quatro papéis.
 type ConviteFalso = Entrada<typeof Convite> & { role: PapelConhecido }
 
+// pending_titular não fica guardado: as respostas o tiram de `pendente`.
+type ProjetoGuardado = Omit<Entrada<typeof Projeto>, 'pending_titular'>
+type MembroGuardado = Omit<Entrada<typeof Membro>, 'pending_titular'>
+
 export type ProjetoFalso = {
-  projeto: Entrada<typeof Projeto>
+  projeto: ProjetoGuardado
   recursos: RecursosFalsos
-  membros: Entrada<typeof Membro>[]
+  membros: MembroGuardado[]
   convites: ConviteFalso[]
   pendente: string | null
 }
@@ -235,10 +240,13 @@ const ehPapelConhecido = (x: unknown): x is PapelConhecido => PAPEIS_CONHECIDOS.
 // limits.
 const LIMITE_DE_MEMBROS = 3
 // O titular que a falsa põe no projeto quando o usuário deixa de sê-lo.
-const TITULAR_ALHEIO = 'usr-titular'
+const TITULAR_ALHEIO = '00000000-0000-4000-8000-0000000071a1'
+// O que uuid.Parse aceita na forma canônica: o id de usuário no corpo e no
+// caminho.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // Um projeto da falsa com a equipe inicial: só o usuário logado, titular.
-function novoProjetoFalso(projeto: Entrada<typeof Projeto>, recursos: RecursosFalsos): ProjetoFalso {
+function novoProjetoFalso(projeto: ProjetoGuardado, recursos: RecursosFalsos): ProjetoFalso {
   return {
     projeto,
     recursos,
@@ -572,24 +580,38 @@ export function criarApiFalsa() {
   }
 
   // Rotas legadas e de projeto. O escopo vem depois da sessão e um projeto
-  // ausente da lista de membros dá 404 antes da trava de e-mail.
+  // ausente da lista de membros dá 404 antes da trava de e-mail. Depois da
+  // trava, o papel, como o Require(...) dos serviços: ler é de todos; escrever
+  // em canais pede manage_channels; na status page, manage_status_page; no
+  // resto (alvos, heartbeats, incidentes), edit_monitors. A falsa confere o
+  // papel antes do corpo: um 400 de validação de quem não pode vira 403.
   function rotasDosRecursos(
     prefixo: string,
-    recursosDe: (params: Record<string, string>) => RecursosFalsos | undefined,
+    projetoDe: (params: Record<string, string>) => ProjetoFalso | undefined,
   ): HttpHandler[] {
     type TratadorDeRecurso = (a: Contexto & { r: RecursosFalsos }) => Response | Promise<Response>
+    const permissaoDe = (metodo: string, caminho: string): Permissao => {
+      if (metodo === 'get') return 'read'
+      if (caminho.startsWith('/channels')) return 'manage_channels'
+      if (caminho.startsWith('/status-pages')) return 'manage_status_page'
+      return 'edit_monitors'
+    }
     const rotaR = (
       metodo: 'get' | 'post' | 'patch' | 'delete',
       caminho: string,
       fn: TratadorDeRecurso,
+      criacao = false,
     ) =>
       rota(metodo, prefixo + caminho, async (a) => {
-        const r = recursosDe(a.params)
-        if (!r) return erro(404, 'not_found')
+        const pf = projetoDe(a.params)
+        if (!pf) return erro(404, 'not_found')
+        const r = pf.recursos
         if (r.atrasoMs > 0) await delay(r.atrasoMs)
-        return fn({ ...a, r })
+        const comPapel = (b: Contexto) =>
+          pode(papelDe(pf), permissaoDe(metodo, caminho)) ? fn({ ...b, r }) : erro(403, 'forbidden')
+        return criacao ? exigeEmailConfirmado(comPapel)(a) : comPapel(a)
       })
-    const criarRecurso = (caminho: string, fn: TratadorDeRecurso) => rotaR('post', caminho, exigeEmailConfirmado(fn))
+    const criarRecurso = (caminho: string, fn: TratadorDeRecurso) => rotaR('post', caminho, fn, true)
 
     return [
       // O filtro do servidor (targets.SummaryFilter): tags em E, estados em OU.
@@ -909,7 +931,7 @@ export function criarApiFalsa() {
   const titularDe = (pf: ProjetoFalso) => pf.membros.find((m) => m.is_titular)?.user_id
   // A resposta de projeto: pending_titular é de quem pede (o usuário logado).
   const respostaDoProjeto = (pf: ProjetoFalso) => ({ ...pf.projeto, pending_titular: pf.pendente === USUARIO })
-  const respostaDoMembro = (pf: ProjetoFalso, m: Entrada<typeof Membro>) => ({
+  const respostaDoMembro = (pf: ProjetoFalso, m: MembroGuardado) => ({
     ...m,
     pending_titular: m.user_id === pf.pendente,
   })
@@ -962,6 +984,7 @@ export function criarApiFalsa() {
       // membro, 404; quem não é owner, 403; o titular não deixa de ser owner.
       // Rebaixar o pendente apaga a proposta (ClearTitularTransferTo).
       rotaP('patch', '/members/:userId', estrita(CAMPOS_DO_PAPEL, ({ pf, papel, params, corpo }) => {
+        if (!UUID.test(params.userId ?? '')) return erro(404, 'not_found')
         if (!ehPapelConhecido(corpo.role)) {
           return erro(400, 'validation_failed', [{ field: 'role', reason: 'invalid' }])
         }
@@ -984,6 +1007,7 @@ export function criarApiFalsa() {
       // é de owner; o titular não sai nem é removido. Remover o pendente apaga
       // a proposta; quem sai perde o projeto da lista.
       rotaP('delete', '/members/:userId', estrita([], ({ pf, papel, params }) => {
+        if (!UUID.test(params.userId ?? '')) return erro(404, 'not_found')
         const alvo = pf.membros.find((m) => m.user_id === params.userId)
         if (!alvo) return erro(404, 'not_found')
         if (alvo.user_id !== USUARIO && !pode(papel, 'manage_members')) return erro(403, 'forbidden')
@@ -1038,7 +1062,7 @@ export function criarApiFalsa() {
       // (403); o alvo tem de ser outro owner, e o padrão não se transfere
       // (409). 202 sem corpo.
       rotaP('post', '/titular-transfer', estrita(CAMPOS_DA_TRANSFERENCIA, ({ pf, corpo }) => {
-        if (typeof corpo.user_id !== 'string' || corpo.user_id === '') {
+        if (typeof corpo.user_id !== 'string' || !UUID.test(corpo.user_id)) {
           return erro(400, 'validation_failed', [{ field: 'user_id', reason: 'invalid' }])
         }
         if (titularDe(pf) !== USUARIO) return erro(403, 'forbidden')
@@ -1136,7 +1160,7 @@ export function criarApiFalsa() {
     ),
     rota('get', '/me', () =>
       HttpResponse.json({
-        id: 'u1',
+        id: USUARIO,
         email: EMAIL,
         totp_enabled: st.totpLigado,
         email_verified: st.emailConfirmado,
@@ -1224,8 +1248,8 @@ export function criarApiFalsa() {
     ),
 
     ...rotasDaEquipe(),
-    ...rotasDosRecursos('', () => st),
-    ...rotasDosRecursos('/projects/:projectId', (params) => st.projetos.find((p) => p.projeto.id === params.projectId)?.recursos),
+    ...rotasDosRecursos('', () => st.projetos.find((p) => p.projeto.id === PROJETO_PADRAO)),
+    ...rotasDosRecursos('/projects/:projectId', (params) => st.projetos.find((p) => p.projeto.id === params.projectId)),
 
     // tenancy.Service.List: o padrão primeiro, depois por id.
     rota('get', '/projects', () =>
@@ -1391,9 +1415,9 @@ export function criarApiFalsa() {
     // Um projeto novo, vazio, de que o usuário é dono.
     criarProjeto,
     chamadas: (rotaChave: string) => st.chamadas.get(rotaChave) ?? 0,
-    // O papel do usuário num projeto da lista (projectResponse.role). Só as
-    // rotas da equipe o conferem; as dos recursos, não. Quem deixa de ser
-    // owner deixa de ser titular: a falsa põe outro no lugar.
+    // O papel do usuário num projeto da lista (projectResponse.role), que as
+    // rotas da equipe e as de recurso conferem. Quem deixa de ser owner deixa
+    // de ser titular: a falsa põe outro no lugar.
     definirPapel(projetoId: string, papel: PapelConhecido) {
       const p = projetoDaLista(projetoId)
       p.projeto.role = papel

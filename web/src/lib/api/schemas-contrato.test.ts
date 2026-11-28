@@ -146,6 +146,12 @@ describe('o schema Projeto aceita o que a API devolve', () => {
     expect(new Set(projetos.map((p) => p.is_default))).toEqual(new Set([true, false]))
     expect(new Set(projetos.map((p) => p.pending_titular))).toEqual(new Set([true, false]))
   })
+
+  // O servidor sempre manda pending_titular (projectResponse sem omitempty).
+  it.each(RESPOSTAS_DE_PROJETOS)('%s: sem pending_titular, recusa', (_caso, resposta) => {
+    const { pending_titular: _, ...semPendencia } = resposta
+    expect(Projeto.safeParse(semPendencia).success).toBe(false)
+  })
 })
 
 // Os JSON reais de memberResponse e invitationResponse, escritos e conferidos
@@ -175,6 +181,12 @@ describe('o schema Membro aceita o que a API devolve', () => {
     const membros = CASOS_DE_MEMBROS.map((c) => Membro.parse(c.resposta))
     expect(new Set(membros.map((m) => m.is_titular))).toEqual(new Set([true, false]))
     expect(new Set(membros.map((m) => m.pending_titular))).toEqual(new Set([true, false]))
+  })
+
+  // O servidor sempre manda pending_titular (memberResponse sem omitempty).
+  it.each(RESPOSTAS_DE_MEMBROS)('%s: sem pending_titular, recusa', (_caso, resposta) => {
+    const { pending_titular: _, ...semPendencia } = resposta
+    expect(Membro.safeParse(semPendencia).success).toBe(false)
   })
 })
 

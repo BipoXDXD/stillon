@@ -42,6 +42,8 @@ var tabelasForaDoProjeto = map[string]string{
 	"account_email_daily_by_user": "teto diário de e-mails por conta: da conta, não de projeto",
 	"projects":                    "é o próprio projeto; a pertença sai de project_members",
 	"project_members":             "vínculo pessoa–projeto; a pessoa vê os próprios e, no escopo do projeto, os colegas",
+	"discord_links":               "vínculo Discord da conta, não de projeto",
+	"discord_oauth_attempts":      "tentativa de OAuth do Discord da conta, não de projeto",
 }
 
 // emEscopoDeProjeto roda fn com app.user_id e app.project_id ligados por SQL

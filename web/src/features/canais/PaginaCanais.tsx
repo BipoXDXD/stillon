@@ -5,6 +5,7 @@ import { useForm, useWatch } from 'react-hook-form'
 import { Bell, CircleCheck, CircleX, Clock, Pause, TimerOff, type LucideIcon } from 'lucide-react'
 import { z } from 'zod'
 import { useApiDoProjeto } from '@/app/projeto'
+import { AvisoDeSoLeitura } from '@/components/AvisoDeSoLeitura'
 import { EstadoDaConsulta } from '@/components/EstadoDaConsulta'
 import { Selo, type TomDoSelo } from '@/components/SeloDeEstado'
 import { Titulo } from '@/components/Titulo'
@@ -289,6 +290,7 @@ export function PaginaCanais() {
           </BotaoQueSome>
         )}
       </div>
+      {!podeGerir && <AvisoDeSoLeitura>Só Gestores e Administradores alteram os canais deste projeto.</AvisoDeSoLeitura>}
       <ErroDoFormulario>{erro}</ErroDoFormulario>
       <EstadoDaConsulta consulta={consulta}>
         {(d) =>

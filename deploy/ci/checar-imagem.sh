@@ -76,6 +76,9 @@ ctr_copia=$(docker create --label "$ROTULO" "$IMAGEM")
 docker cp -q "$ctr_copia:/stillon" "$tmp/stillon"
 docker rm "$ctr_copia" >/dev/null
 grep -aq 'src="/assets/index-' "$tmp/stillon" || falhar "o binário não embute o index.html do painel"
+#    E a imagem não é o build do E2E: só o origem_e2e.go (-tags e2e) contém
+#    o nome da variável que aponta o cliente Discord para um falso local.
+grep -aq STILLON_E2E_DISCORD_ORIGEM "$tmp/stillon" && falhar "o binário da imagem contém a origem do E2E (-tags e2e)"
 
 # 5. Teto de tamanho: pega uma base errada ou um node_modules que vazou.
 #    Em dois passos: num pipe `docker save | gzip | wc`, um save que falha

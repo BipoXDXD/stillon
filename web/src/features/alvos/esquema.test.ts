@@ -527,7 +527,7 @@ describe('intervalo mínimo do plano', () => {
 
   // Sabotagem: intervaloMinimoDo devolvendo sempre 30.
   it('o mínimo vem de limits do projeto; sem limits (API anterior), 30', () => {
-    const base = { id: 'p', name: 'P', is_default: true, role: 'owner' as const, created_at: '2026-11-01T00:00:00Z' }
+    const base = { id: 'p', name: 'P', is_default: true, role: 'owner' as const, created_at: '2026-11-01T00:00:00Z', pending_titular: false }
     const limites = { projects: 3, members_per_project: 3, targets: 20, heartbeats: 20, channels_per_project: 5 }
     expect(intervaloMinimoDo({ ...base, limits: { ...limites, min_interval_sec: 300 } })).toBe(300)
     expect(intervaloMinimoDo(base)).toBe(30)

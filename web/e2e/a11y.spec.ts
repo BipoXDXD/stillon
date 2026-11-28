@@ -3,7 +3,17 @@ import type { Locator, Page } from '@playwright/test'
 import type { z } from 'zod'
 import type { Serie } from '../src/lib/api/schemas'
 import { alvo, incidente, me, pagina } from '../src/test/fixtures'
-import { agora, codigosNovos, hora, imitarApi, item, NO_PROJETO as P, SEGREDO_NOVO, TOKEN_DE_PING } from './api-imitada'
+import {
+  agora,
+  codigosNovos,
+  hora,
+  imitarApi,
+  item,
+  NO_PROJETO as P,
+  SEGREDO_NOVO,
+  TOKEN_DE_PING,
+  TOKENS_DE_CONVITE,
+} from './api-imitada'
 import { controlePositivo, expect, test } from './fixtures'
 
 // Todas as rotas do painel, com a API respondida pelo próprio teste
@@ -28,6 +38,7 @@ const ROTAS: [string, string][] = [
   [`${P}/incidents`, 'Incidentes'],
   [`${P}/channels`, 'Canais de notificação'],
   [`${P}/status-pages`, 'Status page'],
+  [`${P}/members`, 'Equipe e projeto'],
   ['/settings', 'Configurações'],
 ]
 
@@ -77,6 +88,22 @@ for (const tema of ['claro', 'escuro'] as const) {
     const destino = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
     expect(destino.violations.map((v) => v.id)).toEqual([])
     await controlePositivo(page, 'aviso de trocar o destino')
+    // A equipe (PR 4.4): o diálogo de convidar, com os papéis em fieldset, e a
+    // confirmação de remover alguém.
+    await page.keyboard.press('Escape')
+    await page.goto(P + '/members')
+    await page.getByRole('button', { name: 'Convidar' }).click()
+    await expect(page.getByRole('dialog', { name: /^Convidar para/ })).toBeVisible()
+    const convidar = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
+    expect(convidar.violations.map((v) => `convidar: ${v.id} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`)).toEqual([])
+    await controlePositivo(page, 'diálogo de convidar')
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Ações para leitor@exemplo.com' }).click()
+    await page.getByRole('menuitem', { name: 'Remover da equipe…' }).click()
+    await expect(page.getByRole('alertdialog', { name: 'Remover leitor@exemplo.com da equipe?' })).toBeVisible()
+    const remover = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
+    expect(remover.violations.map((v) => `remover: ${v.id} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`)).toEqual([])
+    await controlePositivo(page, 'confirmação de remover da equipe')
   })
 }
 
@@ -258,6 +285,63 @@ for (const tema of ['claro', 'escuro'] as const) {
       expect(r.violations.map((v) => `${rota}: ${v.id} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`)).toEqual([])
       await controlePositivo(page, rota)
     }
+  })
+}
+
+// O aceite do convite (PR 4.4b, D6-5 B): o cartão do login nos estados da
+// tela, nos dois temas. O último estado é o navegador sem sessionStorage (a
+// faixa de aviso) com o 429 por cima: o contraste dos dois no escuro.
+for (const tema of ['claro', 'escuro'] as const) {
+  test(`aceite do convite: axe e CSP nos estados da tela, tema ${tema}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: tema === 'escuro' ? 'dark' : 'light' })
+    await imitarApi(page)
+    const passar = async (estado: string) => {
+      const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
+      expect(r.violations.map((v) => `${estado}: ${v.id} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`)).toEqual([])
+      await controlePositivo(page, estado)
+    }
+    const abrir = async (token: string) => {
+      await page.goto(`/invite#token=${token}`)
+      await expect(page.getByRole('heading', { name: 'Aceitar convite', level: 1 })).toBeVisible()
+      expect(page.url()).not.toContain(token)
+    }
+    await abrir(TOKENS_DE_CONVITE.invalido)
+    await passar('aceite: pronto')
+    await page.getByRole('button', { name: 'Aceitar convite' }).click()
+    await expect(page.getByRole('heading', { name: 'Convite indisponível', level: 1 })).toBeVisible()
+    await passar('aceite: indisponível')
+    await abrir(TOKENS_DE_CONVITE.outraConta)
+    await page.getByRole('button', { name: 'Aceitar convite' }).click()
+    await expect(page.getByRole('heading', { name: 'Convite de outro e-mail', level: 1 })).toBeVisible()
+    await passar('aceite: outra conta')
+    // Sem storage: o setItem recusa, e o token fica só na memória da aba.
+    await page.addInitScript(() => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException('bloqueado', 'SecurityError')
+      }
+    })
+    await abrir(TOKENS_DE_CONVITE.noLimite)
+    await expect(page.getByText('Não recarregue esta página: o navegador não guardou o convite.')).toBeVisible()
+    await page.getByRole('button', { name: 'Aceitar convite' }).click()
+    await expect(page.getByRole('alert')).toHaveText('Muitas tentativas. Aguarde 2 minutos e tente de novo.')
+    await passar('aceite: 429 sem storage')
+  })
+}
+
+// A faixa da proposta de titularidade (D6-6): superfície com acento índigo,
+// escolhida pelo contraste da borda do botão secundário no escuro.
+for (const tema of ['claro', 'escuro'] as const) {
+  test(`faixa da proposta de titularidade: axe e CSP, tema ${tema}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: tema === 'escuro' ? 'dark' : 'light' })
+    await imitarApi(page, { propostaEm: 'proj-padrao' })
+    await page.goto(`${P}/`)
+    const faixa = page.getByRole('region', { name: 'Proposta de titularidade' })
+    await expect(faixa).toBeVisible()
+    await expect(faixa.getByRole('button', { name: 'Aceitar titularidade' })).toBeVisible()
+    await expect(page.locator('html')).toHaveClass(tema === 'escuro' ? /dark/ : /^(?!.*dark)/)
+    const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
+    expect(r.violations.map((v) => `faixa: ${v.id} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`)).toEqual([])
+    await controlePositivo(page, 'faixa da proposta')
   })
 }
 

@@ -54,6 +54,7 @@ var chamadoresDeInUserTx = map[string]string{
 	"internal/account/tokens.go":        "conclusão da entrega dos links da conta",
 	"internal/account/uso.go":           "relatório de uso do titular para o operador (CLI)",
 	"internal/auth/provas.go":           "provas de família de sessão (00029)",
+	"internal/discordlink/store.go":     "vínculo Discord da própria conta (conta, não projeto)",
 	"internal/exportacao/exportacao.go": "exportação: conta, sessões, auditoria e a lista de vínculos da pessoa; os projetos vão em InProjectTx",
 	"internal/tenancy/pgstore/store.go": "projects e project_members: a lista e o Projeto padrão da pessoa",
 	"internal/storage/scope.go":         "definição",

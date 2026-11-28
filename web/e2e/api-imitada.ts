@@ -139,6 +139,10 @@ export const codigosNovos: z.input<typeof ConfirmacaoTotp> = {
 export const TOKEN_DE_PING = 't'.repeat(43)
 respostas['POST /heartbeats'] = { ...heartbeats[0], id: 'h1', ping_url: `https://stillon.exemplo/ping/${TOKEN_DE_PING}` }
 respostas['POST /auth/totp/rotate'] = troca
+// O login (a jornada do convite entra pela tela): o mesmo token do refresh.
+respostas['POST /auth/login'] = respostas['POST /auth/refresh']
+// O convite enviado pelo diálogo da equipe.
+respostas['POST /invitations'] = convite({ id: 'i2', email: 'convidada@exemplo.com', role: 'member', created_at: agora, expires_at: agora })
 respostas['POST /auth/totp/rotate/confirm'] = codigosNovos
 
 // O cadastro público (contrato HTTP do PR 3): ligado, e as mutações aceitas
@@ -175,6 +179,30 @@ const onload = document.currentScript && new URL(document.currentScript.src).sea
 if (onload && typeof window[onload] === 'function') window[onload]()
 `
 
+// O aceite do convite (PR 4.4b): cada token do link é um caso do servidor. O
+// válido põe o projeto Aurora na lista da página, como o InvitationHandlers.Accept.
+export const TOKENS_DE_CONVITE = {
+  valido: 'token-do-convite',
+  invalido: 'token-vencido',
+  outraConta: 'token-de-outra-conta',
+  noLimite: 'token-no-limite',
+} as const
+export const PROJETO_DO_CONVITE = projeto({ id: 'proj-aurora', name: 'Aurora', is_default: false, role: 'member', created_at: agora })
+const erroDaApi = (code: string) => ({ error: { code, message: '' }, trace_id: 't' })
+
+function aceitarConvite(route: Route, projetos: z.input<typeof Projeto>[]) {
+  const { token } = route.request().postDataJSON() as { token: string }
+  if (token === TOKENS_DE_CONVITE.valido) {
+    if (!projetos.some((p) => p.id === PROJETO_DO_CONVITE.id)) projetos.push(PROJETO_DO_CONVITE)
+    return route.fulfill({ status: 200, json: PROJETO_DO_CONVITE })
+  }
+  if (token === TOKENS_DE_CONVITE.outraConta) return route.fulfill({ status: 403, json: erroDaApi('invitation_other_account') })
+  if (token === TOKENS_DE_CONVITE.noLimite) {
+    return route.fulfill({ status: 429, headers: { 'Retry-After': '120' }, json: erroDaApi('rate_limited') })
+  }
+  return route.fulfill({ status: 400, json: erroDaApi('token_invalid') })
+}
+
 // Os projetos da pessoa: o padrão, em que as telas abrem, e outro para a
 // troca. Os recursos são os mesmos nos dois (a imitação não separa dados por
 // projeto); um projeto fora da lista é 404, como no servidor.
@@ -196,7 +224,9 @@ function respostaDe(metodo: string, u: URL, projetos: readonly z.input<typeof Pr
   return respostas[chave]
 }
 
-export async function imitarApi(page: Page) {
+// propostaEm: o id do projeto em que a titularidade foi proposta à pessoa
+// (pending_titular), para a faixa da D6-6 aparecer.
+export async function imitarApi(page: Page, o: { propostaEm?: string } = {}) {
   await page.route('https://challenges.cloudflare.com/turnstile/v0/api.js*', (route: Route) =>
     route.fulfill({ status: 200, contentType: 'text/javascript', body: TURNSTILE_IMITADO }),
   )
@@ -207,8 +237,12 @@ export async function imitarApi(page: Page) {
     const metodo = route.request().method()
     const status = semCorpo[`${metodo} ${u.pathname.replace('/api/v1', '')}`]
     if (status !== undefined) return route.fulfill({ status })
+    if (u.pathname === '/api/v1/invitations/accept' && metodo === 'POST') return aceitarConvite(route, projetos)
     if (u.pathname === '/api/v1/projects') {
-      if (metodo === 'GET') return route.fulfill({ status: 200, json: { items: projetos } })
+      if (metodo === 'GET') {
+        const items = projetos.map((p) => (p.id === o.propostaEm ? { ...p, pending_titular: true } : p))
+        return route.fulfill({ status: 200, json: { items } })
+      }
       if (metodo === 'POST') {
         const { name } = route.request().postDataJSON() as { name: string }
         const novo = projeto({ id: `proj-${projetos.length + 1}`, name: name.trim(), is_default: false, created_at: agora })

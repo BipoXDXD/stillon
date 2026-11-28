@@ -4,9 +4,12 @@ import { PaginaCadastro } from '@/features/conta/PaginaCadastro'
 import { PaginaConfirmarEmail } from '@/features/conta/PaginaConfirmarEmail'
 import { PaginaEsqueciSenha } from '@/features/conta/PaginaEsqueciSenha'
 import { PaginaRedefinirSenha } from '@/features/conta/PaginaRedefinirSenha'
+import { CapturaDoConvite } from '@/features/convites/CapturaDoConvite'
+import { PaginaAceitarConvite } from '@/features/convites/PaginaAceitarConvite'
 import { PaginaHeartbeat } from '@/features/heartbeats/PaginaHeartbeat'
 import { PaginaEditarHeartbeat, PaginaNovoHeartbeat } from '@/features/heartbeats/PaginasDoFormulario'
 import { PaginaIncidentes } from '@/features/incidentes/PaginaIncidentes'
+import { PaginaMembros } from '@/features/membros/PaginaMembros'
 import { PaginaPrivacidade } from '@/features/legal/PaginaPrivacidade'
 import { PaginaTermos } from '@/features/legal/PaginaTermos'
 import { PaginaLogin } from '@/features/login/PaginaLogin'
@@ -31,6 +34,9 @@ export const rotas: RouteObject[] = [
   { path: '/confirm-email', Component: PaginaConfirmarEmail, ErrorBoundary: ErroDeRota },
   { path: '/forgot-password', Component: PaginaEsqueciSenha, ErrorBoundary: ErroDeRota },
   { path: '/reset-password', Component: PaginaRedefinirSenha, ErrorBoundary: ErroDeRota },
+  // O link do convite (PR 4.4b): guarda o token do fragmento antes do login e
+  // segue para /invite/accept, que pede a sessão.
+  { path: '/invite', Component: CapturaDoConvite, ErrorBoundary: ErroDeRota },
   // Os textos legais, abertos pela caixa de aceite do cadastro: só aparecem
   // com o cadastro aberto (a porta fica na MolduraLegal).
   { path: '/termos', Component: PaginaTermos, ErrorBoundary: ErroDeRota },
@@ -41,6 +47,8 @@ export const rotas: RouteObject[] = [
     // Na carga direta de uma rota lazy, o que aparece até o chunk chegar.
     HydrateFallback: SplashDoPainel,
     children: [
+      // O aceite fica fora do Layout: o cartão do login, sem abas (D6-5 B).
+      { path: 'invite/accept', Component: PaginaAceitarConvite },
       {
         Component: Layout,
         children: [
@@ -59,6 +67,7 @@ export const rotas: RouteObject[] = [
               { path: 'incidents', Component: PaginaIncidentes },
               { path: 'channels', Component: PaginaCanais },
               { path: 'status-pages', Component: PaginaStatusPage },
+              { path: 'members', Component: PaginaMembros },
               {
                 // O chunk que falha fica dentro do Layout. O boundary vem numa
                 // rota acima da lazy: nela mesma, a rota ainda sem módulo faria
