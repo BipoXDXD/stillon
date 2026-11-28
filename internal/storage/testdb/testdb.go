@@ -367,6 +367,10 @@ func start() {
 		tcpostgres.WithPassword(adminPass),
 		tcpostgres.WithSQLDriver("pgx"), // exigido por Snapshot/Restore
 		tcpostgres.BasicWaitStrategies(),
+		// Dados em memória: a imagem declara VOLUME /var/lib/postgresql e,
+		// sem o tmpfs, cada execução deixava um volume anônimo órfão no
+		// Docker do Mac (61 deles em 28/11). Também poupa o disco da VM.
+		testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql": "rw"}),
 	)
 	if startErr != nil {
 		return

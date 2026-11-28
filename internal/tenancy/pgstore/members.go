@@ -156,6 +156,64 @@ func (s *Store) Rename(ctx context.Context, actorID, projectID uuid.UUID, name s
 	return out, nil
 }
 
+// AuditProjectDeleted é a ação de auditoria da exclusão de projeto.
+const AuditProjectDeleted = "project.deleted"
+
+// Delete exclui o projeto; excluir é de owner. A ordem das travas é a global
+// (members → linha do projeto), a mesma do aceite da transferência: a trava
+// dos membros com o papel relido sob ela, e depois a linha FOR UPDATE, que
+// espera as criações em voo e o renomear. Os recursos, vínculos e convites
+// saem pela cascata das FKs, e a proposta de titularidade some com a linha.
+func (s *Store) Delete(ctx context.Context, actorID, projectID uuid.UUID, nomeConfirmado string, now time.Time) error {
+	auditID, err := uuid.NewV7()
+	if err != nil {
+		return fmt.Errorf("gerar id da auditoria: %w", err)
+	}
+	return storage.InProjectTx(ctx, s.pool, actorID, projectID, func(q *db.Queries, sc tenancy.ProjectScope) error {
+		sc, err := travarEReler(ctx, q, sc)
+		if errors.Is(err, tenancy.ErrNotMember) {
+			// Outra exclusão comitou enquanto esta esperava a trava.
+			return tenancy.ErrProjectNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if err := sc.Require(tenancy.PermManageProject); err != nil {
+			return err
+		}
+		l, err := q.ProjectForDeletion(ctx, projectID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return tenancy.ErrProjectNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("travar o projeto a excluir: %w", err)
+		}
+		if l.IsDefault {
+			return tenancy.ErrDefaultProjectProtected
+		}
+		if nomeConfirmado != l.Name {
+			return tenancy.ErrConfirmationMismatch
+		}
+		n, err := q.DeleteProject(ctx, projectID)
+		if err != nil {
+			return fmt.Errorf("excluir projeto: %w", err)
+		}
+		if n != 1 {
+			// A linha está travada desde ProjectForDeletion: só a política de
+			// DELETE fora do lugar explica não apagá-la.
+			return fmt.Errorf("excluir projeto: %d linhas apagadas, queria 1", n)
+		}
+		entidade := "project"
+		if err := q.InsertAuditEntry(ctx, db.InsertAuditEntryParams{
+			ID: auditID, UserID: &actorID, Action: AuditProjectDeleted,
+			Entity: &entidade, EntityID: &projectID, At: now,
+		}); err != nil {
+			return fmt.Errorf("auditar %s: %w", AuditProjectDeleted, err)
+		}
+		return nil
+	})
+}
+
 // mutarMembro é o caminho de toda mutação de membro: escopo do projeto, trava
 // dos membros com o papel de quem pede relido sob ela (travarEReler), leitura
 // do alvo (ErrNotMember sem ele) e fn com esse escopo. A FK adiável do titular só confere no commit: se

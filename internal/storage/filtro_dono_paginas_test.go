@@ -38,9 +38,12 @@ func mesmaPagina(x, y db.StatusPage) bool {
 	criadasJuntas := x.CreatedAt.Equal(y.CreatedAt)
 	mesmoProjeto := (x.ProjectID == nil) == (y.ProjectID == nil) &&
 		(x.ProjectID == nil || *x.ProjectID == *y.ProjectID)
+	mesmoCriador := (x.UserID == nil) == (y.UserID == nil) &&
+		(x.UserID == nil || *x.UserID == *y.UserID)
 	x.CreatedAt, y.CreatedAt = time.Time{}, time.Time{}
 	x.ProjectID, y.ProjectID = nil, nil
-	return criadasJuntas && mesmoProjeto && x == y
+	x.UserID, y.UserID = nil, nil
+	return criadasJuntas && mesmoProjeto && mesmoCriador && x == y
 }
 
 func TestUpdateStatusPageFiltersProjectWithoutRLS(t *testing.T) {
@@ -159,7 +162,7 @@ func TestGetStatusPageFiltersProjectWithoutRLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("A lendo a própria página: %v", err)
 	}
-	if p.ID != paginaA || p.UserID != a {
+	if p.ID != paginaA || p.UserID == nil || *p.UserID != a {
 		t.Errorf("A leu a página %s do dono %s, queria %s de %s", p.ID, p.UserID, paginaA, a)
 	}
 }
