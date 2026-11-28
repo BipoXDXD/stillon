@@ -66,7 +66,7 @@ func (q *Queries) DeleteChannel(ctx context.Context, arg DeleteChannelParams) (i
 
 const disableEmailChannelsCreatedBy = `-- name: DisableEmailChannelsCreatedBy :execrows
 UPDATE notif_channels SET enabled = false
- WHERE project_id = $1 AND user_id = $2
+ WHERE project_id = $1 AND user_id = $2::uuid
    AND kind = 'email' AND enabled
 `
 
@@ -77,7 +77,8 @@ type DisableEmailChannelsCreatedByParams struct {
 
 // Membro removido (ou que sai) do projeto: os canais de e-mail que ele criou
 // ali param de avisar, porque o endereço é dele (decisão 5 do 2b). Os de
-// outros tipos e os de outros projetos ficam como estão.
+// outros tipos e os de outros projetos ficam como estão. O ::uuid mantém o
+// parâmetro uuid.UUID com a coluna anulável (00055); NULL nunca casa.
 func (q *Queries) DisableEmailChannelsCreatedBy(ctx context.Context, arg DisableEmailChannelsCreatedByParams) (int64, error) {
 	result, err := q.db.Exec(ctx, disableEmailChannelsCreatedBy, arg.ProjectID, arg.UserID)
 	if err != nil {
@@ -183,7 +184,7 @@ const insertChannel = `-- name: InsertChannel :exec
 INSERT INTO notif_channels (id, user_id, kind, config_enc, verified_at,
                             verify_token_hash, verify_expires_at, enabled, created_at,
                             project_id)
-VALUES ($1, $2, $3, $4,
+VALUES ($1, $2::uuid, $3, $4,
         $5, $6, $7,
         true, $8, $9::uuid)
 `

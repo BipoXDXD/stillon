@@ -216,8 +216,9 @@ func TestProjectIDIsImmutableOnceSet(t *testing.T) {
 	})
 }
 
-// Apagar o usuário segue levando tudo: o Projeto padrão (titular_id) e os
-// recursos, pelos dois caminhos de cascata (user_id e project_id).
+// Apagar o usuário com os projetos dele leva tudo: os recursos saem pela
+// cascata do project_id. O caminho do user_id passou a SET NULL (00055), e o
+// titular_id a RESTRICT: os projetos saem antes, em testdb.ApagarUsuario.
 func TestDeletingUserTakesDefaultProjectAlong(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
@@ -225,9 +226,7 @@ func TestDeletingUserTakesDefaultProjectAlong(t *testing.T) {
 	testdb.ProjetoPadrao(t, dono)
 	novoAlvo(t, pool, dono, agora)
 
-	if _, err := pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, dono); err != nil {
-		t.Fatalf("apagar o usuário: %v", err)
-	}
+	testdb.ApagarUsuario(t, dono)
 	for _, c := range []struct{ tabela, coluna string }{
 		{"projects", "titular_id"},
 		{"targets", "user_id"},
