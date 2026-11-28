@@ -14,3 +14,9 @@ ae726caf892701f2b5111f59f01014d094a2cd0a:internal/httpapi/middleware/middleware_
 # cópia no plano do Plano 11 (7a50dc3).
 77dd712d1ac4da3c7c979a7e03257aa44cf4c465:deploy/ci/testar-vps.sh:private-key:50
 7a50dc3c03983aef5a2700700f56d61ffeb3be8b:docs/superpowers/plans/2026-09-25-hospedagem.md:private-key:2508
+
+# Constante verifierOAuth de internal/discordapi/client_test.go: um PKCE
+# verifier inventado ("verifier-sintético…") para o falso do Discord conferir
+# que o cliente manda o verifier na troca do código. Nunca existiu fora do
+# teste nem foi usado com o Discord de verdade.
+c85c33e7fc4da4bbddc6db957c34c617bce67305:internal/discordapi/client_test.go:generic-api-key:32
