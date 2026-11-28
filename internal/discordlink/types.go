@@ -4,18 +4,78 @@
 package discordlink
 
 import (
+	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/BipoXDXD/stillon/internal/auth"
+	"github.com/BipoXDXD/stillon/internal/discordapi"
 )
+
+// API é o que o serviço e o worker usam do Discord. O cliente real é o
+// discordapi.HTTPClient; os testes usam um falso.
+type API interface {
+	IdentityFromCode(ctx context.Context, code, verifier, redirectURL string) (discordapi.Identity, error)
+	Member(ctx context.Context, guildID, userID string) (discordapi.Member, error)
+	AddRole(ctx context.Context, guildID, userID, roleID string) error
+	RemoveRole(ctx context.Context, guildID, userID, roleID string) error
+}
+
+var _ API = (*discordapi.HTTPClient)(nil)
 
 // Principal é quem pede: a conta, a família de sessão que fez o pedido e os
 // metadados da requisição.
 type Principal struct {
 	UserID, FamilyID uuid.UUID
 	Meta             auth.Meta
+}
+
+// State é o estado do vínculo que o painel mostra.
+type State string
+
+const (
+	StateUnavailable       State = "unavailable"
+	StateUnlinked          State = "unlinked"
+	StateAwaitingMember    State = "awaiting_member"
+	StateAwaitingScreening State = "awaiting_screening"
+	StateRolePending       State = "role_pending"
+	StateConfirmed         State = "confirmed"
+	StateRemovalPending    State = "removal_pending"
+	StatePaused            State = "paused"
+)
+
+// Status é a leitura do vínculo da conta para o painel.
+type Status struct {
+	Enabled              bool
+	State                State
+	DisplayName          string
+	LastResult           LastResult
+	ConfirmedAt, RetryAt *time.Time
+	InviteURL            string
+}
+
+// Start é o começo do OAuth: a URL de autorização do Discord e o verifier,
+// que só sai no cookie de ponte.
+type Start struct {
+	AuthorizationURL, Verifier string
+	ExpiresAt                  time.Time
+}
+
+// Callback é o retorno do Discord: state e code (ou o erro do provedor) da
+// query, e o verifier do cookie de ponte.
+type Callback struct {
+	State, Verifier, Code, ProviderError string
+	Meta                                 auth.Meta
+}
+
+// Options é a configuração do serviço. Enabled falso desliga tudo, sem tocar
+// no banco nem no Discord.
+type Options struct {
+	Enabled                                bool
+	ClientID, GuildID, RoleID, RedirectURL string
+	InviteURL                              InviteURL
 }
 
 // LastResult é o desfecho da tentativa de OAuth mais recente da pessoa.
@@ -41,4 +101,6 @@ var (
 	ErrIdentityInUse = errors.New("discordlink: identidade em uso")
 	// ErrAlreadyLinked: a conta já tem vínculo, em qualquer estado.
 	ErrAlreadyLinked = errors.New("discordlink: conta já vinculada")
+	// ErrUnavailable: a vinculação está desligada na configuração.
+	ErrUnavailable = errors.New("discordlink: vinculação desligada")
 )
