@@ -216,30 +216,34 @@ func TestProjectIDIsImmutableOnceSet(t *testing.T) {
 	})
 }
 
-// Apagar o usuário com os projetos dele leva tudo: os recursos saem pela
-// cascata do project_id. O caminho do user_id passou a SET NULL (00055), e o
-// titular_id a RESTRICT: os projetos saem antes, em testdb.ApagarUsuario.
-func TestDeletingUserTakesDefaultProjectAlong(t *testing.T) {
+// Apagar a conta titular direto é recusado (RESTRICT da 00055); apagar antes
+// os projetos dela, como faz testdb.ApagarUsuario, leva os recursos pela
+// cascata do project_id. O user_id do alvo passou a SET NULL e não leva nada:
+// por isso o alvo é procurado pelo id.
+func TestApagarUsuarioRecusaDiretoELevaRecursosPeloProjeto(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
+	admin := testdb.Admin(t)
 	dono := novoUsuario(t, pool)
-	testdb.ProjetoPadrao(t, dono)
-	novoAlvo(t, pool, dono, agora)
+	projeto := testdb.ProjetoPadrao(t, dono)
+	alvo := novoAlvo(t, pool, dono, agora)
+
+	_, err := admin.Exec(ctx, `DELETE FROM users WHERE id = $1`, dono)
+	if pgErr := erroPG(t, err, "23001"); pgErr.ConstraintName != "projects_titular_id_fkey" {
+		t.Errorf("restrição = %q; queria projects_titular_id_fkey", pgErr.ConstraintName)
+	}
 
 	testdb.ApagarUsuario(t, dono)
-	for _, c := range []struct{ tabela, coluna string }{
-		{"projects", "titular_id"},
-		{"targets", "user_id"},
-	} {
-		var n int
-		// tabela e coluna são literais do próprio teste.
-		if err := testdb.Admin(t).QueryRow(ctx,
-			`SELECT count(*) FROM `+c.tabela+` WHERE `+c.coluna+` = $1`, dono).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		if n != 0 {
-			t.Errorf("%s: %d linha(s) do usuário apagado, queria 0", c.tabela, n)
-		}
+	var usuarios, projetos, alvos int
+	if err := admin.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM users WHERE id = $1),
+		       (SELECT count(*) FROM projects WHERE id = $2),
+		       (SELECT count(*) FROM targets WHERE id = $3)`, dono, projeto, alvo).
+		Scan(&usuarios, &projetos, &alvos); err != nil {
+		t.Fatal(err)
+	}
+	if usuarios != 0 || projetos != 0 || alvos != 0 {
+		t.Errorf("depois de ApagarUsuario: usuário %d, projeto %d, alvo %d; queria 0, 0 e 0", usuarios, projetos, alvos)
 	}
 }
 
