@@ -54,6 +54,9 @@ const (
 	CodeTransferTarget      ErrorCode = "titular_transfer_target"
 	// A exclusão de projeto (PR 6.2).
 	CodeDefaultProjectProtected ErrorCode = "default_project_protected"
+	// A exclusão de conta (PR 6.3).
+	CodeAccountDeletionBlocked ErrorCode = "account_deletion_blocked"
+	CodeOperatorAccount        ErrorCode = "operator_account"
 	// #nosec G101 -- o regex do gosec bate no NOME da constante ("Token"); o valor é um código de erro da API, não um segredo.
 	CodeTokenInvalid ErrorCode = "token_invalid"
 )
@@ -128,6 +131,11 @@ var errorTable = map[ErrorCode]struct {
 	// O Projeto padrão não é excluído enquanto as rotas antigas dependerem
 	// dele (PR 6.2).
 	CodeDefaultProjectProtected: {http.StatusConflict, "O Projeto padrão não pode ser excluído."},
+	// A conta é titular de projetos com outros membros (PR 6.3). Sem a lista:
+	// o painel a lê em GET /me/deletion-preview.
+	CodeAccountDeletionBlocked: {http.StatusConflict, "Transfira a titularidade ou remova os membros dos projetos compartilhados antes de excluir a conta."},
+	// Sem a conta do operador, ninguém administra a instância pelo CLI.
+	CodeOperatorAccount: {http.StatusConflict, "A conta do operador não pode ser excluída pela API."},
 }
 
 // FieldError aponta o campo culpado de um 400. Field e Reason vêm de

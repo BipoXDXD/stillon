@@ -189,6 +189,7 @@ func newAPICom(t *testing.T, ajustar func(*config.Config), ajustarDeps func(*htt
 		Clock: clk, Ready: pool.Ping,
 		LimitesIP:  storage.NewOrcamentosPorIP(pool, clk),
 		Exportacao: exportacao.Novo(pool, box, clk),
+		Exclusao:   account.NovaExclusao(contas, box, emailsDeConta),
 	}
 	if ajustarDeps != nil {
 		ajustarDeps(&deps)

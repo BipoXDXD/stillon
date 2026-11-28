@@ -129,6 +129,7 @@ func novaBancada(t *testing.T, ajustar func(*config.Config)) *bancada {
 		Clock:      clk,
 		LimitesIP:  middleware.NovosOrcamentosEmMemoria(ctx, clk),
 		Exportacao: exportadorSemBanco{},
+		Exclusao:   excluidorSemBanco{},
 	}
 	return &bancada{rotas: httpapi.Routes(ctx, cfg, deps), clk: clk}
 }

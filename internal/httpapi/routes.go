@@ -110,6 +110,10 @@ type Deps struct {
 	// Exportacao escreve GET /api/v1/me/export: o exportacao.Servico em
 	// produção. Obrigatório; os testes sem banco passam um falso.
 	Exportacao Exportador
+	// Exclusao serve GET /api/v1/me/deletion-preview e DELETE /api/v1/me: o
+	// account.Exclusao em produção. Obrigatório; os testes sem banco passam
+	// um falso.
+	Exclusao Excluidor
 	// PrazoExportacao troca o prazo da rota de exportação; o zero é
 	// prazoExportacao (10 min). Existe para os testes não esperarem minutos.
 	PrazoExportacao time.Duration
@@ -164,6 +168,9 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	if d.Exportacao == nil {
 		panic("httpapi: Deps sem Exportacao; passe exportacao.Novo(pool, box, clk) (ou, sem banco, um falso)")
 	}
+	if d.Exclusao == nil {
+		panic("httpapi: Deps sem Exclusao; passe account.NovaExclusao(contas, box, mailer) (ou, sem banco, um falso)")
+	}
 	secureCookie := config.EhHTTPS(cfg.PublicBaseURL)
 	// O teto de Argon2id simultâneos é do processo, e quem o
 	// paga é a API: o config.Load sempre o preenche; um Config montado à mão
@@ -189,6 +196,7 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	ph := NewProjectHandlers(d.Projects)
 	mh := NewMemberHandlers(d.Projects)
 	cvh := NewInvitationHandlers(d.Invitations)
+	xh := NewExclusaoHandlers(d.Exclusao, secureCookie, provas)
 	exh := NewExportacaoHandlers(d.Exportacao, d.Clock, proxiesDe(cfg), cfg.IPHashKey)
 	cad := NewCadastroHandlers(d.Cadastro, d.Recuperacao, d.Turnstile, d.CadastroPublico, proxiesDe(cfg), cfg.IPHashKey, d.Clock)
 	authn := middleware.Authn(cfg.JWTSecret, d.Clock)
@@ -251,6 +259,9 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	viva := ah.exigirSessaoViva
 	autenticadaComLimite := func(fn http.HandlerFunc) http.Handler { return authn(viva(limiteConta(fn))) }
 	mux.Handle("POST /api/v1/auth/password", autenticadaComLimite(ah.ChangePassword))
+	// A exclusão de conta pede senha (e código): divide o balde por conta e o
+	// contador de provas da família com a troca de senha e o 2FA.
+	mux.Handle("DELETE /api/v1/me", autenticadaComLimite(xh.Excluir))
 	mux.Handle("POST /api/v1/auth/refresh", http.HandlerFunc(h.Refresh))
 	mux.Handle("POST /api/v1/auth/logout", http.HandlerFunc(h.Logout))
 
@@ -330,6 +341,7 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	noProjeto := func(fn http.HandlerFunc) http.Handler { return authn(porUsuario(viva(doCaminho(fn)))) }
 
 	mux.Handle("GET /api/v1/me", protegida(ah.Me))
+	mux.Handle("GET /api/v1/me/deletion-preview", protegida(xh.Previa))
 	// A exportação lê a conta inteira e os projetos em que ela é owner: balde
 	// próprio por usuário (2 de uma vez, depois 1 a cada 10 min), no banco,
 	// antes da consulta de sessão. É um GET da conta, sem a trava de e-mail.
