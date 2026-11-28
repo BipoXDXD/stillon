@@ -128,6 +128,12 @@ func TestFifthWrongProofDropsTheFamily(t *testing.T) {
 				return map[string]string{"password": "senha-que-nao-e-a-dele"}
 			})
 		}, http.StatusUnauthorized, "invalid_credentials"},
+		{"exclusão de conta com 2FA", func(t *testing.T, a *api, token string) provaErrada {
+			segredo := ligarPelaSessao(t, a, token)
+			return pedirEProva(http.MethodDelete, "/api/v1/me", func(t *testing.T, a *api) map[string]string {
+				return map[string]string{"password": testPass, "totp_code": codigoErradoPara(t, a, segredo)}
+			})
+		}, http.StatusUnauthorized, "invalid_credentials"},
 	}
 	for _, caso := range casos {
 		t.Run(caso.nome, func(t *testing.T) {

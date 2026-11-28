@@ -154,6 +154,36 @@ func TestExcluirContaPelaAPI(t *testing.T) {
 	}
 }
 
+// Com o 2FA ligado, a senha certa e o código errado são uma prova errada da
+// família (401, e a conta fica); com o código certo, a conta sai.
+// Sabotagem: o handler passar "" no lugar de totp_code ao Excluir.
+func TestExcluirContaComDoisFatoresPelaAPI(t *testing.T) {
+	a := newAPI(t)
+	token, _, familia := familiaComRefresh(t, a)
+	segredo := ligarPelaSessao(t, a, token)
+
+	resp, corpo := excluirConta(t, a, http.DefaultClient, token,
+		map[string]string{"password": testPass, "totp_code": codigoErradoPara(t, a, segredo)})
+	if codigo := codigoDoCorpoBruto(t, corpo); resp.StatusCode != http.StatusUnauthorized || codigo != "invalid_credentials" {
+		t.Fatalf("DELETE /me com o código errado: %d %s, queria 401 invalid_credentials", resp.StatusCode, corpo)
+	}
+	if n := contarComoAdmin(t, `SELECT COALESCE(sum(errors), 0) FROM session_family_proofs WHERE family_id = $1`, familia); n != 1 {
+		t.Errorf("o código errado contou %d provas erradas na família, queria 1", n)
+	}
+	if contarComoAdmin(t, `SELECT count(*) FROM users WHERE id = $1`, a.userID) != 1 {
+		t.Fatal("a conta sumiu com o código errado")
+	}
+
+	resp, corpo = excluirConta(t, a, http.DefaultClient, token,
+		map[string]string{"password": testPass, "totp_code": codigoDe(t, a, segredo)})
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE /me com o código certo: %d %s, queria 204", resp.StatusCode, corpo)
+	}
+	if contarComoAdmin(t, `SELECT count(*) FROM users WHERE id = $1`, a.userID) != 0 {
+		t.Error("a conta continua no banco")
+	}
+}
+
 // Sabotagem: mapear o bloqueio para 500, ou chamar errou nele.
 func TestExcluirContaBloqueada409(t *testing.T) {
 	a := newAPI(t)
