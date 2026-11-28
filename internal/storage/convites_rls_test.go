@@ -248,9 +248,7 @@ func TestDeletingInviterDeletesTheirInvitations(t *testing.T) {
 		novoID(), pa, hash, x); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, x); err != nil {
-		t.Fatalf("apagar a conta de quem convidou: %v", err)
-	}
+	testdb.ApagarUsuario(t, x)
 	var n int
 	if err := testdb.Admin(t).QueryRow(ctx,
 		`SELECT count(*) FROM project_invitations WHERE token_hash = $1`, hash).Scan(&n); err != nil || n != 0 {

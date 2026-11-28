@@ -227,9 +227,7 @@ func TestTOTPVerifyForAUserDeletedAfterTheChallenge(t *testing.T) {
 		map[string]string{"challenge": desafio, "code": errado}))
 	conferirRecusaDeSessao(t, a, referencia, http.StatusUnauthorized, "invalid_credentials")
 
-	if _, err := a.pool.Exec(context.Background(), `DELETE FROM users WHERE id = $1`, a.userID); err != nil {
-		t.Fatal(err)
-	}
+	testdb.ApagarUsuario(t, a.userID)
 
 	r := lerResposta(t, verificar(t, a, c, segredo, desafio))
 	conferirRecusaDeSessao(t, a, r, http.StatusUnauthorized, "invalid_credentials")

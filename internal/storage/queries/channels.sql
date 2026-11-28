@@ -27,7 +27,7 @@ SELECT count(*) FROM notif_channels WHERE project_id = sqlc.arg(project_id)::uui
 INSERT INTO notif_channels (id, user_id, kind, config_enc, verified_at,
                             verify_token_hash, verify_expires_at, enabled, created_at,
                             project_id)
-VALUES (sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(kind), sqlc.arg(config_enc),
+VALUES (sqlc.arg(id), sqlc.arg(user_id)::uuid, sqlc.arg(kind), sqlc.arg(config_enc),
         sqlc.narg(verified_at), sqlc.narg(verify_token_hash), sqlc.narg(verify_expires_at),
         true, sqlc.arg(created_at), sqlc.arg(project_id)::uuid);
 
@@ -92,8 +92,9 @@ SELECT id, config_enc FROM notif_channels ORDER BY created_at DESC, id DESC LIMI
 
 -- Membro removido (ou que sai) do projeto: os canais de e-mail que ele criou
 -- ali param de avisar, porque o endereço é dele (decisão 5 do 2b). Os de
--- outros tipos e os de outros projetos ficam como estão.
+-- outros tipos e os de outros projetos ficam como estão. O ::uuid mantém o
+-- parâmetro uuid.UUID com a coluna anulável (00055); NULL nunca casa.
 -- name: DisableEmailChannelsCreatedBy :execrows
 UPDATE notif_channels SET enabled = false
- WHERE project_id = sqlc.arg(project_id) AND user_id = sqlc.arg(user_id)
+ WHERE project_id = sqlc.arg(project_id) AND user_id = sqlc.arg(user_id)::uuid
    AND kind = 'email' AND enabled;

@@ -170,6 +170,9 @@ SELECT c.id
 // Fan-out (spec §8): canais habilitados E verificados do PROJETO do recurso
 // do incidente. Fallback legado (sai no PR 7, com o NOT NULL): recurso ou
 // canal sem project_id casa por user_id, a regra antiga.
+// Recurso ou canal sem criador (user_id NULL desde a 00055, quando ele
+// exclui a conta) não casa por esse ramo: NULL = NULL não é verdadeiro, e o
+// aviso não sai (fail closed). O ramo é inalcançável desde o backfill da 00044.
 //
 // Sem filtro de suspensão, de propósito: a marca de abertura/fechamento
 // avisado já foi gravada antes daqui, e uma suspensão que comitasse entre as

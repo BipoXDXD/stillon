@@ -3,6 +3,7 @@ package tenancy
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -81,6 +82,13 @@ func (s *Service) Rename(ctx context.Context, actorID, projectID uuid.UUID, name
 		return ProjectSummary{}, err
 	}
 	return s.repo.Rename(ctx, actorID, projectID, nome)
+}
+
+// Delete exclui o projeto se nomeConfirmado, aparado, é o nome gravado; a
+// comparação é exata (caixa e acentos), porque o nome gravado já vem aparado
+// por ParseProjectName.
+func (s *Service) Delete(ctx context.Context, actorID, projectID uuid.UUID, nomeConfirmado string) error {
+	return s.repo.Delete(ctx, actorID, projectID, strings.TrimSpace(nomeConfirmado), s.clk.Now())
 }
 
 // ProposeTransfer propõe a titularidade do projeto a targetID.

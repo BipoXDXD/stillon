@@ -36,7 +36,7 @@ func TestGetHeartbeatFiltersProjectWithoutRLS(t *testing.T) {
 
 	_, err := q.GetHeartbeat(ctx, db.GetHeartbeatParams{ProjectID: pb, ID: hbA})
 	exigirNenhumaLinha(t, err, "GetHeartbeat")
-	if h := heartbeatDe(t, q, pa, hbA); h.ID != hbA || h.UserID != a {
+	if h := heartbeatDe(t, q, pa, hbA); h.ID != hbA || h.UserID == nil || *h.UserID != a {
 		t.Errorf("A leu o heartbeat %s do dono %s, queria %s de %s", h.ID, h.UserID, hbA, a)
 	}
 }
