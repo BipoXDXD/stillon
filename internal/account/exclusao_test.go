@@ -3,7 +3,9 @@ package account_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -568,6 +570,129 @@ func TestExcluirContaRelistaSobAsTravas(t *testing.T) {
 	}
 	if contaExiste(t, c.user) {
 		t.Error("a linha de users continua")
+	}
+}
+
+// esperarNaTravaDeMembros espera alguém ficar na fila da trava
+// stillon.members do projeto (true) ou a operação de fim terminar antes
+// (false). Diferente do EsperarBloqueados, diz em QUAL trava a espera está:
+// depois de soltar uma trava, a exclusão só conta como presa de novo quando
+// chega à próxima.
+func esperarNaTravaDeMembros(t *testing.T, c cenaDaExclusao, projeto uuid.UUID, fim <-chan error) bool {
+	t.Helper()
+	if cap(fim) == 0 {
+		t.Fatal("esperarNaTravaDeMembros precisa de um canal com buffer")
+	}
+	passo := time.NewTicker(20 * time.Millisecond)
+	defer passo.Stop()
+	for {
+		var n int
+		if err := testdb.Admin(t).QueryRow(c.ctx, `
+			SELECT count(*) FROM pg_locks
+			 WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1
+			   AND ((classid::bigint << 32) | objid::bigint)
+			       = hashtextextended('stillon.members:' || $1::uuid::text, 0)`, projeto).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			return true
+		}
+		if len(fim) > 0 {
+			return false
+		}
+		<-passo.C
+	}
+}
+
+// criarProjetoDaConta cria, pelo caminho normal, um projeto solo da conta da cena.
+func criarProjetoDaConta(t *testing.T, c cenaDaExclusao, nome string) uuid.UUID {
+	t.Helper()
+	id := uuid.Must(uuid.NewV7())
+	if _, err := pgstore.New(c.pool).Create(c.ctx, tenancy.NewProject{
+		ID: id, Name: nome, TitularID: c.user, Now: time.Now(),
+	}); err != nil {
+		t.Fatalf("criar %s com a exclusão esperando: %v", nome, err)
+	}
+	return id
+}
+
+// R11: o projeto que aparece só na relistagem não é apagado sem a sua trava
+// de membros; a exclusão recomeça e espera por ela.
+// Sabotagem: trocar o laço da relistagem por `_ = comTrava`.
+func TestExcluirContaRecomecaEEsperaAMembrosDoProjetoNovo(t *testing.T) {
+	c := montarExclusao(t)
+	soltarPadrao := segurarMembros(t, c.padrao)
+	exclusao := excluirAoFundo(c)
+	if !esperarNaTravaDeMembros(t, c, c.padrao, exclusao) {
+		t.Fatalf("a exclusão terminou sem esperar a trava do padrão: %v", <-exclusao)
+	}
+	nova := criarProjetoDaConta(t, c, "Nova")
+	soltarNova := segurarMembros(t, nova)
+	soltarPadrao()
+
+	if !esperarNaTravaDeMembros(t, c, nova, exclusao) {
+		t.Fatalf("a exclusão terminou sem a trava de membros de Nova: %v", <-exclusao)
+	}
+	if !contaExiste(t, c.user) {
+		t.Fatal("a conta sumiu com a trava de Nova ainda presa")
+	}
+	soltarNova()
+
+	if err := receber(t, exclusao, "a exclusão"); err != nil {
+		t.Fatalf("Excluir: %v", err)
+	}
+	if n := contar(t, `SELECT count(*) FROM projects WHERE id = ANY($1)`, []uuid.UUID{c.padrao, nova}); n != 0 {
+		t.Errorf("%d projetos sobraram, queria 0", n)
+	}
+	if contaExiste(t, c.user) {
+		t.Error("a linha de users continua")
+	}
+}
+
+// A relistagem que muda nas três tentativas encerra a exclusão com erro, sem
+// apagar nada nem mandar aviso. Cada tentativa espera na trava de membros do
+// projeto criado na anterior, e um projeto novo nasce enquanto ela espera.
+// Sabotagem: subir tentativasDaExclusao (3 → 100) ou tirar o return do teto.
+func TestExcluirContaDesisteDepoisDeTresRelistagensDiferentes(t *testing.T) {
+	c := montarExclusao(t)
+	soltar := segurarMembros(t, c.padrao)
+	exclusao := excluirAoFundo(c)
+	if !esperarNaTravaDeMembros(t, c, c.padrao, exclusao) {
+		t.Fatalf("a exclusão terminou sem esperar a trava do padrão: %v", <-exclusao)
+	}
+	projetos := []uuid.UUID{c.padrao}
+	for tentativa := 1; tentativa <= 3; tentativa++ {
+		// Por fora do Create: o teto de projetos da conta comum barraria o terceiro.
+		nova := testdb.NovoProjeto(t, c.user, fmt.Sprintf("Nova %d", tentativa))
+		projetos = append(projetos, nova)
+		soltarNova := segurarMembros(t, nova)
+		soltar()
+		soltar = soltarNova
+		if esperarNaTravaDeMembros(t, c, nova, exclusao) != (tentativa < 3) {
+			if tentativa < 3 {
+				t.Fatalf("tentativa %d: a exclusão terminou sem recomeçar: %v", tentativa, <-exclusao)
+			}
+			t.Fatal("a exclusão começou uma quarta tentativa")
+		}
+	}
+	soltar()
+
+	err := receber(t, exclusao, "a exclusão")
+	if err == nil || !strings.Contains(err.Error(), "3 vezes") {
+		t.Fatalf("err = %v, queria o erro das 3 tentativas", err)
+	}
+	var b account.ErroDeExclusaoBloqueada
+	if errors.As(err, &b) || errors.Is(err, account.ErrInvalidCredentials) {
+		t.Errorf("err = %v, queria um erro interno, não bloqueio nem credencial", err)
+	}
+	if !contaExiste(t, c.user) {
+		t.Error("a conta sumiu")
+	}
+	if n := contar(t, `SELECT count(*) FROM projects WHERE id = ANY($1)`, projetos); n != len(projetos) {
+		t.Errorf("%d de %d projetos ficaram", n, len(projetos))
+	}
+	if n := len(c.carta.avisos()); n != 0 {
+		t.Errorf("%d avisos enviados, queria 0", n)
 	}
 }
 
