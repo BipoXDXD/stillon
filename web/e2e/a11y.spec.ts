@@ -3,7 +3,17 @@ import type { Locator, Page } from '@playwright/test'
 import type { z } from 'zod'
 import type { Serie } from '../src/lib/api/schemas'
 import { alvo, incidente, me, pagina } from '../src/test/fixtures'
-import { agora, codigosNovos, hora, imitarApi, item, NO_PROJETO as P, SEGREDO_NOVO, TOKEN_DE_PING } from './api-imitada'
+import {
+  agora,
+  codigosNovos,
+  hora,
+  imitarApi,
+  item,
+  NO_PROJETO as P,
+  SEGREDO_NOVO,
+  TOKEN_DE_PING,
+  TOKENS_DE_CONVITE,
+} from './api-imitada'
 import { controlePositivo, expect, test } from './fixtures'
 
 // Todas as rotas do painel, com a API respondida pelo próprio teste
@@ -275,6 +285,46 @@ for (const tema of ['claro', 'escuro'] as const) {
       expect(r.violations.map((v) => `${rota}: ${v.id} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`)).toEqual([])
       await controlePositivo(page, rota)
     }
+  })
+}
+
+// O aceite do convite (PR 4.4b, D6-5 B): o cartão do login nos estados da
+// tela, nos dois temas. O último estado é o navegador sem sessionStorage (a
+// faixa de aviso) com o 429 por cima: o contraste dos dois no escuro.
+for (const tema of ['claro', 'escuro'] as const) {
+  test(`aceite do convite: axe e CSP nos estados da tela, tema ${tema}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: tema === 'escuro' ? 'dark' : 'light' })
+    await imitarApi(page)
+    const passar = async (estado: string) => {
+      const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
+      expect(r.violations.map((v) => `${estado}: ${v.id} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`)).toEqual([])
+      await controlePositivo(page, estado)
+    }
+    const abrir = async (token: string) => {
+      await page.goto(`/invite#token=${token}`)
+      await expect(page.getByRole('heading', { name: 'Aceitar convite', level: 1 })).toBeVisible()
+      expect(page.url()).not.toContain(token)
+    }
+    await abrir(TOKENS_DE_CONVITE.invalido)
+    await passar('aceite: pronto')
+    await page.getByRole('button', { name: 'Aceitar convite' }).click()
+    await expect(page.getByRole('heading', { name: 'Convite indisponível', level: 1 })).toBeVisible()
+    await passar('aceite: indisponível')
+    await abrir(TOKENS_DE_CONVITE.outraConta)
+    await page.getByRole('button', { name: 'Aceitar convite' }).click()
+    await expect(page.getByRole('heading', { name: 'Convite de outro e-mail', level: 1 })).toBeVisible()
+    await passar('aceite: outra conta')
+    // Sem storage: o setItem recusa, e o token fica só na memória da aba.
+    await page.addInitScript(() => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException('bloqueado', 'SecurityError')
+      }
+    })
+    await abrir(TOKENS_DE_CONVITE.noLimite)
+    await expect(page.getByText('Não recarregue esta página: o navegador não guardou o convite.')).toBeVisible()
+    await page.getByRole('button', { name: 'Aceitar convite' }).click()
+    await expect(page.getByRole('alert')).toHaveText('Muitas tentativas. Aguarde 2 minutos e tente de novo.')
+    await passar('aceite: 429 sem storage')
   })
 }
 
