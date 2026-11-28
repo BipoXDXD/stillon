@@ -26,6 +26,11 @@ func TestTodaFKParaUsersTemDestinoDecidido(t *testing.T) {
 		{"account_email_daily_by_user", "user_id", "c"},
 		{"account_tokens", "user_id", "c"},
 		{"audit_log", "user_id", "n"},
+		// 00057 (D.1 do Discord). O RESTRICT do vínculo é de propósito: o D.2
+		// (Task 7 do plano de 2026-10-05) recusa a exclusão com 409
+		// discord_link_active antes da prova. Até lá nenhum binário grava vínculo.
+		{"discord_links", "user_id", "r"},
+		{"discord_oauth_attempts", "user_id", "c"},
 		{"heartbeats", "user_id", "n"},
 		{"notif_channels", "user_id", "n"},
 		{"project_invitations", "accepted_by", "c"},
