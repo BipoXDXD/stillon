@@ -38,7 +38,8 @@ describe('seletor de projeto', () => {
     const r = await renderizarPainel(`/projects/${A}/incidents`, { antes: comDoisProjetos })
     const { menu } = await abrirComEnter(r, 'Projeto: Zeta')
     const opcoes = within(menu).getAllByRole('menuitemradio')
-    expect(opcoes.map((o) => o.textContent)).toEqual(['Padrão', 'Zeta', 'Alfa'])
+    // O nome é o do projeto; o papel, a descrição (escondida do nome).
+    expect(opcoes).toEqual(['Padrão', 'Zeta', 'Alfa'].map((n) => within(menu).getByRole('menuitemradio', { name: n })))
     expect(opcoes.map((o) => o.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false'])
     await waitFor(() => expect(within(menu).getByRole('menuitemradio', { name: 'Zeta' })).toHaveFocus())
     expect(within(menu).getByRole('menuitem', { name: 'Novo projeto' })).toBeInTheDocument()

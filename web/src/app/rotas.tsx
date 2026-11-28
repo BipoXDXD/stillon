@@ -7,6 +7,7 @@ import { PaginaRedefinirSenha } from '@/features/conta/PaginaRedefinirSenha'
 import { PaginaHeartbeat } from '@/features/heartbeats/PaginaHeartbeat'
 import { PaginaEditarHeartbeat, PaginaNovoHeartbeat } from '@/features/heartbeats/PaginasDoFormulario'
 import { PaginaIncidentes } from '@/features/incidentes/PaginaIncidentes'
+import { PaginaMembros } from '@/features/membros/PaginaMembros'
 import { PaginaPrivacidade } from '@/features/legal/PaginaPrivacidade'
 import { PaginaTermos } from '@/features/legal/PaginaTermos'
 import { PaginaLogin } from '@/features/login/PaginaLogin'
@@ -59,6 +60,7 @@ export const rotas: RouteObject[] = [
               { path: 'incidents', Component: PaginaIncidentes },
               { path: 'channels', Component: PaginaCanais },
               { path: 'status-pages', Component: PaginaStatusPage },
+              { path: 'members', Component: PaginaMembros },
               {
                 // O chunk que falha fica dentro do Layout. O boundary vem numa
                 // rota acima da lazy: nela mesma, a rota ainda sem módulo faria

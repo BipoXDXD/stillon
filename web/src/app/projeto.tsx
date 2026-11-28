@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, type ReactN
 import { Outlet, useMatch, useParams } from 'react-router'
 import { EstadoDaConsulta } from '@/components/EstadoDaConsulta'
 import { intervaloMinimoDo } from '@/features/alvos/esquema'
+import { PedidoDeTransferencia } from '@/features/membros/PedidoDeTransferencia'
 import type { ApiDoProjeto } from '@/lib/api/cliente'
 import { useProjetos } from '@/lib/api/consultas'
 import type { Papel, Projeto } from '@/lib/api/schemas'
@@ -41,11 +42,13 @@ export function ProvedorDoProjeto() {
 
 // A key no Outlet: trocar de /projects/A/… para /projects/B/… remonta as
 // telas. Sem ela o React reaproveita a tela de A, com o estado local (um campo
-// digitado, um diálogo aberto) e o que estava em voo.
+// digitado, um diálogo aberto) e o que estava em voo. A faixa da proposta de
+// titularidade (D6-6) vem antes, em toda tela do projeto.
 function ComProjeto({ projeto }: { projeto: Projeto }) {
   useEffect(() => lembrarProjeto(projeto.id), [projeto.id])
   return (
     <NoProjeto projeto={projeto}>
+      <PedidoDeTransferencia key={`pedido-${projeto.id}`} />
       <Outlet key={projeto.id} />
     </NoProjeto>
   )
@@ -110,7 +113,7 @@ export function useRotaDoProjeto(): (rota: `/${string}`) => string {
 // nela. O resto (o painel, o detalhe, o cadastro e a edição de um monitor, e
 // as telas da conta) vai ao painel do outro projeto: o monitor de um projeto
 // não existe no outro.
-const SECOES = ['/incidents', '/channels', '/status-pages']
+const SECOES = ['/incidents', '/channels', '/status-pages', '/members']
 
 export function caminhoNoProjeto(caminhoAtual: string, id: string): string {
   const caminho = caminhoAtual.match(/^\/projects\/[^/]+(\/.*)?$/)?.[1] ?? ''

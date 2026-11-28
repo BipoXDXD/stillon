@@ -1155,7 +1155,7 @@ export function criarApiFalsa() {
     ),
     rota('get', '/me', () =>
       HttpResponse.json({
-        id: 'u1',
+        id: USUARIO,
         email: EMAIL,
         totp_enabled: st.totpLigado,
         email_verified: st.emailConfirmado,

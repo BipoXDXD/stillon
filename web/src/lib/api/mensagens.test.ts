@@ -110,7 +110,7 @@ describe('os códigos de erro do servidor', () => {
 
   it.each([
     ['role', 'invalid', 'Escolha um papel.'],
-    ['user_id', 'invalid', 'Escolha um dono do projeto.'],
+    ['user_id', 'invalid', 'Escolha um Administrador do projeto.'],
   ])('o campo %s com %s vira texto próprio', (campo, motivo, texto) => {
     expect(mensagemDoCampo(campo, motivo)).toBe(texto)
   })

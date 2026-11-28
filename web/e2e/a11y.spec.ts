@@ -28,6 +28,7 @@ const ROTAS: [string, string][] = [
   [`${P}/incidents`, 'Incidentes'],
   [`${P}/channels`, 'Canais de notificação'],
   [`${P}/status-pages`, 'Status page'],
+  [`${P}/members`, 'Equipe e projeto'],
   ['/settings', 'Configurações'],
 ]
 
