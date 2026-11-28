@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/BipoXDXD/stillon/internal/storage/testdb"
+	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
 // Ações sobre uma tarefa que já existe: duplicar e limpar o log.
@@ -165,25 +166,27 @@ func TestCloneResponseHasExactKeys(t *testing.T) {
 	}
 }
 
-// Com 99 tarefas a cópia é a centésima; com 100 é recusada e nada é gravado.
+// Titular grátis: com 19 tarefas a cópia é a 20ª; com 20 é recusada e nada é
+// gravado.
 func TestCloneCountsTowardsTheLimit(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
+	teto := tenancy.LimitesDe(false).Heartbeats
 	original, _ := criarHB(t, a, dono, corpoDePeriodo)
-	encherHeartbeats(t, a, 98)
+	encherHeartbeats(t, a, teto-2)
 
 	if status, corpo := clonar(t, a, dono, original, nil); status != http.StatusCreated {
-		t.Fatalf("a centésima: %d %s", status, corpo)
+		t.Fatalf("a %dª: %d %s", teto, status, corpo)
 	}
-	if n := contarHeartbeats(t, a); n != 100 {
-		t.Fatalf("%d tarefas, queria 100", n)
+	if n := contarHeartbeats(t, a); n != teto {
+		t.Fatalf("%d tarefas, queria %d", n, teto)
 	}
 	status, corpo := clonar(t, a, dono, original, nil)
 	if status != http.StatusConflict || !strings.Contains(corpo, `"heartbeat_limit_reached"`) {
 		t.Errorf("acima do teto: %d %s", status, corpo)
 	}
-	if n := contarHeartbeats(t, a); n != 100 {
-		t.Errorf("%d tarefas depois da recusa, queria 100", n)
+	if n := contarHeartbeats(t, a); n != teto {
+		t.Errorf("%d tarefas depois da recusa, queria %d", n, teto)
 	}
 }
 

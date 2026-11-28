@@ -239,3 +239,10 @@ SELECT cota_alvos_do_titular(sqlc.arg(project_id)::uuid)::bigint;
 -- name: ListTitularContentRuleTargetURLs :many
 SELECT r.id::uuid AS id, r.url::text AS url
   FROM cota_urls_com_regra_do_titular(sqlc.arg(project_id)::uuid) AS r;
+
+-- O aceite da transferência sobe ao mínimo do receptor os alvos do projeto
+-- (a mesma regra da 00056). Roda no InProjectTx do receptor, sob a trava de
+-- alvos dele.
+-- name: RaiseTargetIntervalsToMinimum :execrows
+UPDATE targets SET interval_sec = sqlc.arg(minimo)::int
+ WHERE project_id = sqlc.arg(project_id)::uuid AND interval_sec < sqlc.arg(minimo)::int;

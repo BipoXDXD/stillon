@@ -20,7 +20,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/storage"
 	"github.com/BipoXDXD/stillon/internal/storage/db"
 	"github.com/BipoXDXD/stillon/internal/storage/testdb"
-	"github.com/BipoXDXD/stillon/internal/targets"
+	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
 func tokenDe(t *testing.T, a *api, userID uuid.UUID) string {
@@ -823,7 +823,7 @@ func TestPerUserRateLimit(t *testing.T) {
 	}
 }
 
-// O 101º alvo é 409 target_limit_reached; o painel mapeia o código no formulário.
+// O 21º alvo do titular grátis é 409 target_limit_reached; o painel mapeia o código no formulário.
 func TestTargetLimitIs409(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
@@ -837,7 +837,7 @@ func TestTargetLimitIs409(t *testing.T) {
 	projeto := testdb.EscopoDoProjetoPadrao(t, tx, a.userID)
 	if _, err := tx.Exec(ctx, `INSERT INTO targets (id, user_id, project_id, name, url, method, interval_sec, timeout_ms, expected_status, next_run_at)
 		SELECT gen_random_uuid(), $1, $3, 'alvo ' || i, 'https://exemplo.com/' || i, 'GET', 60, 10000, 200, now()
-		  FROM generate_series(1, $2::int) i`, a.userID, targets.MaxTargetsPerUser, projeto); err != nil {
+		  FROM generate_series(1, $2::int) i`, a.userID, tenancy.LimitesDe(false).Alvos, projeto); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -849,15 +849,15 @@ func TestTargetLimitIs409(t *testing.T) {
 	if resp.StatusCode != http.StatusConflict || decodeEnvelope(t, resp).Error.Code != "target_limit_reached" {
 		t.Errorf("status %d, queria 409 target_limit_reached", resp.StatusCode)
 	}
-	// O 409 não basta: a recusa não pode ter gravado o 101º. A contagem é por
+	// O 409 não basta: a recusa não pode ter gravado o 21º. A contagem é por
 	// fora da RLS.
 	var n int64
 	if err := testdb.Admin(t).QueryRow(ctx,
 		`SELECT count(*) FROM targets WHERE user_id = $1`, a.userID).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if n != targets.MaxTargetsPerUser {
-		t.Errorf("%d alvos depois da recusa, queria %d", n, targets.MaxTargetsPerUser)
+	if n != tenancy.LimitesDe(false).Alvos {
+		t.Errorf("%d alvos depois da recusa, queria %d", n, tenancy.LimitesDe(false).Alvos)
 	}
 }
 

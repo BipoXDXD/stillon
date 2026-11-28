@@ -8,16 +8,15 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/BipoXDXD/stillon/internal/heartbeat"
-	"github.com/BipoXDXD/stillon/internal/notify"
 	"github.com/BipoXDXD/stillon/internal/storage/testdb"
 	"github.com/BipoXDXD/stillon/internal/targets"
+	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
-// As cotas são do titular, somando os projetos dele (spec §Cotas): com A, o
-// Projeto padrão, cheio, o POST no projeto B do mesmo titular dá 409, e B
-// continua vazio. O de canais (e-mail) prova também a pré-conferência: ela já
-// conta A, e o e-mail de verificação nem sai.
+// As cotas de alvos e heartbeats são do titular, somando os projetos dele
+// (spec §Cotas): com A, o Projeto padrão, cheio, o POST no projeto B do mesmo
+// titular dá 409, e B continua vazio. Canais contam por projeto
+// (TestChannelQuotaIsPerProject).
 func TestQuotaCountsSeeEveryProjectOfTheUser(t *testing.T) {
 	comRegra := maps.Clone(alvoValido)
 	comRegra["url"] = "https://example.com/z"
@@ -34,18 +33,13 @@ func TestQuotaCountsSeeEveryProjectOfTheUser(t *testing.T) {
 			INSERT INTO targets (id, user_id, project_id, name, url, method, interval_sec, timeout_ms,
 			                     expected_status, next_run_at)
 			SELECT gen_random_uuid(), $1, $2, 'alvo ' || i, 'https://exemplo.com/' || i, 'GET', 60, 10000, 200, now()
-			  FROM generate_series(1, $3::int) i`, targets.MaxTargetsPerUser},
+			  FROM generate_series(1, $3::int) i`, tenancy.LimitesDe(false).Alvos},
 		{"heartbeats", "heartbeats", "heartbeats", "heartbeat_limit_reached", corpoDePeriodo, `
 			INSERT INTO heartbeats (id, user_id, project_id, name, ping_token_hash, period_sec, grace_sec,
 			                        enabled, created_at, deadline_at, description, ping_resumes)
 			SELECT gen_random_uuid(), $1, $2, 'hb ' || i, sha256(convert_to(gen_random_uuid()::text, 'UTF8')),
 			       3600, 300, true, now(), now() + interval '1 hour', '', false
-			  FROM generate_series(1, $3::int) i`, heartbeat.MaxPerUser},
-		{"canais", "channels", "notif_channels", "channel_limit_reached",
-			map[string]string{"kind": "email", "email": "pessoa@exemplo.com"}, `
-			INSERT INTO notif_channels (id, user_id, project_id, kind, config_enc, verified_at, created_at)
-			SELECT gen_random_uuid(), $1, $2, 'discord', '\x01', now(), now()
-			  FROM generate_series(1, $3::int) i`, notify.MaxChannels},
+			  FROM generate_series(1, $3::int) i`, tenancy.LimitesDe(false).Heartbeats},
 		{"regras_por_host", "targets", "targets", "content_rule_host_limit_reached", comRegra, `
 			INSERT INTO targets (id, user_id, project_id, name, url, method, interval_sec, timeout_ms,
 			                     expected_status, next_run_at, content_mode, content_value)
@@ -73,13 +67,6 @@ func TestQuotaCountsSeeEveryProjectOfTheUser(t *testing.T) {
 			}
 			if n := contarNoProjetoComoAdmin(t, c.tabela, projetoB); n != 0 {
 				t.Errorf("a recusa deixou %d linha(s) de %s em B", n, c.tabela)
-			}
-			a.email.mu.Lock()
-			enviados := len(a.email.links)
-			a.email.mu.Unlock()
-			if enviados != 0 {
-				t.Errorf("com A no teto de canais, %d e-mail(s) de verificação saíram; a pré-conferência "+
-					"tem de contar os projetos do titular", enviados)
 			}
 		})
 	}

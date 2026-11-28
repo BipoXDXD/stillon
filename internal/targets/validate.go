@@ -12,6 +12,7 @@ import (
 
 	"github.com/BipoXDXD/stillon/internal/prober/safedial"
 	"github.com/BipoXDXD/stillon/internal/rotulo"
+	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
 // Motivos de validação. Vocabulário fechado: a camada HTTP os repassa ao
@@ -172,6 +173,16 @@ func motivoDoIntervalo(sec int32) string {
 		return ReasonOutOfRange
 	}
 	return ""
+}
+
+// conferirIntervaloDoPlano recusa o intervalo abaixo do mínimo do plano do
+// titular, com o motivo e o formato de validate. Roda na transação, depois
+// de validate, porque o plano só se lê lá.
+func conferirIntervaloDoPlano(sec int32, l tenancy.Limites) *ValidationError {
+	if sec >= l.IntervaloMinimoSec {
+		return nil
+	}
+	return &ValidationError{Fields: []FieldError{{Field: "interval_sec", Reason: ReasonOutOfRange}}}
 }
 
 func motivoDoTimeout(timeoutMS, intervalSec int32) string {

@@ -68,7 +68,8 @@ func TestCreateAppliesDefaultsAndHidesHeaderValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if alvo.Method != "GET" || alvo.IntervalSec != 60 || alvo.TimeoutMS != 10000 || alvo.ExpectedStatus != 200 {
+	// O intervalo padrão é o do plano do titular: 300 s no grátis.
+	if alvo.Method != "GET" || alvo.IntervalSec != 300 || alvo.TimeoutMS != 10000 || alvo.ExpectedStatus != 200 {
 		t.Errorf("padrões não aplicados: %+v", alvo)
 	}
 	if len(alvo.HeaderNames) != 1 || alvo.HeaderNames[0] != "Authorization" {
@@ -196,6 +197,7 @@ func TestUpdateValidatesTheResultingTarget(t *testing.T) {
 	a := novoAmbiente(t)
 	ctx := context.Background()
 	dono := a.usuario(t)
+	testdb.Operador(t, dono) // intervalos abaixo do mínimo do plano grátis
 	in := entrada()
 	in.TimeoutMS = 29000
 	in.IntervalSec = 60
@@ -536,7 +538,7 @@ func TestUpdateOfURLOrMethodResetsTheHysteresis(t *testing.T) {
 	desde := a.clk.Now().Add(-2 * time.Minute)
 	ultimo := a.clk.Now().Add(-time.Minute)
 
-	nome, intervalo, status := "Outro nome", int32(120), int32(204)
+	nome, intervalo, status := "Outro nome", int32(600), int32(204)
 	for _, p := range []targets.Patch{{Name: &nome}, {IntervalSec: &intervalo}, {ExpectedStatus: &status}} {
 		a.saude(t, alvo.ID, desde, ultimo)
 		if _, err := a.svc.Update(ctx, targets.EscopoDe(t, a.pool, dono), alvo.ID, p); err != nil {
