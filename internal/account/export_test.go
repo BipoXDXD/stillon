@@ -14,3 +14,10 @@ func (s *Service) SetPasswordHasher(fn func(context.Context, string) (string, er
 func (s *Service) SetPasswordVerifier(fn func(ctx context.Context, encoded, plain string) (ok, needsRehash bool, err error)) {
 	s.verifyPassword = fn
 }
+
+// SetAntesDaTransacao roda fn depois das provas de Excluir e antes da
+// transação: é onde o teste troca o hash (CAS), revoga a família ou monta a
+// corrida do projeto novo.
+func (e *Exclusao) SetAntesDaTransacao(fn func()) {
+	e.antesDaTransacao = fn
+}
