@@ -460,7 +460,7 @@ func TestComposeProdDiscordVaziaPorPadrao(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, nome := range variaveisDiscord {
+	for _, nome := range discordNomes {
 		linha := regexp.MustCompile(`(?m)^      ` + nome + `: \$\{` + nome + `:-\}$`)
 		if !linha.MatchString(app) {
 			t.Errorf("compose.prod.yaml: o environment do app não tem %s: ${%s:-}", nome, nome)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -789,11 +790,6 @@ var discordCanarios = map[string]string{
 	"DISCORD_INVITE_URL":          "https://discord.gg/canario666",
 }
 
-var variaveisDiscord = []string{
-	"DISCORD_OAUTH_CLIENT_ID", "DISCORD_OAUTH_CLIENT_SECRET", "DISCORD_BOT_TOKEN",
-	"DISCORD_GUILD_ID", "DISCORD_VERIFIED_ROLE_ID", "DISCORD_INVITE_URL",
-}
-
 func envComDiscord(publicBaseURL string) map[string]string {
 	env := validEnv()
 	env["PUBLIC_BASE_URL"] = publicBaseURL
@@ -806,10 +802,15 @@ func envComDiscord(publicBaseURL string) map[string]string {
 // Todo subconjunto de uma a cinco das seis variáveis derruba o boot. Nenhuma
 // desliga a função; as seis a ligam.
 func TestConfigDiscordParcialSemValoresNoErro(t *testing.T) {
-	for mascara := 0; mascara < 1<<len(variaveisDiscord); mascara++ {
+	for nome := range discordCanarios {
+		if !slices.Contains(discordNomes[:], nome) {
+			t.Fatalf("discordNomes não tem %s", nome)
+		}
+	}
+	for mascara := 0; mascara < 1<<len(discordNomes); mascara++ {
 		env := validEnv()
 		var definidas []string
-		for i, nome := range variaveisDiscord {
+		for i, nome := range discordNomes {
 			if mascara&(1<<i) != 0 {
 				env[nome] = discordCanarios[nome]
 				definidas = append(definidas, nome)
@@ -818,7 +819,7 @@ func TestConfigDiscordParcialSemValoresNoErro(t *testing.T) {
 		t.Run(strings.Join(definidas, "+"), func(t *testing.T) {
 			cfg, err := Load(getenvFrom(env))
 			switch len(definidas) {
-			case 0, len(variaveisDiscord):
+			case 0, len(discordNomes):
 				if err != nil {
 					t.Fatalf("recusado: %v", err)
 				}
@@ -830,7 +831,7 @@ func TestConfigDiscordParcialSemValoresNoErro(t *testing.T) {
 			if err == nil {
 				t.Fatal("aceito com configuração parcial")
 			}
-			for _, nome := range variaveisDiscord {
+			for _, nome := range discordNomes {
 				if !strings.Contains(err.Error(), nome) {
 					t.Errorf("erro não nomeia %s: %v", nome, err)
 				}
@@ -876,6 +877,13 @@ func TestConfigDiscordLoopbackRecusaHTTPSEHostRemoto(t *testing.T) {
 			}
 		})
 	}
+	t.Run("https com a função desligada", func(t *testing.T) {
+		env := validEnv()
+		env["DISCORD_ALLOW_INSECURE_LOOPBACK"] = "true"
+		if _, err := Load(getenvFrom(env)); err == nil || !strings.Contains(err.Error(), "DISCORD_ALLOW_INSECURE_LOOPBACK") {
+			t.Fatalf("aceito (err = %v)", err)
+		}
+	})
 	t.Run("valor que não é booleano", func(t *testing.T) {
 		env := envComDiscord("http://localhost:8080")
 		env["DISCORD_ALLOW_INSECURE_LOOPBACK"] = "sim"
