@@ -203,7 +203,7 @@ func TestNotificacaoLegadaSemProjetoPassaPeloCriador(t *testing.T) {
 	}
 }
 
-// R1 do plano do PR 7, resolvido na 00054: o recurso cujo criador excluiu a
+// R1 do plano do PR 7, resolvido na 00055: o recurso cujo criador excluiu a
 // conta continua avisando. "Recurso escondido" passou a ser "nenhum alvo ou
 // heartbeat casou", e não user_id NULL.
 func TestNotificacaoComCriadorApagadoPassa(t *testing.T) {

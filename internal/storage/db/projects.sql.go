@@ -115,7 +115,7 @@ const deleteProject = `-- name: DeleteProject :execrows
 DELETE FROM projects WHERE id = $1
 `
 
-// projects_do_projeto_delete (00054) só alcança o projeto do escopo; os
+// projects_do_projeto_delete (00055) só alcança o projeto do escopo; os
 // recursos, vínculos e convites saem pela cascata das FKs.
 func (q *Queries) DeleteProject(ctx context.Context, projectID uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteProject, projectID)

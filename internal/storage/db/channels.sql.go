@@ -78,7 +78,7 @@ type DisableEmailChannelsCreatedByParams struct {
 // Membro removido (ou que sai) do projeto: os canais de e-mail que ele criou
 // ali param de avisar, porque o endereço é dele (decisão 5 do 2b). Os de
 // outros tipos e os de outros projetos ficam como estão. O ::uuid mantém o
-// parâmetro uuid.UUID com a coluna anulável (00054); NULL nunca casa.
+// parâmetro uuid.UUID com a coluna anulável (00055); NULL nunca casa.
 func (q *Queries) DisableEmailChannelsCreatedBy(ctx context.Context, arg DisableEmailChannelsCreatedByParams) (int64, error) {
 	result, err := q.db.Exec(ctx, disableEmailChannelsCreatedBy, arg.ProjectID, arg.UserID)
 	if err != nil {

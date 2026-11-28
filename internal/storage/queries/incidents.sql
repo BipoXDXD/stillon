@@ -43,7 +43,7 @@ UPDATE incidents SET close_notified_at = sqlc.arg(now)::timestamptz
 -- Fan-out (spec §8): canais habilitados E verificados do PROJETO do recurso
 -- do incidente. Fallback legado (sai no PR 7, com o NOT NULL): recurso ou
 -- canal sem project_id casa por user_id, a regra antiga.
--- Recurso ou canal sem criador (user_id NULL desde a 00054, quando ele
+-- Recurso ou canal sem criador (user_id NULL desde a 00055, quando ele
 -- exclui a conta) não casa por esse ramo: NULL = NULL não é verdadeiro, e o
 -- aviso não sai (fail closed). O ramo é inalcançável desde o backfill da 00044.
 --

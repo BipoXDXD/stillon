@@ -216,7 +216,7 @@ func TestProjectIDIsImmutableOnceSet(t *testing.T) {
 	})
 }
 
-// Apagar a conta titular direto é recusado (RESTRICT da 00054); apagar antes
+// Apagar a conta titular direto é recusado (RESTRICT da 00055); apagar antes
 // os projetos dela, como faz testdb.ApagarUsuario, leva os recursos pela
 // cascata do project_id. O user_id do alvo passou a SET NULL e não leva nada:
 // por isso o alvo é procurado pelo id.

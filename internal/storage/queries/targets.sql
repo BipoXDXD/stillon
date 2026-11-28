@@ -6,7 +6,7 @@
 
 -- user_id é quem criou o alvo; project_id, o projeto em que ele vive,
 -- obrigatório: todo chamador grava no escopo de projeto. A coluna user_id é
--- anulável desde a 00054 (fica NULL quando o criador exclui a conta), mas a
+-- anulável desde a 00055 (fica NULL quando o criador exclui a conta), mas a
 -- aplicação nunca grava NULL: o ::uuid mantém o parâmetro uuid.UUID.
 -- name: InsertTarget :exec
 INSERT INTO targets (id, user_id, name, url, method, interval_sec, timeout_ms,
