@@ -70,6 +70,12 @@ SELECT id, discord_id, user_id, display_name, guild_id, role_id, desired, observ
        next_attempt_at, last_failure, paused_at, attempts, created_at, updated_at
   FROM discord_links WHERE user_id = sqlc.arg(user_id);
 
+-- A exportação da conta (escopo do dono): só o que é dado pessoal dela. O
+-- servidor, o cargo, a falha e o contador ficam de fora.
+-- name: DiscordLinkForExport :one
+SELECT discord_id, display_name, desired, confirmed_at, created_at
+  FROM discord_links WHERE user_id = sqlc.arg(user_id);
+
 -- Verificar participação (escopo do dono). Só agenda o que não tem trabalho:
 -- uma linha sem prazo e sem pausa vai para agora; uma pausada só retoma
 -- depois de 15 min da pausa e do prazo guardado, com orçamento novo. Trabalho

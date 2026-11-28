@@ -384,6 +384,34 @@ func (q *Queries) DiscordLinkDue(ctx context.Context, arg DiscordLinkDueParams) 
 	return items, nil
 }
 
+const discordLinkForExport = `-- name: DiscordLinkForExport :one
+SELECT discord_id, display_name, desired, confirmed_at, created_at
+  FROM discord_links WHERE user_id = $1
+`
+
+type DiscordLinkForExportRow struct {
+	DiscordID   string
+	DisplayName string
+	Desired     string
+	ConfirmedAt *time.Time
+	CreatedAt   time.Time
+}
+
+// A exportação da conta (escopo do dono): só o que é dado pessoal dela. O
+// servidor, o cargo, a falha e o contador ficam de fora.
+func (q *Queries) DiscordLinkForExport(ctx context.Context, userID uuid.UUID) (DiscordLinkForExportRow, error) {
+	row := q.db.QueryRow(ctx, discordLinkForExport, userID)
+	var i DiscordLinkForExportRow
+	err := row.Scan(
+		&i.DiscordID,
+		&i.DisplayName,
+		&i.Desired,
+		&i.ConfirmedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const discordLinkInsert = `-- name: DiscordLinkInsert :execrows
 INSERT INTO discord_links (id, discord_id, user_id, display_name, guild_id, role_id, desired, next_attempt_at,
                            created_at, updated_at)

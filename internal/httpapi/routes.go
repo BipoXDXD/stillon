@@ -212,7 +212,7 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	ph := NewProjectHandlers(d.Projects)
 	mh := NewMemberHandlers(d.Projects)
 	cvh := NewInvitationHandlers(d.Invitations)
-	xh := NewExclusaoHandlers(d.Exclusao, secureCookie, provas)
+	xh := NewExclusaoHandlers(d.Exclusao, d.Discord, secureCookie, provas)
 	dh := NewDiscordHandlers(d.Discord, proxiesDe(cfg), secureCookie)
 	exh := NewExportacaoHandlers(d.Exportacao, d.Clock, proxiesDe(cfg), cfg.IPHashKey)
 	cad := NewCadastroHandlers(d.Cadastro, d.Recuperacao, d.Turnstile, d.CadastroPublico, proxiesDe(cfg), cfg.IPHashKey, d.Clock)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/BipoXDXD/stillon/internal/auth"
 	"github.com/BipoXDXD/stillon/internal/crypto"
@@ -20,6 +21,11 @@ import (
 // ErrContaDoOperador: a conta do operador (is_operator) não se exclui pela
 // API. Sem ela, ninguém administra a instância pelo CLI.
 var ErrContaDoOperador = errors.New("account: a conta do operador não se exclui pela API")
+
+// ErrVinculoDiscordAtivo: a conta tem vínculo Discord (vivo ou com a remoção
+// do cargo pendente). A FK RESTRICT de discord_links segura a exclusão até o
+// worker tirar o cargo e apagar a linha.
+var ErrVinculoDiscordAtivo = errors.New("account: a conta tem vínculo Discord; desvincule e aguarde a remoção do cargo")
 
 // errRefazerExclusao: a lista de projetos mudou entre a primeira listagem e a
 // trava de projetos da pessoa (um projeto novo, um aceite de transferência).
@@ -122,7 +128,9 @@ func (e *Exclusao) Previa(ctx context.Context, userID uuid.UUID) (PreviaDaExclus
 //  5. o aviso por e-mail, depois do commit.
 //
 // Devolve ErrSessionGone, ErrInvalidCredentials, ErroDeExclusaoBloqueada,
-// ErrContaDoOperador ou auth.ErrArgon2Busy; o resto é erro interno.
+// ErrContaDoOperador, ErrVinculoDiscordAtivo ou auth.ErrArgon2Busy; o resto é
+// erro interno. O vínculo Discord não entra na prévia: o handler pergunta
+// antes das provas (LinkService.HasLink), e a FK cobre a corrida.
 func (e *Exclusao) Excluir(ctx context.Context, userID, familyID uuid.UUID, senha, codigo string) error {
 	s := e.contas
 	if s.totp == nil {
@@ -276,6 +284,10 @@ func (e *Exclusao) apagar(ctx context.Context, userID, familyID uuid.UUID, hashV
 		}
 
 		n, err := q.DeleteUserAccount(ctx, db.DeleteUserAccountParams{ID: userID, PasswordHash: hashVerificado})
+		if vinculoDiscordSegura(err) {
+			// O vínculo nasceu depois da pré-checagem do handler (HasLink).
+			return ErrVinculoDiscordAtivo
+		}
 		if err != nil {
 			// RESTRICT de projects_titular_id_fkey aqui é defeito: sobrou
 			// projeto dela depois das travas e da relistagem.
@@ -291,6 +303,18 @@ func (e *Exclusao) apagar(ctx context.Context, userID, familyID uuid.UUID, hashV
 		return "", err
 	}
 	return email, nil
+}
+
+// fkDoVinculoDiscord é a FK RESTRICT de discord_links para users. O nome é
+// contrato da migration 00057.
+const fkDoVinculoDiscord = "discord_links_user_id_fkey"
+
+// vinculoDiscordSegura diz se err é a FK do vínculo Discord recusando o
+// DELETE da conta: 23503 até o PG17, 23001 (restrict_violation) no PG18.
+func vinculoDiscordSegura(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "23503" || pgErr.Code == "23001") &&
+		pgErr.ConstraintName == fkDoVinculoDiscord
 }
 
 // operadorDaConta lê is_operator; usuário que não existe mais é ErrSessionGone.
