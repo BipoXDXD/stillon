@@ -73,10 +73,13 @@ SELECT id, discord_id, user_id, display_name, guild_id, role_id, desired, observ
 -- Verificar participação (escopo do dono). Só agenda o que não tem trabalho:
 -- uma linha sem prazo e sem pausa vai para agora; uma pausada só retoma
 -- depois de 15 min da pausa e do prazo guardado, com orçamento novo. Trabalho
--- ativo não muda: o clique não antecipa backoff nem Retry-After.
+-- ativo não muda: o clique não antecipa backoff nem Retry-After. Ao agendar,
+-- o observado de quem quer o cargo volta a unknown (role_pending): a resposta
+-- do clique não anuncia o cargo antes da próxima leitura.
 -- name: DiscordLinkCheck :execrows
 UPDATE discord_links
    SET next_attempt_at = sqlc.arg(now)::timestamptz,
+       observed = CASE WHEN desired = 'present' THEN 'unknown' ELSE observed END,
        attempts = CASE WHEN paused_at IS NULL THEN attempts ELSE 0 END,
        paused_at = NULL,
        updated_at = sqlc.arg(now)::timestamptz

@@ -104,3 +104,9 @@ var (
 	// ErrUnavailable: a vinculação está desligada na configuração.
 	ErrUnavailable = errors.New("discordlink: vinculação desligada")
 )
+
+// Pending diz se há trabalho do worker agendado: o cargo a conferir ou a
+// remoção a concluir. A API responde 202 nesses casos.
+func (s Status) Pending() bool {
+	return s.State == StateRolePending || s.State == StateRemovalPending
+}

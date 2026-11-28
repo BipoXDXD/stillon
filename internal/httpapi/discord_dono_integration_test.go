@@ -81,26 +81,35 @@ func TestDiscordDeOutroUsuarioNaoEhVisivelNemAlteravel(t *testing.T) {
 	}
 }
 
-// Ligada, a reconferência devolve o estado sem antecipar nada, e o DELETE
-// passa o vínculo a removal_pending.
+// Check e DELETE dão 202 com o estado pendente quando há trabalho agendado,
+// sem anunciar efeito externo concluído; sem trabalho, 200.
 func TestCheckEDesvinculoPelaRota(t *testing.T) {
 	a, _ := apiComDiscord(t)
-	vincularPorFora(t, a, a.userID, "500000000000000008", "Fulano")
 	token := tokenDe(t, a, a.userID)
 
+	// Sem vínculo não há trabalho: 200 com unlinked.
 	resp := pedidoCru(t, a, http.MethodPost, "/api/v1/me/discord/check", token, nil, nil)
 	corpo := corpoDe(t, resp)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("check: %d %s", resp.StatusCode, corpo)
+	if resp.StatusCode != http.StatusOK || estadoDoCorpo(t, corpo)["state"] != "unlinked" {
+		t.Errorf("check sem vínculo: %d %s, queria 200 unlinked", resp.StatusCode, corpo)
 	}
-	if m := estadoDoCorpo(t, corpo); m["state"] != "confirmed" || m["retry_at"] != nil {
-		t.Errorf("check: %s, queria confirmed sem retry_at", corpo)
+
+	vincularPorFora(t, a, a.userID, "500000000000000008", "Fulano")
+	esperarVagaNoBaldeDoDiscord(a)
+	// O check agenda a reconferência: 202, e o corpo já não anuncia o cargo.
+	resp = pedidoCru(t, a, http.MethodPost, "/api/v1/me/discord/check", token, nil, nil)
+	corpo = corpoDe(t, resp)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Errorf("check: %d %s, queria 202", resp.StatusCode, corpo)
+	}
+	if m := estadoDoCorpo(t, corpo); m["state"] != "role_pending" || m["retry_at"] != nil {
+		t.Errorf("check: %s, queria role_pending sem retry_at", corpo)
 	}
 
 	resp = pedidoCru(t, a, http.MethodDelete, "/api/v1/me/discord", token, nil, nil)
 	corpo = corpoDe(t, resp)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("DELETE: %d %s", resp.StatusCode, corpo)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Errorf("DELETE: %d %s, queria 202", resp.StatusCode, corpo)
 	}
 	if st := estadoDoCorpo(t, corpo)["state"]; st != "removal_pending" {
 		t.Errorf("DELETE: state %v, queria removal_pending", st)

@@ -154,13 +154,15 @@ func (s *LinkService) Complete(ctx context.Context, c Callback) error {
 
 // Check é Verificar participação: agenda a reconferência quando o vínculo
 // não tem trabalho ativo, ou retoma o pausado depois de 15 min da pausa e do
-// prazo guardado. Trabalho ativo não muda, e sem vínculo nada acontece. A
-// leitura do membro é do worker; Check devolve o estado atual.
+// prazo guardado; ao agendar, o cargo volta a "a conferir" (role_pending),
+// para a resposta não anunciar o cargo antes da leitura. Trabalho ativo não
+// muda, e sem vínculo nada acontece. A leitura do membro é do worker; Check
+// devolve o estado atual.
 func (s *LinkService) Check(ctx context.Context, p Principal) (Status, error) {
 	if !s.opts.Enabled {
 		return Status{}, ErrUnavailable
 	}
-	if err := s.store.verificar(ctx, p.UserID, s.clk.Now()); err != nil {
+	if err := s.store.verificar(ctx, p, s.clk.Now()); err != nil {
 		return Status{}, err
 	}
 	return s.Get(ctx, p)
@@ -173,7 +175,7 @@ func (s *LinkService) Unlink(ctx context.Context, p Principal) (Status, error) {
 	if !s.opts.Enabled {
 		return Status{}, ErrUnavailable
 	}
-	if err := s.store.desvincular(ctx, p.UserID, crypto.HashIP(s.ipKey, p.Meta.IP), s.clk.Now()); err != nil {
+	if err := s.store.desvincular(ctx, p, crypto.HashIP(s.ipKey, p.Meta.IP), s.clk.Now()); err != nil {
 		return Status{}, err
 	}
 	return s.Get(ctx, p)

@@ -826,8 +826,14 @@ func TestMembroQueSaiuVoltaAAguardarParticipacao(t *testing.T) {
 	if got := status(t, svc, p); got.State != StateConfirmed {
 		t.Fatalf("antes: %q, queria confirmed", got.State)
 	}
-	if _, err := svc.Check(context.Background(), p); err != nil {
+	resposta, err := svc.Check(context.Background(), p)
+	if err != nil {
 		t.Fatal(err)
+	}
+	// A resposta do próprio clique, antes de qualquer rodada, já não anuncia
+	// o cargo: a reconferência está agendada.
+	if resposta.State != StateRolePending || !resposta.Pending() {
+		t.Errorf("resposta do Check: %q (pendente %v), queria role_pending com trabalho", resposta.State, resposta.Pending())
 	}
 	rodada(t, w)
 	got := status(t, svc, p)
@@ -938,17 +944,35 @@ func TestCargoConfirmadoGravaAuditoria(t *testing.T) {
 		api.membro(discordIDDeA, true, false, cargo)
 		svc, clk := novoServico(t, pool, api)
 		w := NewWorker(pool, api, clk)
+		confirmacoes := func() int {
+			return contarAdmin(t, `SELECT count(*) FROM audit_log WHERE action = 'discord.role_confirmed'
+				AND user_id = $1 AND entity_id = $2 AND ip_hash IS NULL`, p.UserID, id)
+		}
 		rodada(t, w)
+		if n := confirmacoes(); n != 1 {
+			t.Errorf("%d auditorias da primeira confirmação, queria 1", n)
+		}
+		// Uma rodada que acha o cargo já presente (observed continua present)
+		// não é transição: nada a auditar.
+		if _, err := testdb.Admin(t).Exec(context.Background(),
+			`UPDATE discord_links SET next_attempt_at = $2 WHERE id = $1`, id, agora); err != nil {
+			t.Fatal(err)
+		}
+		rodada(t, w)
+		if n := confirmacoes(); n != 1 {
+			t.Errorf("%d auditorias depois da rodada sem transição, queria 1", n)
+		}
+		// A verificação volta o observado a unknown: a reconfirmação é uma
+		// transição nova e é auditada.
 		if _, err := svc.Check(context.Background(), p); err != nil {
 			t.Fatal(err)
 		}
 		rodada(t, w)
-		if n := api.contar("GET"); n != 2 {
-			t.Fatalf("%d GETs, queria 2 (a verificação reagenda)", n)
+		if n := api.contar("GET"); n != 3 {
+			t.Fatalf("%d GETs, queria 3 (a verificação reagenda)", n)
 		}
-		if n := contarAdmin(t, `SELECT count(*) FROM audit_log WHERE action = 'discord.role_confirmed'
-			AND user_id = $1 AND entity_id = $2 AND ip_hash IS NULL`, p.UserID, id); n != 1 {
-			t.Errorf("%d auditorias da confirmação, queria 1", n)
+		if n := confirmacoes(); n != 2 {
+			t.Errorf("%d auditorias da confirmação, queria 2 (a reconfirmação depois do Check)", n)
 		}
 		if _, err := svc.Unlink(context.Background(), p); err != nil {
 			t.Fatal(err)
@@ -1015,5 +1039,52 @@ func TestLimpezaDasTentativasNoWorker(t *testing.T) {
 	}
 	if n := contarAdmin(t, `SELECT count(*) FROM discord_oauth_attempts WHERE state_hash = $1`, recente); n != 1 {
 		t.Error("a tentativa vencida há 23 h sumiu")
+	}
+}
+
+// Check e Unlink conferem a família viva na própria transação, com a trava
+// das sessões, como o Complete: com a família revogada depois do middleware,
+// dão ErrSessionGone e a linha fica intacta (rollback).
+func TestCheckEUnlinkExigemFamiliaVivaNaTransacao(t *testing.T) {
+	for _, caso := range []struct {
+		nome string
+		op   func(*LinkService, context.Context, Principal) (Status, error)
+	}{
+		{"check", (*LinkService).Check},
+		{"unlink", (*LinkService).Unlink},
+	} {
+		t.Run(caso.nome, func(t *testing.T) {
+			pool := testdb.New(t)
+			p := novoPrincipal(t, pool)
+			semear(t, p.UserID, semente{discordID: discordIDDeA, observed: "present", semAgenda: true})
+			antes := exigirLinha(t, p.UserID)
+			if _, err := testdb.Admin(t).Exec(context.Background(),
+				`UPDATE sessions SET revoked_at = now() WHERE family_id = $1`, p.FamilyID); err != nil {
+				t.Fatal(err)
+			}
+			svc, _ := novoServico(t, pool, novoDiscord())
+			if _, err := caso.op(svc, context.Background(), p); !errors.Is(err, ErrSessionGone) {
+				t.Fatalf("%s com a família revogada deu %v, queria ErrSessionGone", caso.nome, err)
+			}
+			if l := exigirLinha(t, p.UserID); !reflect.DeepEqual(l, antes) {
+				t.Errorf("a linha mudou:\nantes  %+v\ndepois %+v", antes, l)
+			}
+			if n := auditorias(t, acaoDesvinculoPedido); n != 0 {
+				t.Errorf("%d auditorias do desvínculo, queria 0", n)
+			}
+		})
+	}
+}
+
+// Pending: só os estados com trabalho do worker agendado.
+func TestStatusPendenteSoComTrabalho(t *testing.T) {
+	for estado, quer := range map[State]bool{
+		StateRolePending: true, StateRemovalPending: true,
+		StateUnavailable: false, StateUnlinked: false, StateAwaitingMember: false,
+		StateAwaitingScreening: false, StateConfirmed: false, StatePaused: false,
+	} {
+		if got := (Status{State: estado}).Pending(); got != quer {
+			t.Errorf("%q: Pending %v, queria %v", estado, got, quer)
+		}
 	}
 }

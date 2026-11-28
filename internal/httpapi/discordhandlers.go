@@ -194,7 +194,12 @@ func (h *DiscordHandlers) mutacao(w http.ResponseWriter, r *http.Request, op str
 		h.erro(w, r, op, err)
 		return
 	}
-	apierr.WriteJSON(w, http.StatusOK, toDiscordStatusResponse(st))
+	codigo := http.StatusOK
+	if st.Pending() {
+		// Há trabalho do worker agendado: aceito, sem anunciar efeito externo.
+		codigo = http.StatusAccepted
+	}
+	apierr.WriteJSON(w, codigo, toDiscordStatusResponse(st))
 }
 
 // erro traduz os erros do serviço; o resto é erro interno.

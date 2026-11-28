@@ -235,25 +235,33 @@ func familiaViva(ctx context.Context, q *db.Queries, userID, familyID uuid.UUID,
 type pendente db.DiscordLinkDueRow
 
 // verificar agenda a reconferência da conta, se não houver trabalho ativo
-// (DiscordLinkCheck). Sem linha, nada muda.
-func (s *store) verificar(ctx context.Context, userID uuid.UUID, now time.Time) error {
-	return storage.InUserTx(ctx, s.pool, userID, func(q *db.Queries) error {
-		if _, err := q.DiscordLinkCheck(ctx, db.DiscordLinkCheckParams{Now: now, UserID: userID}); err != nil {
+// (DiscordLinkCheck), com a família viva conferida sob a trava das sessões,
+// na mesma transação. Sem linha, nada muda.
+func (s *store) verificar(ctx context.Context, p Principal, now time.Time) error {
+	return storage.InUserTx(ctx, s.pool, p.UserID, func(q *db.Queries) error {
+		if err := familiaViva(ctx, q, p.UserID, p.FamilyID, now); err != nil {
+			return err
+		}
+		if _, err := q.DiscordLinkCheck(ctx, db.DiscordLinkCheckParams{Now: now, UserID: p.UserID}); err != nil {
 			return fmt.Errorf("agendar a verificação: %w", err)
 		}
 		return nil
 	})
 }
 
-// desvincular grava desired=absent, cancela as tentativas abertas da conta e
-// audita, na mesma transação. Sem linha present (sem vínculo, ou remoção já
+// desvincular confere a família viva, grava desired=absent, cancela as
+// tentativas abertas da conta e audita, na mesma transação. Sem linha present (sem vínculo, ou remoção já
 // pedida), nada muda.
-func (s *store) desvincular(ctx context.Context, userID uuid.UUID, ipHash []byte, now time.Time) error {
+func (s *store) desvincular(ctx context.Context, p Principal, ipHash []byte, now time.Time) error {
 	auditoria, err := uuid.NewV7()
 	if err != nil {
 		return fmt.Errorf("gerar id da auditoria: %w", err)
 	}
+	userID := p.UserID
 	return storage.InUserTx(ctx, s.pool, userID, func(q *db.Queries) error {
+		if err := familiaViva(ctx, q, userID, p.FamilyID, now); err != nil {
+			return err
+		}
 		id, err := q.DiscordLinkUnlink(ctx, db.DiscordLinkUnlinkParams{Now: now, UserID: userID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
