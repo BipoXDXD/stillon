@@ -78,6 +78,22 @@ for (const tema of ['claro', 'escuro'] as const) {
     const destino = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
     expect(destino.violations.map((v) => v.id)).toEqual([])
     await controlePositivo(page, 'aviso de trocar o destino')
+    // A equipe (PR 4.4): o diálogo de convidar, com os papéis em fieldset, e a
+    // confirmação de remover alguém.
+    await page.keyboard.press('Escape')
+    await page.goto(P + '/members')
+    await page.getByRole('button', { name: 'Convidar' }).click()
+    await expect(page.getByRole('dialog', { name: /^Convidar para/ })).toBeVisible()
+    const convidar = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
+    expect(convidar.violations.map((v) => `convidar: ${v.id} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`)).toEqual([])
+    await controlePositivo(page, 'diálogo de convidar')
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Ações para leitor@exemplo.com' }).click()
+    await page.getByRole('menuitem', { name: 'Remover da equipe…' }).click()
+    await expect(page.getByRole('alertdialog', { name: 'Remover leitor@exemplo.com da equipe?' })).toBeVisible()
+    const remover = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
+    expect(remover.violations.map((v) => `remover: ${v.id} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`)).toEqual([])
+    await controlePositivo(page, 'confirmação de remover da equipe')
   })
 }
 

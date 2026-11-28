@@ -83,6 +83,7 @@ export function PedidoDeTransferencia() {
         await api.cancelarTransferencia()
       } catch (e) {
         setErro(mensagemDoAceite(e))
+        if (e instanceof ApiError && (e.status === 403 || e.status === 404)) await reler()
         return
       } finally {
         setAcao(null)

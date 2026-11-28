@@ -132,7 +132,7 @@ export function SeletorDeProjeto() {
                         <span className="min-w-0 flex-1 break-words">{p.name}</span>
                         {/* O papel é a descrição da opção (aria-describedby lê o
                             texto escondido): o nome continua o do projeto. */}
-                        <span id={`papel-${p.id}`} aria-hidden="true" className="shrink-0 text-meta text-apagado">
+                        <span id={`papel-${p.id}`} aria-hidden="true" className="shrink-0 text-meta text-suave">
                           {rotuloDoPapel(p.role)}
                         </span>
                       </OpcaoDoMenu>

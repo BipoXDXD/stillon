@@ -1,8 +1,10 @@
 import { screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import type { PapelConhecido } from '@/lib/permissoes'
 import { PROJETO_PADRAO, USUARIO, type ApiFalsa, type ProjetoFalso } from '@/test/api-falsa'
 import { renderizarPainel } from '@/test/renderizar'
+import { servidor } from '@/test/setup'
 import '@/test/aquecer-estilos'
 
 // A página Equipe e projeto (T13 do PR 4) contra a API falsa, que confere o
@@ -117,11 +119,14 @@ describe('sair do projeto', () => {
   it('pede confirmação, faz o DELETE do próprio id, relê os projetos e vai à raiz', async () => {
     const { falsa, usuario, router } = await renderizarPainel(MEMBROS, { antes: loja('viewer') })
     await abrirEquipe()
+    const leiturasAntes = falsa.chamadas('GET /projects')
     await usuario.click(await screen.findByRole('button', { name: 'Sair do projeto' }))
     const confirmar = await screen.findByRole('alertdialog', { name: 'Sair de Loja?' })
     await usuario.click(within(confirmar).getByRole('button', { name: 'Sair do projeto' }))
 
     await waitFor(() => expect(router.state.location.pathname).toBe(`/projects/${PROJETO_PADRAO}/`))
+    // A lista é relida do servidor, não só podada no cache.
+    await waitFor(() => expect(falsa.chamadas('GET /projects')).toBeGreaterThan(leiturasAntes))
     expect(falsa.chamadas('DELETE /projects/:projectId/members/:userId')).toBe(1)
     expect(falsa.estado.projetos.map((p) => p.projeto.id)).toEqual([PROJETO_PADRAO])
     expect(await screen.findByText('Você saiu de Loja.')).toBeInTheDocument()
@@ -204,6 +209,27 @@ describe('convites pendentes', () => {
     ).toBeInTheDocument()
   })
 
+  it('Reenviar fica aria-disabled enquanto o POST voa', async () => {
+    let soltar = () => {}
+    const presa = new Promise<void>((r) => (soltar = r))
+    const { usuario } = await renderizarPainel(MEMBROS, {
+      antes: loja('owner', (f) => {
+        f.adicionarConvite(LOJA, { email: 'elisa@exemplo.com', role: 'viewer' })
+        servidor.use(
+          http.post('*/api/v1/projects/:projectId/invitations', async () => {
+            await presa
+            return HttpResponse.json({ error: { code: 'internal', message: '' }, trace_id: 't' }, { status: 500 })
+          }),
+        )
+      }),
+    })
+    const reenviar = await screen.findByRole('button', { name: 'Reenviar convite para elisa@exemplo.com' })
+    await usuario.click(reenviar)
+    await waitFor(() => expect(reenviar).toHaveAttribute('aria-disabled', 'true'))
+    soltar()
+    await waitFor(() => expect(reenviar).not.toHaveAttribute('aria-disabled'))
+  })
+
   it('Revogar pede confirmação e faz o DELETE do convite', async () => {
     const { falsa, usuario } = await renderizarPainel(MEMBROS, {
       antes: loja('owner', (f) => {
@@ -274,6 +300,7 @@ describe('renomear', () => {
   it('faz o PATCH com o nome, e o seletor mostra o nome novo', async () => {
     const { falsa, usuario } = await renderizarPainel(MEMBROS, { antes: loja() })
     await abrirEquipe()
+    const leiturasAntes = falsa.chamadas('GET /projects')
     await usuario.click(await screen.findByRole('button', { name: 'Renomear' }))
     const campo = screen.getByLabelText('Nome do projeto')
     await usuario.clear(campo)
@@ -281,6 +308,7 @@ describe('renomear', () => {
     await usuario.click(screen.getByRole('button', { name: 'Salvar nome' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Projeto: Loja Aurora' })).toBeInTheDocument())
     expect(falsa.corpos('PATCH /projects/:projectId')).toEqual([{ name: 'Loja Aurora' }])
+    await waitFor(() => expect(falsa.chamadas('GET /projects')).toBeGreaterThan(leiturasAntes))
     expect(await screen.findByText('Projeto renomeado para Loja Aurora.')).toBeInTheDocument()
   })
 
@@ -392,6 +420,19 @@ describe('pedido de titularidade (quem recebe)', () => {
       'Os alvos deste projeto passariam do limite da sua conta. Apague alvos dos seus projetos, ou peça ao titular que apague alguns deste, e tente de novo.',
     )
     expect(screen.getByRole('region', { name: 'Proposta de titularidade' })).toBeInTheDocument()
+  })
+
+  it('Recusar uma proposta que já morreu (404) avisa e relê os projetos', async () => {
+    const { falsa, usuario } = await renderizarPainel(MEMBROS, {
+      antes: proposta((f) =>
+        f.estado.forcar.set('DELETE /projects/:projectId/titular-transfer', { status: 404, code: 'not_found' }),
+      ),
+    })
+    const faixa = await screen.findByRole('region', { name: 'Proposta de titularidade' })
+    const leiturasAntes = falsa.chamadas('GET /projects')
+    await usuario.click(within(faixa).getByRole('button', { name: 'Recusar' }))
+    expect(await within(faixa).findByRole('alert')).toHaveTextContent('Esta proposta não vale mais. O titular pode tê-la cancelado.')
+    await waitFor(() => expect(falsa.chamadas('GET /projects')).toBeGreaterThan(leiturasAntes))
   })
 
   it('Recusar faz o DELETE, e a faixa some', async () => {

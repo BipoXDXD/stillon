@@ -25,11 +25,13 @@ export function ConvitesPendentes({ convites, agora }: { convites: Convite[]; ag
   const [alvo, setAlvo] = useState<Convite | null>(null)
   const [confirmando, setConfirmando] = useState(false)
   const [ocupado, setOcupado] = useState(false)
+  const [reenviando, setReenviando] = useState<string | null>(null)
   const emVoo = useRef(false)
 
   const reenviar = async (c: Convite) => {
     if (emVoo.current || c.role === 'desconhecido') return
     emVoo.current = true
+    setReenviando(c.id)
     try {
       await api.convidar({ email: c.email, role: c.role })
       avisar(`Convite reenviado para ${c.email}. O link anterior deixou de funcionar.`)
@@ -37,6 +39,7 @@ export function ConvitesPendentes({ convites, agora }: { convites: Convite[]; ag
       avisar(mensagemDe(e), 'erro')
     } finally {
       emVoo.current = false
+      setReenviando(null)
       void qc.invalidateQueries({ queryKey: chave.convites })
     }
   }
@@ -73,7 +76,9 @@ export function ConvitesPendentes({ convites, agora }: { convites: Convite[]; ag
             </span>
             {c.role !== 'desconhecido' && podeConvidarComo(papel, c.role) && (
               <span className="flex gap-1">
-                <Botao tipo="terciario" tamanho="pequeno" aria-label={`Reenviar convite para ${c.email}`} onClick={() => void reenviar(c)}>
+                <Botao tipo="terciario" tamanho="pequeno" aria-label={`Reenviar convite para ${c.email}`}
+                  aria-disabled={reenviando === c.id || undefined}
+                  onClick={() => void reenviar(c)}>
                   Reenviar
                 </Botao>
                 <Botao tipo="terciario" tamanho="pequeno" aria-label={`Revogar convite de ${c.email}`} onClick={() => {
