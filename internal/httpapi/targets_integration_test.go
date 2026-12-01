@@ -20,7 +20,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/storage"
 	"github.com/BipoXDXD/stillon/internal/storage/db"
 	"github.com/BipoXDXD/stillon/internal/storage/testdb"
-	"github.com/BipoXDXD/stillon/internal/targets"
+	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
 func tokenDe(t *testing.T, a *api, userID uuid.UUID) string {
@@ -488,6 +488,8 @@ func TestTargetQueriesRejectMalformedValues(t *testing.T) {
 // A janela é [from, to): o check em from entra, o check em to não.
 func TestChecksWindowIsHalfOpen(t *testing.T) {
 	a := newAPI(t)
+	// A janela atravessa a meia-noite UTC entre setembro e outubro.
+	a.clk.Advance(time.Date(2026, time.October, 1, 0, 1, 0, 0, time.UTC).Sub(a.clk.Now()))
 	ctx := context.Background()
 	tok := tokenDe(t, a, a.userID)
 	if err := storage.EnsureChecksPartitions(ctx, a.pool, a.clk.Now()); err != nil {
@@ -497,6 +499,9 @@ func TestChecksWindowIsHalfOpen(t *testing.T) {
 	lerCorpo(t, chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido), &criado)
 	fim := a.clk.Now().UTC().Truncate(time.Minute)
 	for _, em := range []time.Time{fim.Add(-2 * time.Minute), fim.Add(-time.Minute), fim} {
+		if err := storage.EnsureChecksPartitions(ctx, a.pool, em); err != nil {
+			t.Fatal(err)
+		}
 		p := db.InsertCheckParams{ID: uuid.Must(uuid.NewV7()), TargetID: uuid.MustParse(criado.ID), CheckedAt: em, Status: "up", LatencyMS: 5}
 		if err := storage.InProberTx(ctx, a.pool, func(q *db.Queries) error { return q.InsertCheck(ctx, p) }); err != nil {
 			t.Fatal(err)
@@ -700,6 +705,8 @@ func TestListPaginatesWithNextCursor(t *testing.T) {
 
 func TestChecksEndpoint(t *testing.T) {
 	a := newAPI(t)
+	// Só o check de 30h atrás pertence ao mês anterior.
+	a.clk.Advance(time.Date(2026, time.October, 1, 12, 0, 0, 0, time.UTC).Sub(a.clk.Now()))
 	ctx := context.Background()
 	tok := tokenDe(t, a, a.userID)
 	if err := storage.EnsureChecksPartitions(ctx, a.pool, a.clk.Now()); err != nil {
@@ -719,6 +726,9 @@ func TestChecksEndpoint(t *testing.T) {
 		}
 		if st == "down" {
 			p.ErrorKind = &kind
+		}
+		if err := storage.EnsureChecksPartitions(ctx, a.pool, p.CheckedAt); err != nil {
+			t.Fatal(err)
 		}
 		if err := storage.InProberTx(ctx, a.pool, func(q *db.Queries) error { return q.InsertCheck(ctx, p) }); err != nil {
 			t.Fatal(err)
@@ -742,6 +752,9 @@ func TestChecksEndpoint(t *testing.T) {
 	velho := db.InsertCheckParams{
 		ID: uuid.Must(uuid.NewV7()), TargetID: alvoID, CheckedAt: fim.Add(-30*time.Hour + time.Minute),
 		Status: "down", LatencyMS: 10000, ErrorKind: &kind,
+	}
+	if err := storage.EnsureChecksPartitions(ctx, a.pool, velho.CheckedAt); err != nil {
+		t.Fatal(err)
 	}
 	if err := storage.InProberTx(ctx, a.pool, func(q *db.Queries) error { return q.InsertCheck(ctx, velho) }); err != nil {
 		t.Fatal(err)
@@ -823,7 +836,7 @@ func TestPerUserRateLimit(t *testing.T) {
 	}
 }
 
-// O 101º alvo é 409 target_limit_reached; o painel mapeia o código no formulário.
+// O 21º alvo do titular grátis é 409 target_limit_reached; o painel mapeia o código no formulário.
 func TestTargetLimitIs409(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
@@ -837,7 +850,7 @@ func TestTargetLimitIs409(t *testing.T) {
 	projeto := testdb.EscopoDoProjetoPadrao(t, tx, a.userID)
 	if _, err := tx.Exec(ctx, `INSERT INTO targets (id, user_id, project_id, name, url, method, interval_sec, timeout_ms, expected_status, next_run_at)
 		SELECT gen_random_uuid(), $1, $3, 'alvo ' || i, 'https://exemplo.com/' || i, 'GET', 60, 10000, 200, now()
-		  FROM generate_series(1, $2::int) i`, a.userID, targets.MaxTargetsPerUser, projeto); err != nil {
+		  FROM generate_series(1, $2::int) i`, a.userID, tenancy.LimitesDe(false).Alvos, projeto); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -849,15 +862,15 @@ func TestTargetLimitIs409(t *testing.T) {
 	if resp.StatusCode != http.StatusConflict || decodeEnvelope(t, resp).Error.Code != "target_limit_reached" {
 		t.Errorf("status %d, queria 409 target_limit_reached", resp.StatusCode)
 	}
-	// O 409 não basta: a recusa não pode ter gravado o 101º. A contagem é por
+	// O 409 não basta: a recusa não pode ter gravado o 21º. A contagem é por
 	// fora da RLS.
 	var n int64
 	if err := testdb.Admin(t).QueryRow(ctx,
 		`SELECT count(*) FROM targets WHERE user_id = $1`, a.userID).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if n != targets.MaxTargetsPerUser {
-		t.Errorf("%d alvos depois da recusa, queria %d", n, targets.MaxTargetsPerUser)
+	if n != tenancy.LimitesDe(false).Alvos {
+		t.Errorf("%d alvos depois da recusa, queria %d", n, tenancy.LimitesDe(false).Alvos)
 	}
 }
 
@@ -949,6 +962,8 @@ func TestContentRuleHostCapIs409(t *testing.T) {
 // as janelas do painel valem; window junto com from é ambíguo e recusado.
 func TestChecksWindowIsComputedByTheServer(t *testing.T) {
 	a := newAPI(t)
+	// O check de 90 min cai em setembro; o de 30 min, em outubro.
+	a.clk.Advance(time.Date(2026, time.October, 1, 1, 0, 0, 0, time.UTC).Sub(a.clk.Now()))
 	ctx := context.Background()
 	tok := tokenDe(t, a, a.userID)
 	if err := storage.EnsureChecksPartitions(ctx, a.pool, a.clk.Now()); err != nil {
@@ -958,6 +973,9 @@ func TestChecksWindowIsComputedByTheServer(t *testing.T) {
 	lerCorpo(t, chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido), &criado)
 	agora := a.clk.Now().UTC()
 	for _, em := range []time.Time{agora.Add(-90 * time.Minute), agora.Add(-30 * time.Minute)} {
+		if err := storage.EnsureChecksPartitions(ctx, a.pool, em); err != nil {
+			t.Fatal(err)
+		}
 		p := db.InsertCheckParams{ID: uuid.Must(uuid.NewV7()), TargetID: uuid.MustParse(criado.ID), CheckedAt: em, Status: "up", LatencyMS: 5}
 		if err := storage.InProberTx(ctx, a.pool, func(q *db.Queries) error { return q.InsertCheck(ctx, p) }); err != nil {
 			t.Fatal(err)

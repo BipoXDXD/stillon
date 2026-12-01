@@ -23,6 +23,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/config"
 	"github.com/BipoXDXD/stillon/internal/crypto"
+	"github.com/BipoXDXD/stillon/internal/discordlink"
 	"github.com/BipoXDXD/stillon/internal/exportacao"
 	"github.com/BipoXDXD/stillon/internal/heartbeat"
 	"github.com/BipoXDXD/stillon/internal/httpapi"
@@ -123,6 +124,17 @@ func newAPIWith(t *testing.T, ajustar func(*config.Config)) *api {
 // teste que precisa trocar uma delas (o ping de /readyz, por exemplo).
 func newAPICom(t *testing.T, ajustar func(*config.Config), ajustarDeps func(*httpapi.Deps)) *api {
 	t.Helper()
+	var comBanco func(*httpapi.Deps, *pgxpool.Pool, *clock.Fake)
+	if ajustarDeps != nil {
+		comBanco = func(d *httpapi.Deps, _ *pgxpool.Pool, _ *clock.Fake) { ajustarDeps(d) }
+	}
+	return montarAPI(t, ajustar, comBanco)
+}
+
+// montarAPI é newAPICom com o pool e o relógio no ajuste das dependências,
+// para o teste que monta um serviço sobre o mesmo banco (o do Discord, ligado).
+func montarAPI(t *testing.T, ajustar func(*config.Config), ajustarDeps func(*httpapi.Deps, *pgxpool.Pool, *clock.Fake)) *api {
+	t.Helper()
 	pool := testdb.New(t)
 	// O cookiejar do cliente usa o relógio real para avaliar Expires. Uma
 	// data fixa faz os cookies de refresh nascerem vencidos após 30 dias.
@@ -189,9 +201,12 @@ func newAPICom(t *testing.T, ajustar func(*config.Config), ajustarDeps func(*htt
 		Clock: clk, Ready: pool.Ping,
 		LimitesIP:  storage.NewOrcamentosPorIP(pool, clk),
 		Exportacao: exportacao.Novo(pool, box, clk),
+		Exclusao:   account.NovaExclusao(contas, box, emailsDeConta),
+		// Desligada: os testes da vinculação ligam a sua em montarAPI.
+		Discord: discordlink.NewService(pool, discordlink.Options{}, nil, clk, cfg.IPHashKey),
 	}
 	if ajustarDeps != nil {
-		ajustarDeps(&deps)
+		ajustarDeps(&deps, pool, clk)
 	}
 	srv := httptest.NewServer(httpapi.Routes(ctx, cfg, deps))
 	t.Cleanup(srv.Close)

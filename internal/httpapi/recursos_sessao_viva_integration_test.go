@@ -108,11 +108,18 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 	}{
 		{"GET /api/v1/me", "/api/v1/me", nil},
 		{"GET /api/v1/me/export", "/api/v1/me/export", nil},
+		{"GET /api/v1/me/deletion-preview", "/api/v1/me/deletion-preview", nil},
+		{"DELETE /api/v1/me", "/api/v1/me", map[string]string{"password": testPass}},
+		{"GET /api/v1/me/discord", "/api/v1/me/discord", nil},
+		{"POST /api/v1/me/discord/authorize", "/api/v1/me/discord/authorize", nil},
+		{"POST /api/v1/me/discord/check", "/api/v1/me/discord/check", nil},
+		{"DELETE /api/v1/me/discord", "/api/v1/me/discord", nil},
 		{"GET /api/v1/sessions", "/api/v1/sessions", nil},
 		{"DELETE /api/v1/sessions/{id}", "/api/v1/sessions/" + familiaDe(t, dono, a).String(), nil},
 		{"GET /api/v1/projects", "/api/v1/projects", nil},
 		{"POST /api/v1/projects", "/api/v1/projects", map[string]string{"name": "Revogado"}},
 		{"PATCH /api/v1/projects/{projectID}", noProjeto, map[string]string{"name": "Revogado"}},
+		{"DELETE /api/v1/projects/{projectID}", noProjeto, map[string]string{"name": "Revogado"}},
 		{"GET /api/v1/projects/{projectID}/members", noProjeto + "/members", nil},
 		{"PATCH /api/v1/projects/{projectID}/members/{userID}", noProjeto + "/members/" + a.userID.String(), map[string]string{"role": "viewer"}},
 		{"DELETE /api/v1/projects/{projectID}/members/{userID}", noProjeto + "/members/" + a.userID.String(), nil},
@@ -192,7 +199,10 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 	}
 	for _, rota := range rotasRegistradas(t) {
 		_, caminho, _ := strings.Cut(rota, " ")
-		if strings.HasPrefix(caminho, "/api/v1/") && !strings.HasPrefix(caminho, "/api/v1/auth/") {
+		// O callback do OAuth não tem sessão: a credencial é a prova dupla de
+		// state e cookie (rotasPublicas).
+		if strings.HasPrefix(caminho, "/api/v1/") && !strings.HasPrefix(caminho, "/api/v1/auth/") &&
+			!strings.HasPrefix(caminho, "/api/v1/oauth/") {
 			registradas = append(registradas, rota)
 		}
 	}
@@ -213,6 +223,13 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 	}
 	if depois := recursosPersistidos(t, a); depois != antes {
 		t.Error("requisição com família revogada modificou recursos persistidos")
+	}
+	var contas int
+	if err := a.pool.QueryRow(context.Background(), `SELECT count(*) FROM users WHERE id = $1`, a.userID).Scan(&contas); err != nil {
+		t.Fatal(err)
+	}
+	if contas != 1 {
+		t.Error("DELETE /me com família revogada apagou a conta")
 	}
 	a.email.mu.Lock()
 	enviosDepois := len(a.email.links)

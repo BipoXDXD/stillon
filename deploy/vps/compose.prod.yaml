@@ -104,6 +104,14 @@ services:
       # Vazias, o cadastro público fica desligado (o app sobe); o par vai junto.
       TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
       TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      # Vazias, a vinculação Discord fica desligada (o app sobe); as seis vão
+      # juntas. O client secret e o token do bot são segredos (Bitwarden).
+      DISCORD_OAUTH_CLIENT_ID: ${DISCORD_OAUTH_CLIENT_ID:-}
+      DISCORD_OAUTH_CLIENT_SECRET: ${DISCORD_OAUTH_CLIENT_SECRET:-}
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-}
+      DISCORD_VERIFIED_ROLE_ID: ${DISCORD_VERIFIED_ROLE_ID:-}
+      DISCORD_INVITE_URL: ${DISCORD_INVITE_URL:-}
     healthcheck:
       # A imagem não tem shell: o próprio binário checa o /readyz (D5 do
       # Plano 7). O stillon-entrada espera este healthcheck no deploy.

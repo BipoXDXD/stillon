@@ -24,6 +24,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/prober"
 	"github.com/BipoXDXD/stillon/internal/storage/db"
 	"github.com/BipoXDXD/stillon/internal/storage/testdb"
+	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
 var corpoDePeriodo = map[string]any{
@@ -1392,7 +1393,7 @@ func encherHeartbeats(t *testing.T, a *api, n int64) {
 func TestHeartbeatLimitPerUser(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
-	encherHeartbeats(t, a, heartbeat.MaxPerUser-1)
+	encherHeartbeats(t, a, tenancy.LimitesDe(false).Heartbeats-1)
 	if status, corpo := lerCru(t, a, http.MethodPost, "/api/v1/heartbeats", dono, corpoDePeriodo); status != http.StatusCreated {
 		t.Fatalf("último dentro do teto: %d %s", status, corpo)
 	}

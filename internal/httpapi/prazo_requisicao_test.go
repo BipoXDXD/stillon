@@ -20,6 +20,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/config"
 	"github.com/BipoXDXD/stillon/internal/crypto"
+	"github.com/BipoXDXD/stillon/internal/discordlink"
 	"github.com/BipoXDXD/stillon/internal/httpapi"
 	"github.com/BipoXDXD/stillon/internal/httpapi/middleware"
 	"github.com/BipoXDXD/stillon/internal/notify"
@@ -60,6 +61,17 @@ func convitesSemBanco(clk clock.Clock) *tenancy.Invitations {
 type exportadorSemBanco struct{}
 
 func (exportadorSemBanco) Escrever(context.Context, uuid.UUID, []byte, io.Writer) error {
+	return errRepoFalso
+}
+
+// excluidorSemBanco monta Deps.Exclusao sem banco: toda chamada falha.
+type excluidorSemBanco struct{}
+
+func (excluidorSemBanco) Previa(context.Context, uuid.UUID) (account.PreviaDaExclusao, error) {
+	return account.PreviaDaExclusao{}, errRepoFalso
+}
+
+func (excluidorSemBanco) Excluir(context.Context, uuid.UUID, uuid.UUID, string, string) error {
 	return errRepoFalso
 }
 
@@ -109,6 +121,10 @@ func (repoFalso) CancelTransfer(context.Context, uuid.UUID, uuid.UUID) error {
 
 func (repoFalso) Rename(context.Context, uuid.UUID, uuid.UUID, string) (tenancy.ProjectSummary, error) {
 	return tenancy.ProjectSummary{}, errRepoFalso
+}
+
+func (repoFalso) Delete(context.Context, uuid.UUID, uuid.UUID, string, time.Time) error {
+	return errRepoFalso
 }
 
 // conferidorQueConfirma é a trava de e-mail dos testes sem banco: toda conta
@@ -169,6 +185,8 @@ func rotasSemBancoCom(t *testing.T, cfg *config.Config, ping func(context.Contex
 		Ready:      ping,
 		LimitesIP:  middleware.NovosOrcamentosEmMemoria(ctx, clk),
 		Exportacao: exportadorSemBanco{},
+		Exclusao:   excluidorSemBanco{},
+		Discord:    discordlink.NewService(nil, discordlink.Options{}, nil, clk, cfg.IPHashKey),
 	}
 	if ajustar != nil {
 		ajustar(&d)
@@ -290,6 +308,8 @@ func TestRoutesRecusaDepsSemProjects(t *testing.T) {
 		Clock:      clk,
 		LimitesIP:  middleware.NovosOrcamentosEmMemoria(ctx, clk),
 		Exportacao: exportadorSemBanco{},
+		Exclusao:   excluidorSemBanco{},
+		Discord:    discordlink.NewService(nil, discordlink.Options{}, nil, clk, cfg.IPHashKey),
 	})
 }
 
@@ -314,6 +334,8 @@ func TestRoutesRecusaDepsSemEmailConfirmado(t *testing.T) {
 		Clock:       clk,
 		LimitesIP:   middleware.NovosOrcamentosEmMemoria(ctx, clk),
 		Exportacao:  exportadorSemBanco{},
+		Exclusao:    excluidorSemBanco{},
+		Discord:     discordlink.NewService(nil, discordlink.Options{}, nil, clk, cfg.IPHashKey),
 	})
 }
 
@@ -347,6 +369,8 @@ func TestRoutesRecusaDepsSemCadastroPublico(t *testing.T) {
 				Clock:      clk,
 				LimitesIP:  middleware.NovosOrcamentosEmMemoria(ctx, clk),
 				Exportacao: exportadorSemBanco{},
+				Exclusao:   excluidorSemBanco{},
+				Discord:    discordlink.NewService(nil, discordlink.Options{}, nil, clk, cfg.IPHashKey),
 			}
 			c.tirar(&deps)
 			defer func() {
@@ -428,6 +452,8 @@ func TestVerifyAplicaOPrazoDaConfiguracao(t *testing.T) {
 		Clock:      clk,
 		LimitesIP:  middleware.NovosOrcamentosEmMemoria(ctx, clk),
 		Exportacao: exportadorSemBanco{},
+		Exclusao:   excluidorSemBanco{},
+		Discord:    discordlink.NewService(nil, discordlink.Options{}, nil, clk, cfg.IPHashKey),
 	})
 	for _, rota := range []struct{ metodo, caminho string }{
 		{http.MethodGet, "/verify/" + strings.Repeat("A", 43)},

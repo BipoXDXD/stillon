@@ -19,7 +19,7 @@ import { RespostaLogin, Token } from './schemas'
 //    próxima requisição seja recusada pelo servidor.
 
 export type Estado = 'verificando' | 'autenticado' | 'anonimo' | 'offline'
-export type Motivo = 'saiu' | 'expirou' | 'encerrada-aqui' | 'outra-aba'
+export type Motivo = 'conta-excluida' | 'saiu' | 'expirou' | 'encerrada-aqui' | 'outra-aba'
 
 export type Travar = <T>(nome: string, fn: () => Promise<T>) => Promise<T>
 

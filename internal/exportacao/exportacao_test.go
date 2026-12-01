@@ -45,6 +45,16 @@ const (
 	codigoDeRecuperacao = "rec-code-segredo-9f8e"
 	hashDaSenha         = "$argon2id$v=19$m=65536,t=3,p=2$c2FsdHNlZ3JlZG8$hashsegredodasenha"
 	nomeAlheio          = "Projeto-Alheio"
+
+	// O vínculo Discord da dona e o de outra conta. Saem o DiscordID e o nome
+	// dela; o servidor, o cargo, a falha e o vínculo alheio, nunca.
+	snowflakeDaDona  = "123456789012345678"
+	nomeNoDiscord    = "Dona no Discord"
+	servidorDaDona   = "611111111111111111"
+	cargoDaDona      = "722222222222222222"
+	falhaDoVinculo   = "falha-de-cargo-recusada"
+	snowflakeDoOutro = "987654321098765432"
+	servidorDoOutro  = "633333333333333333"
 )
 
 func novaCaixa(t *testing.T) *crypto.Box {
@@ -187,6 +197,18 @@ func montar(t *testing.T) cenario {
 		t.Fatalf("semear o Projeto padrão: %v", err)
 	}
 
+	// Vínculos Discord, por fora da RLS: o da dona com cargo confirmado e uma
+	// falha registrada, e o de outra conta.
+	if _, err := admin.Exec(ctx, `
+		INSERT INTO discord_links (id, discord_id, user_id, display_name, guild_id, role_id, desired, observed,
+		                           confirmed_at, last_failure, attempts, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, 'present', 'present', $7, $8, 2, $9, $7),
+		       ($10, $11, $12, 'Outro no Discord', $13, $6, 'present', 'unknown', NULL, NULL, 0, $9, $9)`,
+		novoID(t), snowflakeDaDona, dona, nomeNoDiscord, servidorDaDona, cargoDaDona, agora.Add(-time.Minute),
+		falhaDoVinculo, agora.Add(-2*time.Hour), novoID(t), snowflakeDoOutro, outro, servidorDoOutro); err != nil {
+		t.Fatal(err)
+	}
+
 	for nome, b := range map[string][]byte{
 		"segredo TOTP cifrado": totpEnc, "hash do código de recuperação": hashRec, "ip_hash": ipHash,
 		"hash do token de sessão": tokenHash, "hash do token de ping": pingHash,
@@ -199,6 +221,8 @@ func montar(t *testing.T) cenario {
 		"URL do webhook": urlDoWebhook, "token do webhook": "segredo", "valor do header": valorDoHeader,
 		"token de ping": tokenDePing, "segredo TOTP": segredoTOTP, "código de recuperação": codigoDeRecuperacao,
 		"hash da senha": hashDaSenha, "projeto alheio": nomeAlheio,
+		"servidor do Discord": servidorDaDona, "cargo do Discord": cargoDaDona, "falha do vínculo": falhaDoVinculo,
+		"DiscordID alheio": snowflakeDoOutro, "servidor alheio": servidorDoOutro, "nome alheio no Discord": "Outro no Discord",
 	} {
 		c.proibidos[nome] = s
 	}
@@ -256,9 +280,17 @@ func chaves(m map[string]json.RawMessage) []string {
 
 func TestExportacaoChavesDaVersao1(t *testing.T) {
 	topo := decodificar(t, exportar(t, montar(t)))
-	esperadas := []string{"account", "audit", "format", "generated_at", "memberships", "projects", "sessions", "version"}
+	esperadas := []string{"account", "audit", "discord", "format", "generated_at", "memberships", "projects", "sessions", "version"}
 	if got := chaves(topo); !slices.Equal(got, esperadas) {
 		t.Errorf("chaves de topo = %v, esperado %v", got, esperadas)
+	}
+	var discord map[string]json.RawMessage
+	if err := json.Unmarshal(topo["discord"], &discord); err != nil || discord == nil {
+		t.Fatalf("discord = %s (%v): esperado o objeto do vínculo", topo["discord"], err)
+	}
+	esperadasDiscord := []string{"discord_id", "display_name", "linked_at", "removal_pending", "role_confirmed_at"}
+	if got := chaves(discord); !slices.Equal(got, esperadasDiscord) {
+		t.Errorf("chaves de discord = %v, esperado %v", got, esperadasDiscord)
 	}
 	var projetos []map[string]json.RawMessage
 	if err := json.Unmarshal(topo["projects"], &projetos); err != nil || len(projetos) == 0 {
@@ -268,6 +300,39 @@ func TestExportacaoChavesDaVersao1(t *testing.T) {
 		"is_default", "members", "name", "rollups", "status_pages", "targets"}
 	if got := chaves(projetos[0]); !slices.Equal(got, esperadasProj) {
 		t.Errorf("chaves de projects[0] = %v, esperado %v", got, esperadasProj)
+	}
+}
+
+// O vínculo sai com os valores da linha: desired absent é removal_pending.
+// Sem vínculo, a chave continua, com null.
+func TestExportacaoDoVinculoDiscord(t *testing.T) {
+	c := montar(t)
+	admin := testdb.Admin(t)
+	ctx := context.Background()
+	if _, err := admin.Exec(ctx, `UPDATE discord_links SET desired = 'absent' WHERE user_id = $1`, c.dona); err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		DiscordID       string     `json:"discord_id"`
+		DisplayName     string     `json:"display_name"`
+		LinkedAt        time.Time  `json:"linked_at"`
+		RemovalPending  bool       `json:"removal_pending"`
+		RoleConfirmedAt *time.Time `json:"role_confirmed_at"`
+	}
+	if err := json.Unmarshal(decodificar(t, exportar(t, c))["discord"], &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.DiscordID != snowflakeDaDona || v.DisplayName != nomeNoDiscord || !v.RemovalPending ||
+		!v.LinkedAt.Equal(agora.Add(-2*time.Hour)) || v.RoleConfirmedAt == nil || !v.RoleConfirmedAt.Equal(agora.Add(-time.Minute)) {
+		t.Errorf("discord = %+v: esperado o vínculo da dona com a remoção pendente", v)
+	}
+
+	if _, err := admin.Exec(ctx, `DELETE FROM discord_links WHERE user_id = $1`, c.dona); err != nil {
+		t.Fatal(err)
+	}
+	topo := decodificar(t, exportar(t, c))
+	if got, ok := topo["discord"]; !ok || string(got) != "null" {
+		t.Errorf("discord sem vínculo = %s (presente: %v), esperado null", got, ok)
 	}
 }
 
@@ -321,7 +386,7 @@ func TestExportacaoNaoVazaSegredoNemProjetoAlheio(t *testing.T) {
 	}
 	// Prova de que a exportação leu os recursos semeados: sem o hint do
 	// webhook e o nome do header, a ausência dos segredos não provaria nada.
-	for _, esperado := range []string{"webhook …123", "Authorization", "[omitido]", "avisos@exemplo.com", "Backup"} {
+	for _, esperado := range []string{"webhook …123", "Authorization", "[omitido]", "avisos@exemplo.com", "Backup", snowflakeDaDona, nomeNoDiscord} {
 		if !strings.Contains(string(saida), esperado) {
 			t.Errorf("a exportação não contém %q: o recurso semeado não foi lido", esperado)
 		}

@@ -1,6 +1,6 @@
 -- Canais (spec §8, §5.8). As do dono rodam sob InProjectTx e filtram por
--- project_id; as exceções são a cota do titular do projeto (LockUser,
--- LockTitularChannels, CountTitularChannels). FindChannelByVerification e
+-- project_id; as exceções são as travas da cota do titular do projeto
+-- (LockUser, LockTitularChannels). FindChannelByVerification e
 -- ConfirmChannel rodam sob InVerifyTx.
 
 -- A trava do binário anterior, que serializava as criações de canal pelo
@@ -15,9 +15,10 @@ SELECT id FROM users WHERE id = $1 FOR UPDATE;
 -- name: LockTitularChannels :exec
 SELECT pg_advisory_xact_lock(hashtextextended('stillon.channels:' || sqlc.arg(titular_id)::uuid::text, 0));
 
--- Conta no escopo de quem chama: projeto que ele não enxerga é 42501.
--- name: CountTitularChannels :one
-SELECT cota_canais_do_titular(sqlc.arg(project_id)::uuid)::bigint;
+-- A cota de canais é por projeto (tenancy.Limites.CanaisPorProjeto). Roda
+-- no escopo do projeto: a RLS só mostra os canais dele.
+-- name: CountProjectChannels :one
+SELECT count(*) FROM notif_channels WHERE project_id = sqlc.arg(project_id)::uuid;
 
 -- user_id é quem criou o canal; project_id, o projeto em que ele vive, e
 -- sempre vem: no escopo de projeto o gatilho preencher_project_id_padrao não
@@ -26,12 +27,12 @@ SELECT cota_canais_do_titular(sqlc.arg(project_id)::uuid)::bigint;
 INSERT INTO notif_channels (id, user_id, kind, config_enc, verified_at,
                             verify_token_hash, verify_expires_at, enabled, created_at,
                             project_id)
-VALUES (sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(kind), sqlc.arg(config_enc),
+VALUES (sqlc.arg(id), sqlc.arg(user_id)::uuid, sqlc.arg(kind), sqlc.arg(config_enc),
         sqlc.narg(verified_at), sqlc.narg(verify_token_hash), sqlc.narg(verify_expires_at),
         true, sqlc.arg(created_at), sqlc.arg(project_id)::uuid);
 
 -- Sem paginação: a listagem traz os canais do projeto, que nunca passam do
--- limite pequeno do titular, somando os projetos dele (notify.MaxChannels).
+-- limite pequeno por projeto (tenancy.Limites.CanaisPorProjeto).
 -- name: ListChannels :many
 SELECT c.id, c.kind, c.config_enc, c.verified_at, c.verify_expires_at, c.enabled, c.created_at,
        h.last_success_at, h.last_failure_at, h.last_error
@@ -91,8 +92,9 @@ SELECT id, config_enc FROM notif_channels ORDER BY created_at DESC, id DESC LIMI
 
 -- Membro removido (ou que sai) do projeto: os canais de e-mail que ele criou
 -- ali param de avisar, porque o endereço é dele (decisão 5 do 2b). Os de
--- outros tipos e os de outros projetos ficam como estão.
+-- outros tipos e os de outros projetos ficam como estão. O ::uuid mantém o
+-- parâmetro uuid.UUID com a coluna anulável (00055); NULL nunca casa.
 -- name: DisableEmailChannelsCreatedBy :execrows
 UPDATE notif_channels SET enabled = false
- WHERE project_id = sqlc.arg(project_id) AND user_id = sqlc.arg(user_id)
+ WHERE project_id = sqlc.arg(project_id) AND user_id = sqlc.arg(user_id)::uuid
    AND kind = 'email' AND enabled;

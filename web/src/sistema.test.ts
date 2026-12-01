@@ -147,6 +147,8 @@ describe('vermelho sólido só na confirmação', () => {
   const USOS_PERMITIDOS = {
     'src/components/ui/dialogo.tsx': 1,
     'src/features/configuracoes/DesativarTotp.tsx': 1,
+    'src/features/configuracoes/ExclusaoDeConta.tsx': 1,
+    'src/features/membros/ExclusaoDeProjeto.tsx': 1,
   }
 
   it('tipo="perigo" aparece só nos diálogos de confirmação', () => {

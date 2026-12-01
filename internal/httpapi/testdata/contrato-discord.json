@@ -1,0 +1,98 @@
+[
+  {
+    "caso": "unavailable",
+    "resposta": {
+      "enabled": false,
+      "state": "unavailable",
+      "display_name": "",
+      "last_result": "",
+      "confirmed_at": null,
+      "retry_at": null,
+      "invite_url": ""
+    }
+  },
+  {
+    "caso": "unlinked",
+    "resposta": {
+      "enabled": true,
+      "state": "unlinked",
+      "display_name": "",
+      "last_result": "expired",
+      "confirmed_at": null,
+      "retry_at": null,
+      "invite_url": "https://discord.gg/stillon"
+    }
+  },
+  {
+    "caso": "awaiting_member",
+    "resposta": {
+      "enabled": true,
+      "state": "awaiting_member",
+      "display_name": "Fulano",
+      "last_result": "",
+      "confirmed_at": null,
+      "retry_at": null,
+      "invite_url": "https://discord.gg/stillon"
+    }
+  },
+  {
+    "caso": "awaiting_screening",
+    "resposta": {
+      "enabled": true,
+      "state": "awaiting_screening",
+      "display_name": "Fulano",
+      "last_result": "",
+      "confirmed_at": null,
+      "retry_at": null,
+      "invite_url": "https://discord.gg/stillon"
+    }
+  },
+  {
+    "caso": "role_pending",
+    "resposta": {
+      "enabled": true,
+      "state": "role_pending",
+      "display_name": "Fulano",
+      "last_result": "linked",
+      "confirmed_at": null,
+      "retry_at": "2026-11-28T13:00:00Z",
+      "invite_url": "https://discord.gg/stillon"
+    }
+  },
+  {
+    "caso": "confirmed",
+    "resposta": {
+      "enabled": true,
+      "state": "confirmed",
+      "display_name": "Fulano",
+      "last_result": "",
+      "confirmed_at": "2026-11-28T12:30:15.123Z",
+      "retry_at": null,
+      "invite_url": "https://discord.gg/stillon"
+    }
+  },
+  {
+    "caso": "removal_pending",
+    "resposta": {
+      "enabled": true,
+      "state": "removal_pending",
+      "display_name": "Fulano",
+      "last_result": "",
+      "confirmed_at": "2026-11-28T12:30:15.123Z",
+      "retry_at": "2026-11-28T13:00:00Z",
+      "invite_url": "https://discord.gg/stillon"
+    }
+  },
+  {
+    "caso": "paused",
+    "resposta": {
+      "enabled": true,
+      "state": "paused",
+      "display_name": "Fulano",
+      "last_result": "",
+      "confirmed_at": null,
+      "retry_at": null,
+      "invite_url": "https://discord.gg/stillon"
+    }
+  }
+]

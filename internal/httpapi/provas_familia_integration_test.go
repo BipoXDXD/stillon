@@ -14,8 +14,8 @@ import (
 )
 
 // O contador de provas por família das rotas autenticadas:
-// a troca de senha e o enroll, confirm, disable, rotate e rotate/confirm do
-// 2FA. As provas erradas não tocam o bloqueio da conta; a quinta, na mesma
+// a troca de senha, o enroll, confirm, disable, rotate e rotate/confirm do
+// 2FA e a exclusão de conta. As provas erradas não tocam o bloqueio da conta; a quinta, na mesma
 // família, derruba a família e responde 401 unauthorized.
 
 // provasPorFamilia é o limite do contrato: a quinta prova errada derruba a
@@ -26,10 +26,20 @@ const provasPorFamilia = 5
 // provaErrada manda uma prova errada para a rota e devolve o status e o code.
 type provaErrada func(t *testing.T, a *api, token string) (int, string)
 
-func postEProva(rota string, corpo func(t *testing.T, a *api) map[string]string) provaErrada {
+func pedirEProva(metodo, rota string, corpo func(t *testing.T, a *api) map[string]string) provaErrada {
 	return func(t *testing.T, a *api, token string) (int, string) {
 		t.Helper()
-		resp := postComToken(t, a.cliente(), a.srv.URL+rota, token, corpo(t, a))
+		req, err := http.NewRequest(metodo, a.srv.URL+rota, jsonBody(t, corpo(t, a)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Requested-With", "stillon")
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := a.cliente().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
 		defer resp.Body.Close()
 		return resp.StatusCode, codigoDoErro(t, resp)
 	}
@@ -72,12 +82,12 @@ func TestFifthWrongProofDropsTheFamily(t *testing.T) {
 		codigo string
 	}{
 		{"troca de senha", func(t *testing.T, a *api, token string) provaErrada {
-			return postEProva("/api/v1/auth/password", func(*testing.T, *api) map[string]string {
+			return pedirEProva(http.MethodPost, "/api/v1/auth/password", func(*testing.T, *api) map[string]string {
 				return map[string]string{"current_password": "nao-e-a-senha-atual", "new_password": senhaNova}
 			})
 		}, http.StatusUnauthorized, "invalid_credentials"},
 		{"enroll", func(t *testing.T, a *api, token string) provaErrada {
-			return postEProva("/api/v1/auth/totp/enroll", func(*testing.T, *api) map[string]string {
+			return pedirEProva(http.MethodPost, "/api/v1/auth/totp/enroll", func(*testing.T, *api) map[string]string {
 				return map[string]string{"password": "senha-que-nao-e-a-dele"}
 			})
 		}, http.StatusUnauthorized, "invalid_credentials"},
@@ -88,19 +98,19 @@ func TestFifthWrongProofDropsTheFamily(t *testing.T) {
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("enroll devolveu %d", resp.StatusCode)
 			}
-			return postEProva("/api/v1/auth/totp/confirm", func(*testing.T, *api) map[string]string {
+			return pedirEProva(http.MethodPost, "/api/v1/auth/totp/confirm", func(*testing.T, *api) map[string]string {
 				return map[string]string{"code": "000000"}
 			})
 		}, http.StatusBadRequest, "validation_failed"},
 		{"disable", func(t *testing.T, a *api, token string) provaErrada {
 			segredo := ligarPelaSessao(t, a, token)
-			return postEProva("/api/v1/auth/totp/disable", func(t *testing.T, a *api) map[string]string {
+			return pedirEProva(http.MethodPost, "/api/v1/auth/totp/disable", func(t *testing.T, a *api) map[string]string {
 				return map[string]string{"password": testPass, "code": codigoErradoPara(t, a, segredo)}
 			})
 		}, http.StatusUnauthorized, "invalid_credentials"},
 		{"rotate", func(t *testing.T, a *api, token string) provaErrada {
 			segredo := ligarPelaSessao(t, a, token)
-			return postEProva("/api/v1/auth/totp/rotate", func(t *testing.T, a *api) map[string]string {
+			return pedirEProva(http.MethodPost, "/api/v1/auth/totp/rotate", func(t *testing.T, a *api) map[string]string {
 				return map[string]string{"password": testPass, "code": codigoErradoPara(t, a, segredo)}
 			})
 		}, http.StatusUnauthorized, "invalid_credentials"},
@@ -109,8 +119,19 @@ func TestFifthWrongProofDropsTheFamily(t *testing.T) {
 			if st, _ := iniciarTrocaHTTP(t, a, token, map[string]string{"password": testPass, "code": codigoDe(t, a, velho)}); st != http.StatusOK {
 				t.Fatalf("rotate devolveu %d", st)
 			}
-			return postEProva("/api/v1/auth/totp/rotate/confirm", func(t *testing.T, a *api) map[string]string {
+			return pedirEProva(http.MethodPost, "/api/v1/auth/totp/rotate/confirm", func(t *testing.T, a *api) map[string]string {
 				return map[string]string{"code": codigoErradoPara(t, a, velho), "rotation": a.rotacao}
+			})
+		}, http.StatusUnauthorized, "invalid_credentials"},
+		{"exclusão de conta", func(t *testing.T, a *api, token string) provaErrada {
+			return pedirEProva(http.MethodDelete, "/api/v1/me", func(*testing.T, *api) map[string]string {
+				return map[string]string{"password": "senha-que-nao-e-a-dele"}
+			})
+		}, http.StatusUnauthorized, "invalid_credentials"},
+		{"exclusão de conta com 2FA", func(t *testing.T, a *api, token string) provaErrada {
+			segredo := ligarPelaSessao(t, a, token)
+			return pedirEProva(http.MethodDelete, "/api/v1/me", func(t *testing.T, a *api) map[string]string {
+				return map[string]string{"password": testPass, "totp_code": codigoErradoPara(t, a, segredo)}
 			})
 		}, http.StatusUnauthorized, "invalid_credentials"},
 	}
@@ -152,21 +173,21 @@ func TestWrongProofBudgetIsPerFamilyAcrossRoutes(t *testing.T) {
 	segredo := cadastrarTOTP(t, a, clientWithJar(t))
 	tokenA, _, _ := familiaComRefresh(t, a)
 	tokenB, _, _ := familiaComRefresh(t, a)
-	disable := postEProva("/api/v1/auth/totp/disable", func(t *testing.T, a *api) map[string]string {
+	disable := pedirEProva(http.MethodPost, "/api/v1/auth/totp/disable", func(t *testing.T, a *api) map[string]string {
 		return map[string]string{"password": testPass, "code": codigoErradoPara(t, a, segredo)}
 	})
-	rotate := postEProva("/api/v1/auth/totp/rotate", func(t *testing.T, a *api) map[string]string {
+	rotate := pedirEProva(http.MethodPost, "/api/v1/auth/totp/rotate", func(t *testing.T, a *api) map[string]string {
 		return map[string]string{"password": testPass, "code": codigoErradoPara(t, a, segredo)}
 	})
-	senha := postEProva("/api/v1/auth/password", func(*testing.T, *api) map[string]string {
+	senha := pedirEProva(http.MethodPost, "/api/v1/auth/password", func(*testing.T, *api) map[string]string {
 		return map[string]string{"current_password": "nao-e-a-senha-atual", "new_password": senhaNova}
 	})
 	// O código ausente conta como errado: a senha sozinha nunca desliga nem
 	// troca o fator.
-	disableSemCodigo := postEProva("/api/v1/auth/totp/disable", func(*testing.T, *api) map[string]string {
+	disableSemCodigo := pedirEProva(http.MethodPost, "/api/v1/auth/totp/disable", func(*testing.T, *api) map[string]string {
 		return map[string]string{"password": testPass}
 	})
-	rotateSemCodigo := postEProva("/api/v1/auth/totp/rotate", func(*testing.T, *api) map[string]string {
+	rotateSemCodigo := pedirEProva(http.MethodPost, "/api/v1/auth/totp/rotate", func(*testing.T, *api) map[string]string {
 		return map[string]string{"password": testPass}
 	})
 
@@ -264,13 +285,13 @@ func TestPasswordAloneDoesNotResetTheFamilyBudget(t *testing.T) {
 			a := apiComFichaPorPedido(t)
 			segredo := cadastrarTOTP(t, a, clientWithJar(t))
 			token, _, familia := familiaComRefresh(t, a)
-			chutar := postEProva(rota, func(t *testing.T, a *api) map[string]string {
+			chutar := pedirEProva(http.MethodPost, rota, func(t *testing.T, a *api) map[string]string {
 				return map[string]string{"password": testPass, "code": codigoErradoPara(t, a, segredo)}
 			})
-			enroll := postEProva("/api/v1/auth/totp/enroll", func(*testing.T, *api) map[string]string {
+			enroll := pedirEProva(http.MethodPost, "/api/v1/auth/totp/enroll", func(*testing.T, *api) map[string]string {
 				return map[string]string{"password": testPass}
 			})
-			confirm := postEProva("/api/v1/auth/totp/confirm", func(t *testing.T, a *api) map[string]string {
+			confirm := pedirEProva(http.MethodPost, "/api/v1/auth/totp/confirm", func(t *testing.T, a *api) map[string]string {
 				return map[string]string{"code": codigoDe(t, a, segredo)}
 			})
 
@@ -318,7 +339,7 @@ func TestConfirmWithTheFactorOnIsNotAnOracle(t *testing.T) {
 		defer resp.Body.Close()
 		return resp.StatusCode, codigoDoErro(t, resp)
 	}
-	enroll := postEProva("/api/v1/auth/totp/enroll", func(*testing.T, *api) map[string]string {
+	enroll := pedirEProva(http.MethodPost, "/api/v1/auth/totp/enroll", func(*testing.T, *api) map[string]string {
 		return map[string]string{"password": testPass}
 	})
 

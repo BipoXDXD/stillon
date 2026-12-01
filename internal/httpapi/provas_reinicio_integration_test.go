@@ -26,7 +26,7 @@ func (a *api) reiniciar(t *testing.T) {
 func TestFifthWrongProofDropsTheFamilyEvenWithARestartInTheMiddle(t *testing.T) {
 	a := apiComFichaPorPedido(t)
 	token, _, familia := familiaComRefresh(t, a)
-	errar := postEProva("/api/v1/auth/totp/enroll", func(*testing.T, *api) map[string]string {
+	errar := pedirEProva(http.MethodPost, "/api/v1/auth/totp/enroll", func(*testing.T, *api) map[string]string {
 		return map[string]string{"password": "senha-que-nao-e-a-dele"}
 	})
 
@@ -57,7 +57,7 @@ func TestFifthWrongProofDropsTheFamilyEvenWithARestartInTheMiddle(t *testing.T) 
 func TestWrongProofBudgetSurvivesARestartPerProof(t *testing.T) {
 	a := apiComFichaPorPedido(t)
 	token, _, _ := familiaComRefresh(t, a)
-	errar := postEProva("/api/v1/auth/totp/enroll", func(*testing.T, *api) map[string]string {
+	errar := pedirEProva(http.MethodPost, "/api/v1/auth/totp/enroll", func(*testing.T, *api) map[string]string {
 		return map[string]string{"password": "senha-que-nao-e-a-dele"}
 	})
 

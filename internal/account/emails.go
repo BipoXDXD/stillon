@@ -119,12 +119,12 @@ func emailDeRedefinicao(link string) (assunto, corpo string) {
 			"StillOn\n"
 }
 
-// rotulosDosPapeis são os nomes dos papéis no e-mail do convite. Rascunho:
-// o texto final é do dono (T12 do PR 4).
+// rotulosDosPapeis são os nomes dos papéis no e-mail do convite, em
+// minúsculas: os mesmos rótulos do painel (web/src/features/membros/rotulos.ts).
 var rotulosDosPapeis = map[string]string{
-	"owner":   "dono",
-	"manager": "gerente",
-	"member":  "membro",
+	"owner":   "administrador",
+	"manager": "gestor",
+	"member":  "editor",
 	"viewer":  "leitor",
 }
 
@@ -142,7 +142,7 @@ func semControle(s string) string {
 
 // EmailDeConvite é o e-mail do convite para um projeto. O texto é o mesmo
 // exista ou não conta com o endereço do destinatário: nada nele depende
-// disso. Rascunho até a T12 do PR 4.
+// disso.
 func EmailDeConvite(projeto, quemConvidou, papel, link string) (assunto, corpo string) {
 	projeto, quemConvidou = semControle(projeto), semControle(quemConvidou)
 	rotulo, ok := rotulosDosPapeis[papel]
@@ -151,9 +151,22 @@ func EmailDeConvite(projeto, quemConvidou, papel, link string) (assunto, corpo s
 	}
 	return "Convite para o projeto " + projeto + " no StillOn",
 		"Olá,\n\n" +
-			quemConvidou + " convidou você para o projeto " + projeto + " no StillOn, como " + rotulo + ". Para aceitar, abra o link:\n\n" +
+			quemConvidou + " convidou você para o projeto " + projeto + " no StillOn, com o papel de " + rotulo +
+			". Para aceitar, abra o link e entre com este e-mail:\n\n" +
 			link + "\n\n" +
-			"O convite vale por 7 dias e só pode ser usado uma vez. Para aceitar, entre no StillOn com este e-mail.\n\n" +
+			"O convite vale por 7 dias e funciona uma vez.\n\n" +
 			"Se não esperava este convite, ignore esta mensagem.\n\n" +
+			"StillOn\n"
+}
+
+// emailDeContaExcluida é o aviso da exclusão da conta (D8), ao endereço que a
+// conta tinha, depois do commit. Rascunho: o texto final entra na revisão de
+// textos do D1.
+func emailDeContaExcluida() (assunto, corpo string) {
+	return "Sua conta no StillOn foi excluída",
+		"Olá,\n\n" +
+			"A sua conta no StillOn foi excluída agora, junto com os projetos que eram só seus. " +
+			"O pedido veio de uma sessão aberta com a sua senha.\n\n" +
+			"Se não foi você, alguém sabia a sua senha: troque-a nos outros serviços em que a usa.\n\n" +
 			"StillOn\n"
 }

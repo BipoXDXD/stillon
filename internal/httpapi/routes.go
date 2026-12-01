@@ -13,6 +13,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/auth"
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/config"
+	"github.com/BipoXDXD/stillon/internal/discordlink"
 	"github.com/BipoXDXD/stillon/internal/heartbeat"
 	"github.com/BipoXDXD/stillon/internal/httpapi/middleware"
 	"github.com/BipoXDXD/stillon/internal/incident/history"
@@ -46,6 +47,14 @@ const (
 const (
 	exportarACada = 10 * time.Minute
 	exportarBurst = 2
+)
+
+// O início do vínculo Discord e a reconferência dividem um balde por
+// usuário: um a cada 10 segundos, 3 de uma vez. Cada um chama o Discord ou
+// abre uma tentativa.
+const (
+	discordACada = 10 * time.Second
+	discordBurst = 3
 )
 
 // prazoExportacao é o teto absoluto do contexto da exportação (banco e
@@ -110,6 +119,14 @@ type Deps struct {
 	// Exportacao escreve GET /api/v1/me/export: o exportacao.Servico em
 	// produção. Obrigatório; os testes sem banco passam um falso.
 	Exportacao Exportador
+	// Exclusao serve GET /api/v1/me/deletion-preview e DELETE /api/v1/me: o
+	// account.Exclusao em produção. Obrigatório; os testes sem banco passam
+	// um falso.
+	Exclusao Excluidor
+	// Discord serve a vinculação com o Discord: o discordlink.LinkService em
+	// produção, ligado ou desligado. Obrigatório; os testes sem banco passam
+	// um serviço desligado.
+	Discord *discordlink.LinkService
 	// PrazoExportacao troca o prazo da rota de exportação; o zero é
 	// prazoExportacao (10 min). Existe para os testes não esperarem minutos.
 	PrazoExportacao time.Duration
@@ -164,6 +181,12 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	if d.Exportacao == nil {
 		panic("httpapi: Deps sem Exportacao; passe exportacao.Novo(pool, box, clk) (ou, sem banco, um falso)")
 	}
+	if d.Exclusao == nil {
+		panic("httpapi: Deps sem Exclusao; passe account.NovaExclusao(contas, box, mailer) (ou, sem banco, um falso)")
+	}
+	if d.Discord == nil {
+		panic("httpapi: Deps sem Discord; passe discordlink.NewService(pool, opts, api, clk, ipKey) (ou, sem banco, um desligado)")
+	}
 	secureCookie := config.EhHTTPS(cfg.PublicBaseURL)
 	// O teto de Argon2id simultâneos é do processo, e quem o
 	// paga é a API: o config.Load sempre o preenche; um Config montado à mão
@@ -189,6 +212,8 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	ph := NewProjectHandlers(d.Projects)
 	mh := NewMemberHandlers(d.Projects)
 	cvh := NewInvitationHandlers(d.Invitations)
+	xh := NewExclusaoHandlers(d.Exclusao, d.Discord, secureCookie, provas)
+	dh := NewDiscordHandlers(d.Discord, proxiesDe(cfg), secureCookie)
 	exh := NewExportacaoHandlers(d.Exportacao, d.Clock, proxiesDe(cfg), cfg.IPHashKey)
 	cad := NewCadastroHandlers(d.Cadastro, d.Recuperacao, d.Turnstile, d.CadastroPublico, proxiesDe(cfg), cfg.IPHashKey, d.Clock)
 	authn := middleware.Authn(cfg.JWTSecret, d.Clock)
@@ -251,6 +276,9 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	viva := ah.exigirSessaoViva
 	autenticadaComLimite := func(fn http.HandlerFunc) http.Handler { return authn(viva(limiteConta(fn))) }
 	mux.Handle("POST /api/v1/auth/password", autenticadaComLimite(ah.ChangePassword))
+	// A exclusão de conta pede senha (e código): divide o balde por conta e o
+	// contador de provas da família com a troca de senha e o 2FA.
+	mux.Handle("DELETE /api/v1/me", autenticadaComLimite(xh.Excluir))
 	mux.Handle("POST /api/v1/auth/refresh", http.HandlerFunc(h.Refresh))
 	mux.Handle("POST /api/v1/auth/logout", http.HandlerFunc(h.Logout))
 
@@ -330,6 +358,7 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	noProjeto := func(fn http.HandlerFunc) http.Handler { return authn(porUsuario(viva(doCaminho(fn)))) }
 
 	mux.Handle("GET /api/v1/me", protegida(ah.Me))
+	mux.Handle("GET /api/v1/me/deletion-preview", protegida(xh.Previa))
 	// A exportação lê a conta inteira e os projetos em que ela é owner: balde
 	// próprio por usuário (2 de uma vez, depois 1 a cada 10 min), no banco,
 	// antes da consulta de sessão. É um GET da conta, sem a trava de e-mail.
@@ -337,6 +366,22 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	// O padrão GET casa também o HEAD: semHead o recusa antes do balde e da
 	// auditoria.
 	mux.Handle("GET /api/v1/me/export", semHead(authn(porUsuario(porExportacao(viva(http.HandlerFunc(exh.Exportar)))))))
+	// Vinculação Discord: a conta é sempre a do token, nunca a do corpo.
+	// Início e reconferência dividem um balde (porDiscord), antes da
+	// consulta de sessão; iniciar cria uma tentativa e passa pela trava de
+	// e-mail, reconferir só reconfere um vínculo que já existe.
+	porDiscord := baldeUsuario(middleware.BaldeUsuario{Nome: "discord", ACada: discordACada, Rajada: discordBurst})
+	mux.Handle("GET /api/v1/me/discord", protegida(dh.Get))
+	mux.Handle("POST /api/v1/me/discord/authorize", authn(porUsuario(porDiscord(viva(criacao(dh.Authorize))))))
+	mux.Handle("POST /api/v1/me/discord/check", authn(porUsuario(porDiscord(viva(http.HandlerFunc(dh.Check))))))
+	mux.Handle("DELETE /api/v1/me/discord", protegida(dh.Unlink))
+	// O callback é a volta do navegador vindo do Discord: sem sessão (a
+	// credencial é a prova dupla de state e cookie), com balde por IP. O
+	// padrão GET casa também o HEAD, que consumiria a tentativa sem entregar
+	// o redirect: semHead o recusa antes do balde.
+	mux.Handle("GET /api/v1/oauth/discord/callback", semHead(
+		middleware.RateLimitIPCompartilhado(d.LimitesIP,
+			middleware.BaldeIP{Nome: "discord_callback", PorMinuto: 20, Rajada: 10}, proxiesDe(cfg), cfg.IPHashKey)(http.HandlerFunc(dh.Callback))))
 	mux.Handle("GET /api/v1/sessions", protegida(ah.ListSessions))
 	mux.Handle("DELETE /api/v1/sessions/{id}", protegida(ah.RevokeSession))
 	// A lista de projetos é da conta, como /me: protegida, sem projeto no
@@ -351,6 +396,7 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	// receber o 404 de projeto inexistente. Membros só existem por projeto,
 	// sem rota antiga (TestEveryLegacyResourceRouteHasAProjectTwin).
 	mux.Handle("PATCH /api/v1/projects/{projectID}", noProjeto(ph.Rename))
+	mux.Handle("DELETE /api/v1/projects/{projectID}", noProjeto(ph.Delete))
 	mux.Handle("GET /api/v1/projects/{projectID}/members", noProjeto(mh.List))
 	mux.Handle("PATCH /api/v1/projects/{projectID}/members/{userID}", noProjeto(mh.ChangeRole))
 	mux.Handle("DELETE /api/v1/projects/{projectID}/members/{userID}", noProjeto(mh.Remove))

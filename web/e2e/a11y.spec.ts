@@ -2,8 +2,18 @@ import AxeBuilder from '@axe-core/playwright'
 import type { Locator, Page } from '@playwright/test'
 import type { z } from 'zod'
 import type { Serie } from '../src/lib/api/schemas'
-import { alvo, incidente, me, pagina } from '../src/test/fixtures'
-import { agora, codigosNovos, hora, imitarApi, item, NO_PROJETO as P, SEGREDO_NOVO, TOKEN_DE_PING } from './api-imitada'
+import { alvo, incidente, me, pagina, previaDaExclusao } from '../src/test/fixtures'
+import {
+  agora,
+  codigosNovos,
+  hora,
+  imitarApi,
+  item,
+  NO_PROJETO as P,
+  SEGREDO_NOVO,
+  TOKEN_DE_PING,
+  TOKENS_DE_CONVITE,
+} from './api-imitada'
 import { controlePositivo, expect, test } from './fixtures'
 
 // Todas as rotas do painel, com a API respondida pelo próprio teste
@@ -28,6 +38,8 @@ const ROTAS: [string, string][] = [
   [`${P}/incidents`, 'Incidentes'],
   [`${P}/channels`, 'Canais de notificação'],
   [`${P}/status-pages`, 'Status page'],
+  [`${P}/members`, 'Equipe e projeto'],
+  ['/projects/proj-clientes/members', 'Equipe e projeto'],
   ['/settings', 'Configurações'],
 ]
 
@@ -77,6 +89,116 @@ for (const tema of ['claro', 'escuro'] as const) {
     const destino = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
     expect(destino.violations.map((v) => v.id)).toEqual([])
     await controlePositivo(page, 'aviso de trocar o destino')
+    // A equipe (PR 4.4): o diálogo de convidar, com os papéis em fieldset, e a
+    // confirmação de remover alguém.
+    await page.keyboard.press('Escape')
+    await page.goto(P + '/members')
+    await page.getByRole('button', { name: 'Convidar' }).click()
+    await expect(page.getByRole('dialog', { name: /^Convidar para/ })).toBeVisible()
+    const convidar = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
+    expect(convidar.violations.map((v) => `convidar: ${v.id} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`)).toEqual([])
+    await controlePositivo(page, 'diálogo de convidar')
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Ações para leitor@exemplo.com' }).click()
+    await page.getByRole('menuitem', { name: 'Remover da equipe…' }).click()
+    await expect(page.getByRole('alertdialog', { name: 'Remover leitor@exemplo.com da equipe?' })).toBeVisible()
+    const remover = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
+    expect(remover.violations.map((v) => `remover: ${v.id} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`)).toEqual([])
+    await controlePositivo(page, 'confirmação de remover da equipe')
+  })
+}
+
+for (const tema of ['claro', 'escuro'] as const) {
+  test(`exclusão de projeto: axe, teclado e CSP em 360px, tema ${tema}`, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 })
+    await page.emulateMedia({ colorScheme: tema === 'escuro' ? 'dark' : 'light' })
+    await imitarApi(page)
+    await page.goto('/projects/proj-clientes/members')
+    const botao = page.getByRole('button', { name: 'Excluir projeto', exact: true })
+    await botao.focus()
+    await page.keyboard.press('Enter')
+    const dialogo = page.getByRole('dialog', { name: 'Excluir projeto?' })
+    const campo = dialogo.getByLabel('Nome do projeto')
+    await expect(campo).toBeFocused()
+    const confirmar = dialogo.getByRole('button', { name: 'Excluir projeto', exact: true })
+    await expect(confirmar).toHaveAttribute('aria-disabled', 'true')
+    await page.keyboard.press('Tab')
+    await expect(dialogo.getByRole('button', { name: 'Cancelar' })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(confirmar).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(campo).toHaveAttribute('aria-invalid', 'true')
+    await expect(campo).toBeFocused()
+    const invalido = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()
+    expect(invalido.violations.map((v) => `nome ausente: ${v.id}`)).toEqual([])
+    await campo.fill('  Clientes  ')
+    await expect(confirmar).not.toHaveAttribute('aria-disabled', 'true')
+    const valido = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()
+    expect(valido.violations.map((v) => `confirmação válida: ${v.id}`)).toEqual([])
+    expect(await dialogo.evaluate((e) => e.scrollWidth <= e.clientWidth), 'o diálogo cabe em 360px').toBe(true)
+    await page.route('**/api/v1/projects/proj-clientes', (route) => route.request().method() === 'DELETE'
+      ? route.fulfill({ status: 403, json: { error: { code: 'forbidden', message: '' } } })
+      : route.fallback())
+    const pedido = page.waitForRequest((r) => r.url().endsWith('/api/v1/projects/proj-clientes') && r.method() === 'DELETE')
+    await confirmar.click()
+    expect((await pedido).postDataJSON()).toEqual({ name: 'Clientes' })
+    const aviso = dialogo.getByRole('alert')
+    await expect(aviso).toHaveText('Seu papel neste projeto não permite esta ação.')
+    await expect(aviso).toBeFocused()
+    await expect(campo).toHaveValue('  Clientes  ')
+    const recusado = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()
+    expect(recusado.violations.map((v) => `permissão revogada: ${v.id}`)).toEqual([])
+    await page.keyboard.press('Escape')
+    await expect(dialogo).toBeHidden()
+    await expect(botao).toBeFocused()
+    await controlePositivo(page, 'confirmação de exclusão de projeto')
+  })
+
+  test(`seus dados e exclusão de conta: axe e CSP em 360px, tema ${tema}`, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 })
+    await page.emulateMedia({ colorScheme: tema === 'escuro' ? 'dark' : 'light' })
+    await imitarApi(page)
+    await page.route('**/api/v1/me', (route) => route.fulfill({ status: 200, json: me({ totp_enabled: true, created_at: agora }) }))
+    const passar = async (contexto: string) => {
+      const resultado = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()
+      expect(resultado.violations.map((v) => `${contexto}: ${v.id} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`)).toEqual([])
+      await controlePositivo(page, contexto)
+    }
+    await page.goto('/settings')
+    await expect(page.getByRole('region', { name: 'Seus dados' }).getByRole('button', { name: 'Exportar meus dados' })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Excluir conta' })).toBeVisible()
+    await passar('seções de dados e exclusão')
+    const botao = page.getByRole('button', { name: 'Excluir conta', exact: true })
+    await botao.click()
+    const dialogo = page.getByRole('dialog', { name: 'Excluir sua conta?' })
+    await expect(dialogo.getByLabel('Senha da conta')).toBeVisible()
+    await expect(dialogo.getByLabel('Código do autenticador')).toBeVisible()
+    await expect(dialogo.getByRole('button', { name: 'Cancelar' })).toBeFocused()
+    await expect(dialogo.getByRole('button', { name: 'Excluir minha conta' })).toHaveAttribute('aria-disabled', 'true')
+    await passar('confirmação de conta com 2FA')
+    await page.route('**/api/v1/me', (route) => route.request().method() === 'DELETE'
+      ? route.fulfill({ status: 401, json: { error: { code: 'invalid_credentials', message: '' } } })
+      : route.fallback())
+    await dialogo.getByLabel('Senha da conta').fill('senha sintetica incorreta bem comprida')
+    await dialogo.getByLabel('Código do autenticador').fill('123456')
+    await dialogo.getByRole('button', { name: 'Excluir minha conta' }).click()
+    await expect(dialogo.getByRole('alert')).toHaveText('Senha ou código incorretos.')
+    await expect(dialogo.getByLabel('Senha da conta')).toHaveValue('')
+    await expect(dialogo.getByLabel('Código do autenticador')).toHaveValue('')
+    await passar('credenciais recusadas')
+    await page.keyboard.press('Escape')
+    await expect(dialogo).toBeHidden()
+    await expect(botao).toBeFocused()
+    await page.route('**/api/v1/me/deletion-preview', (route) => route.fulfill({ status: 200, json: previaDaExclusao({ blocking_projects: [
+      { id: 'proj-clientes', name: 'Clientes', is_default: false, transfer_pending: false },
+      { id: 'proj-padrao', name: 'Projeto padrão', is_default: true, transfer_pending: false },
+    ] }) }))
+    await botao.click()
+    await expect(dialogo.getByRole('link', { name: 'Transferir titularidade de Clientes' })).toHaveAttribute('href', '/projects/proj-clientes/members#titularidade')
+    await expect(dialogo.getByRole('link', { name: 'Gerenciar membros de Projeto padrão' })).toHaveAttribute('href', '/projects/proj-padrao/members')
+    await expect(dialogo.getByLabel('Senha da conta')).toHaveCount(0)
+    await expect(dialogo.getByRole('button', { name: 'Excluir minha conta' })).toHaveCount(0)
+    await passar('exclusão bloqueada pelos projetos compartilhados')
   })
 }
 
@@ -258,6 +380,63 @@ for (const tema of ['claro', 'escuro'] as const) {
       expect(r.violations.map((v) => `${rota}: ${v.id} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`)).toEqual([])
       await controlePositivo(page, rota)
     }
+  })
+}
+
+// O aceite do convite (PR 4.4b, D6-5 B): o cartão do login nos estados da
+// tela, nos dois temas. O último estado é o navegador sem sessionStorage (a
+// faixa de aviso) com o 429 por cima: o contraste dos dois no escuro.
+for (const tema of ['claro', 'escuro'] as const) {
+  test(`aceite do convite: axe e CSP nos estados da tela, tema ${tema}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: tema === 'escuro' ? 'dark' : 'light' })
+    await imitarApi(page)
+    const passar = async (estado: string) => {
+      const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
+      expect(r.violations.map((v) => `${estado}: ${v.id} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`)).toEqual([])
+      await controlePositivo(page, estado)
+    }
+    const abrir = async (token: string) => {
+      await page.goto(`/invite#token=${token}`)
+      await expect(page.getByRole('heading', { name: 'Aceitar convite', level: 1 })).toBeVisible()
+      expect(page.url()).not.toContain(token)
+    }
+    await abrir(TOKENS_DE_CONVITE.invalido)
+    await passar('aceite: pronto')
+    await page.getByRole('button', { name: 'Aceitar convite' }).click()
+    await expect(page.getByRole('heading', { name: 'Convite indisponível', level: 1 })).toBeVisible()
+    await passar('aceite: indisponível')
+    await abrir(TOKENS_DE_CONVITE.outraConta)
+    await page.getByRole('button', { name: 'Aceitar convite' }).click()
+    await expect(page.getByRole('heading', { name: 'Convite de outro e-mail', level: 1 })).toBeVisible()
+    await passar('aceite: outra conta')
+    // Sem storage: o setItem recusa, e o token fica só na memória da aba.
+    await page.addInitScript(() => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException('bloqueado', 'SecurityError')
+      }
+    })
+    await abrir(TOKENS_DE_CONVITE.noLimite)
+    await expect(page.getByText('Não recarregue esta página: o navegador não guardou o convite.')).toBeVisible()
+    await page.getByRole('button', { name: 'Aceitar convite' }).click()
+    await expect(page.getByRole('alert')).toHaveText('Muitas tentativas. Aguarde 2 minutos e tente de novo.')
+    await passar('aceite: 429 sem storage')
+  })
+}
+
+// A faixa da proposta de titularidade (D6-6): superfície com acento índigo,
+// escolhida pelo contraste da borda do botão secundário no escuro.
+for (const tema of ['claro', 'escuro'] as const) {
+  test(`faixa da proposta de titularidade: axe e CSP, tema ${tema}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: tema === 'escuro' ? 'dark' : 'light' })
+    await imitarApi(page, { propostaEm: 'proj-padrao' })
+    await page.goto(`${P}/`)
+    const faixa = page.getByRole('region', { name: 'Proposta de titularidade' })
+    await expect(faixa).toBeVisible()
+    await expect(faixa.getByRole('button', { name: 'Aceitar titularidade' })).toBeVisible()
+    await expect(page.locator('html')).toHaveClass(tema === 'escuro' ? /dark/ : /^(?!.*dark)/)
+    const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
+    expect(r.violations.map((v) => `faixa: ${v.id} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`)).toEqual([])
+    await controlePositivo(page, 'faixa da proposta')
   })
 }
 

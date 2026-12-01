@@ -52,7 +52,9 @@ var chamadoresDeInUserTx = map[string]string{
 	"internal/account/cadastro.go":      "emissão de confirmação do endereço da própria conta",
 	"internal/account/recuperacao.go":   "emissão de redefinição da senha da conta",
 	"internal/account/tokens.go":        "conclusão da entrega dos links da conta",
+	"internal/account/uso.go":           "relatório de uso do titular para o operador (CLI)",
 	"internal/auth/provas.go":           "provas de família de sessão (00029)",
+	"internal/discordlink/store.go":     "vínculo Discord da própria conta (conta, não projeto)",
 	"internal/exportacao/exportacao.go": "exportação: conta, sessões, auditoria e a lista de vínculos da pessoa; os projetos vão em InProjectTx",
 	"internal/tenancy/pgstore/store.go": "projects e project_members: a lista e o Projeto padrão da pessoa",
 	"internal/storage/scope.go":         "definição",
@@ -68,6 +70,16 @@ var chamadoresDeInProjectPgxTx = map[string]string{
 	"internal/storage/testdb/projeto.go": "sementes de teste no escopo de projeto",
 }
 
+// chamadoresDeInAccountDeletionTx são os .go de produção que podem usar
+// storage.InAccountDeletionTx, a transação da exclusão de conta que entra nos
+// projetos da pessoa um a um. Ela liga app.project_id por um caminho que não é
+// InProjectTx (sem o filtro de suspensão): a lista fechada impede que vire
+// atalho para outro uso.
+var chamadoresDeInAccountDeletionTx = map[string]string{
+	"internal/storage/scope.go":    "definição",
+	"internal/account/exclusao.go": "exclusão de conta e a prévia (Task 6)",
+}
+
 // diretoriosForaDaVarredura nunca têm código de produção do módulo, e alguns
 // (.claude/, .git/) guardam worktrees de outras sessões que este teste não
 // pode ler.
@@ -79,12 +91,13 @@ var diretoriosForaDaVarredura = map[string]bool{
 type usoDeEscopo struct {
 	arquivo string // relativo à raiz do módulo, com "/"
 	linha   int
-	oque    string // ScopeToProject, ScopeToUser, InUserTx, InProjectPgxTx, "app.project_id" ou gucDoConvite
+	oque    string // ScopeToProject, ScopeToUser, InUserTx, InProjectPgxTx, InAccountDeletionTx, "app.project_id" ou gucDoConvite
 }
 
 // usosDeEscopo varre os .go de produção sob raiz (sem _test.go, sem o código
 // gerado de internal/storage/db e sem diretórios ocultos) e devolve cada
-// identificador ScopeToProject, ScopeToUser, InUserTx ou InProjectPgxTx e cada literal de string com
+// identificador ScopeToProject, ScopeToUser, InUserTx, InProjectPgxTx ou
+// InAccountDeletionTx e cada literal de string com
 // app.project_id. Lê a árvore sintática: comentário que cita o nome não conta.
 func usosDeEscopo(t *testing.T, raiz string) []usoDeEscopo {
 	t.Helper()
@@ -117,7 +130,7 @@ func usosDeEscopo(t *testing.T, raiz string) []usoDeEscopo {
 			switch no := n.(type) {
 			case *ast.Ident:
 				if no.Name == "ScopeToProject" || no.Name == "ScopeToUser" || no.Name == "InUserTx" ||
-					no.Name == "InProjectPgxTx" {
+					no.Name == "InProjectPgxTx" || no.Name == "InAccountDeletionTx" {
 					usos = append(usos, usoDeEscopo{rel, fset.Position(no.Pos()).Line, no.Name})
 				}
 			case *ast.BasicLit:
@@ -239,6 +252,34 @@ func TestInProjectPgxTxOnlyInKnownCallers(t *testing.T) {
 	}
 }
 
+// A transação da exclusão de conta liga app.project_id sem o filtro de
+// suspensão de InProjectTx: fica na lista fechada, para não virar atalho.
+func TestInAccountDeletionTxOnlyInKnownCallers(t *testing.T) {
+	raiz, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vistosEmScope := 0
+	for _, u := range usosDeEscopo(t, raiz) {
+		if u.oque != "InAccountDeletionTx" {
+			continue
+		}
+		if u.arquivo == "internal/storage/scope.go" {
+			vistosEmScope++
+		}
+		if _, ok := chamadoresDeInAccountDeletionTx[u.arquivo]; !ok {
+			t.Errorf("%s:%d usa InAccountDeletionTx fora da lista conhecida (%s). Ela só serve à "+
+				"exclusão de conta; para o resto, use storage.InProjectTx. Se o uso for mesmo "+
+				"necessário, acrescente o arquivo a chamadoresDeInAccountDeletionTx com o motivo.",
+				u.arquivo, u.linha, strings.Join(slices.Sorted(maps.Keys(chamadoresDeInAccountDeletionTx)), ", "))
+		}
+	}
+	// Sem achar nem a definição em scope.go, a varredura não olhou nada.
+	if vistosEmScope == 0 {
+		t.Errorf("a varredura de %s não achou InAccountDeletionTx em scope.go; ela deixou de enxergar o código", raiz)
+	}
+}
+
 // gucDeProjeto casa as escritas em app.project_id: set_config('app.project_id',
 // ...) e SET [LOCAL|SESSION] app.project_id. Ler (current_setting) não casa.
 var gucDeProjeto = regexp.MustCompile(
@@ -262,10 +303,12 @@ func achadosDeGUCDeProjeto(arquivo, sql string) []string {
 // ScopeToProject, que escrevem em app.project_id, e só para zerá-lo durante a
 // contagem e devolvê-lo ao valor que guardaram (nenhuma liga projeto novo). A
 // 00045 tem as do titular; a 00051, cota_do_receptor, a cota de quem recebe a
-// titularidade, que só o pendente da proposta chama (PR 4.3).
+// titularidade, que só o pendente da proposta chama (PR 4.3); a 00054,
+// uso_do_titular, o relatório de uso para o operador (PR 5.7).
 var migrationsDaCota = []string{
 	filepath.Join("migrations", "00045_contagem_de_cota_do_titular.sql"),
 	filepath.Join("migrations", "00051_transferencia_de_titular.sql"),
+	filepath.Join("migrations", "00054_uso_do_titular.sql"),
 }
 
 var (

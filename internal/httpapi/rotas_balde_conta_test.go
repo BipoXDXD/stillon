@@ -29,8 +29,9 @@ func TestAccountBucketRouteListMatchesTheRouter(t *testing.T) {
 // rotasComBaldeDaConta lê os fontes do pacote (fora os de teste) e devolve, em
 // ordem, o caminho de toda rota cujo handler passa pelo balde por conta: direto
 // por raizDoBaldeDaConta ou por qualquer variável montada a partir dela (hoje,
-// autenticadaComLimite). Falha alto se a raiz sumir ou se uma rota com o balde
-// não for POST, porque o teste só sabe mandar POST.
+// autenticadaComLimite). A rota POST sai como caminho; a de outro método, como
+// o padrão inteiro ("DELETE /api/v1/me"), que metodoECaminho sabe mandar. Falha
+// alto se a raiz sumir.
 func rotasComBaldeDaConta(t *testing.T) []string {
 	t.Helper()
 	fontes, err := filepath.Glob("*.go")
@@ -62,9 +63,13 @@ func rotasComBaldeDaConta(t *testing.T) []string {
 				return true
 			}
 			metodo, caminho, ok := strings.Cut(padrao, " ")
-			if !ok || metodo != http.MethodPost {
-				t.Errorf("%s: rota %q usa o balde por conta e não é POST; ensine o teste a mandar o método dela",
-					fset.Position(n.Pos()), padrao)
+			if !ok {
+				t.Errorf("%s: rota %q usa o balde por conta e não tem método", fset.Position(n.Pos()), padrao)
+				return true
+			}
+			if metodo != http.MethodPost {
+				// O padrão inteiro: metodoECaminho manda o método dele.
+				rotas = append(rotas, padrao)
 				return true
 			}
 			rotas = append(rotas, caminho)

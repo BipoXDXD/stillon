@@ -47,6 +47,7 @@ var postsQueNaoCriam = map[string]string{
 	"POST /api/v1/projects/{projectID}/heartbeats/{id}/events/clear":                "apaga eventos de um heartbeat que já existe",
 	"POST /api/v1/channels/{id}/verify/resend":                                      "reenvio de verificação de um canal que já existe (tem o balde de envio)",
 	"POST /api/v1/projects/{projectID}/channels/{id}/verify/resend":                 "reenvio de verificação de um canal que já existe (tem o balde de envio)",
+	"POST /api/v1/me/discord/check":                                                 "só reconfere a participação de um vínculo que já existe; iniciar passa pela trava",
 	"POST /verify/{token}":                                                          "pública: confirma um canal pelo token do e-mail, sem sessão",
 	"POST /ping/{token}":                                                            "pública: sinal da tarefa agendada, sem sessão",
 	"POST /ping/{token}/start":                                                      "pública: sinal da tarefa agendada, sem sessão",

@@ -70,7 +70,7 @@
 10. **Sondador justo sem teto rígido por projeto:** a reivindicação ordena por `row_number() OVER (PARTITION BY project_id ORDER BY next_run_at)` e depois por `next_run_at`, ou seja, um de cada projeto por rodada. Um teto fixo por projeto deixaria vagas ociosas quando só um projeto tem alvos vencidos.
 11. **Teto por host: 60 requisições/min, rajada 20, por host canônico (`safedial.DialedHost`)**, em memória no sondador. Acima dele a sonda não sai e o alvo volta para `now + espera`, sem check, sem incidente e devolvendo a vaga do semáforo. Os saltos de redirect não contam (risco 4).
 12. **Suspensão:** `projeto_suspenso(uuid)` (SQL, `SECURITY INVOKER`) e duas políticas de SELECT em `projects` (escopo `prober` e a página pública do slug), migration N+2. O ping continua aceito durante a suspensão: é barato, e manter `deadline_at` em dia evita incidente falso ao reativar. Suspender revoga todas as sessões; o operador não pode ser suspenso (código de uso).
-13. **`user usage`** lê por uma função `uso_do_titular()` (N+3) no `InUserTx` do titular, no molde das funções de cota da 00045. `InProjectTx` recusaria o titular suspenso, que é justamente o caso que o operador quer olhar.
+13. **`user usage`** lê por uma função `uso_do_titular(agora)` (N+3; membros e convites pendentes contados como no portão do convite, revisão de 28/11) no `InUserTx` do titular, no molde das funções de cota da 00045. `InProjectTx` recusaria o titular suspenso, que é justamente o caso que o operador quer olhar.
 14. **Slugs reservados no Go** (`statuspage.slugReservado`), respondendo `ErrSlugTaken` (o mesmo 409 `slug_taken` de slug ocupado, que o painel já trata); prefixo `stillon` reservado; a página que já tem um slug reservado continua com ele.
 
 ## Review Focus
@@ -182,66 +182,116 @@ func LimitesDe(isOperator bool) Limites
 
 # 5.2 — cotas do plano grátis aplicadas
 
+> **Revisado em 28/11 contra accb2fb4.** Pré-voo e rulings em
+> `.superpowers/sdd/2026-11-27-pr5-cotas-abuso/preflight-5.2.md` (git-ignored).
+
+**O que mudou desde a escrita:** o 5.1 trouxe `tenancy.LimitesDe` (`internal/tenancy/limites.go`), o
+`limits` em `GET /projects` e as mensagens sem número (o painel já diz "Limite de canais deste
+projeto atingido."); o PR 4 trouxe o teto de membros na **criação** do convite
+(`pgstore.conferirTetoDeMembros`: membros além do titular + pendentes válidos, sob a trava
+`stillon.members`) e o 4.3 trouxe `AcceptTransfer`, que confere a cota do receptor com as constantes
+antigas (`targets.MaxTargetsPerUser`, `heartbeat.MaxPerUser`, `notify.MaxChannels`,
+`tenancy.MemberLimit`). Cada task que apaga uma constante troca, no mesmo commit, o uso dela em
+`internal/tenancy/pgstore/transfer.go` (senão não compila) e prova a regra nova também no aceite da
+transferência: a cota é do titular, e o receptor vira titular.
+
+**Contratos que valem aqui:** toda conferência relê sob a trava (as travas e as chaves do 2b não
+mudam; ordem projetos → alvos → heartbeats → canais, a mesma de `travarCotasDoReceptor`); nenhum
+escopo novo (nada em `scope.go` nem em `guarda_escopo_test.go`); nenhuma rota, código de erro ou
+handler novo (o intervalo abaixo do mínimo é o `400 validation_failed` de hoje, com
+`interval_sec: out_of_range`; nada muda em `apierr`, `ERROS_DO_SERVIDOR`, `corposEstritos()`,
+`criacao` nem `TestProtectedRoutesRequireAuthentication`). Sem mudança no painel.
+
+**Migration:** uma só, provisoriamente **00054** (`00054_intervalo_minimo_do_plano.sql`, Task 8). A
+numeração é refeita antes do merge, contígua com o que tiver entrado (5.3 = 00053; 6.2 planeja
+00055). O teste acha a versão pelo sufixo (`versaoDaMigration(t, "_intervalo_minimo_do_plano")`), então
+renumerar não mexe nele.
+
+**Fica para depois:** `cota_canais_do_titular` e a coluna `n_canais` de `cota_do_receptor` continuam no
+banco sem uso pelo binário novo (o anterior as chama; saem no PR 7). A segunda barreira de membros
+no aceite do convite não entra (Task 7, ruling R6).
+
+**Ordem das tasks:** 4 → 5 → 6 → 7 → 8, num sub-PR só. A 4 cria `ProjectTitularPlan`, que 5, 6 e 8
+usam.
+
 ### Task 4: alvos — teto e intervalo mínimo do titular (complexa)
 
 **Files:**
-- Modify: `internal/storage/queries/targets.sql` (`ProjectTitularPlan`), `internal/targets/service.go:62-160,245-330` (`Create`, `recusarAlvoAcimaDosTetos`, `travarAlvosDoTitular`, `editarAlvo`, `lerParaEditar`), `internal/targets/target.go:16,129-136` (sai `MaxTargetsPerUser`; o comentário de `MaxPageSize` passa a citar `tenancy.LimitesDe(true).Alvos`)
-- Modify (testes que enchem até o teto antigo ou usam intervalo < 300 com usuário grátis; `git grep -n 'MaxTargetsPerUser\|IntervalSec: *[0-9]\|"interval_sec": *[0-9]' -- '*_test.go'`): cada um passa a `tenancy.LimitesDe(<flag do titular>).Alvos` ou marca o titular com `testdb.Operador`
-- Modify (gerado): `internal/storage/db/targets.sql.go`
-- Test: `internal/targets/plano_test.go`, `internal/httpapi/cotas_plano_integration_test.go`
+- Modify: `internal/storage/queries/projects.sql` (`ProjectTitularPlan`, ao lado de `ProjectTitular`)
+- Modify: `internal/targets/service.go` (`Create` :62, `camposDoCadastro` :100, `recusarAlvoAcimaDosTetos` :120, `travarAlvosDoTitular` :147, `editarAlvo` :261, `lerParaEditar` :292), `internal/targets/validate.go` (`conferirIntervaloDoPlano`), `internal/targets/target.go` (sai `MaxTargetsPerUser` :131-136; os comentários de `ErrLimitReached` :16 e de `MaxPageSize` passam a citar `tenancy.LimitesDe(true).Alvos`)
+- Modify: `internal/tenancy/pgstore/transfer.go:184` (`c.Alvos > int64(tenancy.LimitesDe(operador).Alvos)`; o `int64` é desnecessário, `Alvos` já é `int64`)
+- Modify (testes que usam `MaxTargetsPerUser`): `internal/targets/limit_test.go` (`TestCreateStopsAtTheLimit` e `TestConcurrentCreatesRespectTheLimit` passam a 20, com titular grátis), `internal/targets/cota_titular_test.go`, `internal/targets/lacunas_create_test.go`, `internal/httpapi/targets_integration_test.go`, `internal/httpapi/cotas_projetos_integration_test.go` (subteste `alvos` de `TestQuotaCountsSeeEveryProjectOfTheUser`), `internal/tenancy/pgstore/transfer_test.go` (:325, :375, :678)
+- Modify (gerado): `internal/storage/db/projects.sql.go`
+- Test: `internal/targets/plano_test.go` (novo), `internal/httpapi/cotas_plano_integration_test.go` (novo), os de cima
 
 **Interfaces:**
-- Consumes: `tenancy.LimitesDe`, `testdb.Operador` (Tasks 1–2); `LockTitularTargets`, `CountTitularTargets` (00045).
+- Consumes: `tenancy.LimitesDe`, `testdb.Operador`, `testdb.Membro`, `testdb.NovoProjeto`; `LockTitularTargets`, `CountTitularTargets` (00045); o gancho `SetDepoisDeContar` (`internal/targets/export_test.go`).
 - Produces:
   ```sql
+  -- O titular e o plano dele, com o mesmo FOR KEY SHARE de ProjectTitular (o
+  -- aceite da transferência espera a criação em voo). users não tem RLS.
   -- name: ProjectTitularPlan :one
   SELECT p.titular_id, u.is_operator AS titular_is_operator
     FROM projects p JOIN users u ON u.id = p.titular_id
-   WHERE p.id = sqlc.arg(project_id);
+   WHERE p.id = sqlc.arg(project_id)
+     FOR KEY SHARE OF p;
   ```
-  `travarAlvosDoTitular(ctx, q, projectID) (tenancy.Limites, error)`: lê o plano, trava pela chave de hoje, devolve os limites. `recusarAlvoAcimaDosTetos` compara com `limites.Alvos`. `conferirIntervaloDoPlano(f fields, l tenancy.Limites) error` devolve `*ValidationError` com `interval_sec: out_of_range`.
+  - `travarAlvosDoTitular(ctx, q, projectID) (tenancy.Limites, error)`: lê `ProjectTitularPlan`, toma `LockTitularTargets(titular)` (chave de hoje) e devolve `tenancy.LimitesDe(titular_is_operator)`.
+  - `conferirIntervaloDoPlano(sec int32, l tenancy.Limites) *ValidationError`: abaixo de `l.IntervaloMinimoSec`, `interval_sec: out_of_range` (o motivo e o formato de `validate`).
+  - `recusarAlvoAcimaDosTetos(ctx, q, projectID, f *fields, intervaloVeio bool) error`, nesta ordem: trava e plano; se `!intervaloVeio`, `f.IntervalSec = max(DefaultIntervalSec, l.IntervaloMinimoSec)`; `conferirIntervaloDoPlano` (400 antes do 409, como no PATCH); contagens; gancho; `n >= l.Alvos` → `ErrLimitReached`; teto por host.
+  - `Create` devolve o `*ValidationError` de dentro da transação sem o embrulho "gravar alvo" (junto de `ErrLimitReached` na lista do `errors.Is`, por `errors.As`).
+  - `lerParaEditar` devolve também os `Limites`; `editarAlvo` chama `conferirIntervaloDoPlano` **só se** `p.IntervalSec != nil && *p.IntervalSec != row.IntervalSec` (ruling R3), depois de `validate` e antes de `recusarRegraAcimaDoTeto`.
+  - A validação fora da transação continua igual: sem `interval_sec`, `camposDoCadastro` ainda põe 60 só para `validate` (o timeout é conferido contra o intervalo, e subir o intervalo nunca invalida o timeout).
 
-- [ ] **Step 0 (antes do merge, para D1):** na VPS de produção (srv2070196, pelo caminho do runbook), como o papel da aplicação não enxerga tudo, rodar pelo `psql` de administração a contagem `SELECT p.titular_id, count(t.*) FROM projects p JOIN users u ON u.id = p.titular_id LEFT JOIN targets t ON t.project_id = p.id WHERE NOT u.is_operator GROUP BY 1 HAVING count(t.*) > 20` (e o mesmo para heartbeats e intervalos < 300) e anotar o resultado no PR.
+- [ ] **Step 0 (antes do merge, informação para D1):** na VPS de produção (srv2070196, pelo caminho do runbook; **nunca** `ssh stillon`, que aponta ao host antigo), pelo `psql` de administração: `SELECT p.titular_id, count(t.id) FROM projects p JOIN users u ON u.id = p.titular_id LEFT JOIN targets t ON t.project_id = p.id WHERE NOT u.is_operator GROUP BY 1 HAVING count(t.id) > 20`, o mesmo para heartbeats (> 20), canais por projeto (`GROUP BY p.id HAVING count(c.id) > 5`) e alvos com `interval_sec < 300`. Anotar no PR quantas contas passam (D1 = sem retroatividade: nada muda nelas).
 - [ ] **Step 1: testes que falham**
-  - `TestFreeTitularStopsAtTwentyTargets` (`targets`): U grátis com 19 alvos (admin); `Create` passa; o 21º dá `ErrLimitReached`. Sabotagem: comparar com `tenancy.LimitesDe(true).Alvos` deixa vermelho.
-  - `TestOperatorTitularKeepsHundredTargets`: O operador com 99 alvos; `Create` passa; o 101º dá `ErrLimitReached`.
-  - `TestFreePlanTargetQuotaRace`: U com 19 alvos; dois `Create` simultâneos (o gancho `depoisDeContar` segura o primeiro até o segundo esperar a trava, como nos testes de corrida de hoje); exatamente um passa e o outro dá `ErrLimitReached`; via admin, 20 alvos.
-  - `TestFreePlanRefusesIntervalBelowMinimum`: U grátis, `Create` com `IntervalSec: 60` dá `*ValidationError` com `interval_sec: out_of_range`; com 300, passa.
-  - `TestCreateWithoutIntervalUsesPlanDefault`: `Create` sem `IntervalSec` grava 300 para U grátis e 60 para O.
-  - `TestPatchIntervalBelowMinimumRefused`: alvo de U com 300; `Update` com `IntervalSec: 120` dá `out_of_range`.
-  - `TestPatchOtherFieldKeepsLegacyInterval`: alvo de U com `interval_sec = 60` gravado via admin; `Update` só do nome passa e o intervalo continua 60.
-  - `TestMemberUsesTitularPlanNotOwn`: M grátis membro (`member`) do padrão de O: `Create` com 30 s passa. O membro do padrão de U: `Create` com 30 s dá `out_of_range`. Sabotagem: ler o plano de `scope.UserID` deixa os dois vermelhos.
-  - `TestTargetQuotaErrorsOnBothRoutes` (`httpapi`): U grátis com 20 alvos; `POST /api/v1/targets` e `POST /api/v1/projects/{padrão}/targets` dão 409 `target_limit_reached`; com `interval_sec: 60`, 422 com `interval_sec`.
-- [ ] **Step 2:** `go test -race -count=1 -p 1 ./internal/targets ./internal/httpapi -run 'TestFreeTitularStopsAtTwentyTargets|TestOperatorTitularKeepsHundredTargets|TestFreePlanTargetQuotaRace|TestFreePlanRefusesIntervalBelowMinimum|TestCreateWithoutIntervalUsesPlanDefault|TestPatchInterval|TestPatchOtherFieldKeepsLegacyInterval|TestMemberUsesTitularPlanNotOwn|TestTargetQuotaErrorsOnBothRoutes'`. Esperado: o 21º alvo passa (queria `ErrLimitReached`); 60 s passa (queria `out_of_range`).
-- [ ] **Step 3: implementar;** `make generate`. O padrão do intervalo é resolvido dentro da transação, depois de ler o plano: `cmp.Or(in.IntervalSec, max(DefaultIntervalSec, l.IntervaloMinimoSec))`.
-- [ ] **Step 4:** o comando do Step 2 passa, mais `go test -race -count=1 -p 1 ./internal/targets ./internal/storage ./internal/httpapi ./internal/prober ./cmd/...` e `sqlc diff`.
+  - `TestCreateStopsAtTheLimit` (reescrito, `limit_test.go`): U grátis com 19 alvos (admin, `encherAte`); `Create` passa; o 21º dá `ErrLimitReached`. Sabotagem: comparar com `tenancy.LimitesDe(true).Alvos` deixa vermelho.
+  - `TestConcurrentCreatesRespectTheLimit` (reescrito): U com 19; dois `Create` simultâneos com `SetDepoisDeContar`; exatamente um passa e o outro dá `ErrLimitReached`; via admin, 20. Sabotagem: contar antes de travar (`CountTitularTargets` antes de `travarAlvosDoTitular`) deixa 21.
+  - `TestOperatorTitularKeepsHundredTargets` (`plano_test.go`): O operador com 99; `Create` passa; o 101º dá `ErrLimitReached`.
+  - `TestFreePlanRefusesIntervalBelowMinimum`: U grátis, `Create` com `IntervalSec: 299` dá `*ValidationError` com `interval_sec`/`out_of_range`; com 300, passa. Sabotagem: tirar `conferirIntervaloDoPlano` do `Create`.
+  - `TestCreateWithoutIntervalUsesPlanDefault`: `Create` sem `IntervalSec` grava 300 para U grátis e 60 para O (lido via admin). Sabotagem: manter o `cmp.Or(..., DefaultIntervalSec)` sem o `max` → U recusado com `out_of_range`.
+  - `TestPatchIntervalBelowMinimumRefused`: alvo de U com 300; `Update` com `IntervalSec: 120` dá `out_of_range` e o intervalo continua 300.
+  - `TestPatchOtherFieldKeepsLegacyInterval`: alvo de U com `interval_sec = 60` gravado via admin; `Update` só do nome passa; `Update` com `IntervalSec: 60` (o mesmo valor, como manda um cliente que envia o objeto inteiro) também passa; o intervalo continua 60. Sabotagem: conferir sempre que `p.IntervalSec != nil` deixa o segundo vermelho.
+  - `TestMemberUsesTitularPlanNotOwn`: M grátis `member` do padrão de O: `Create` com 30 s passa. O `member` do padrão de U: `Create` com 30 s dá `out_of_range`. Sabotagem: ler o plano de `scope.UserID` (`UserIsOperator`) deixa os dois vermelhos.
+  - `TestOverQuotaAccountStillEditsAndDeletes` (D1): U grátis com 25 alvos (admin); `Update` do nome de um passa; `Delete` de outro passa; `Create` dá `ErrLimitReached` (24 > 20).
+  - `TestTargetQuotaErrorsOnBothRoutes` (`httpapi`): U grátis com 20 alvos; `POST /api/v1/targets` e `POST /api/v1/projects/{padrão}/targets` dão 409 `target_limit_reached`; com 19 alvos e `interval_sec: 60`, 400 `validation_failed` com `interval_sec`/`out_of_range` nas duas; com 20 alvos e `interval_sec: 60`, 400 (a validação vem antes da cota).
+  - `TestAcceptRefusedOverReceiverLimits/alvos` e `TestAcceptAtExactLimitPasses` (`transfer_test.go`): B grátis com 20 no padrão + 1 em PA → `targets.ErrLimitReached`; 19 + 1 passa. Sabotagem: deixar `transfer.go` comparando com `LimitesDe(true).Alvos` (100).
+- [ ] **Step 2:** `go test -race -count=1 -p 1 ./internal/targets ./internal/httpapi ./internal/tenancy/pgstore -run 'TestCreateStopsAtTheLimit|TestConcurrentCreatesRespectTheLimit|TestOperatorTitularKeepsHundredTargets|TestFreePlanRefusesIntervalBelowMinimum|TestCreateWithoutIntervalUsesPlanDefault|TestPatchInterval|TestPatchOtherFieldKeepsLegacyInterval|TestMemberUsesTitularPlanNotOwn|TestOverQuotaAccountStillEditsAndDeletes|TestTargetQuotaErrorsOnBothRoutes|TestAcceptRefusedOverReceiverLimits|TestAcceptAtExactLimitPasses'`. Esperado: o 21º alvo passa (queria `ErrLimitReached`); 299 s passa (queria `out_of_range`).
+- [ ] **Step 3: implementar;** `make generate`.
+- [ ] **Step 4:** o comando do Step 2 passa, mais `go test -race -count=1 -p 1 ./internal/targets ./internal/storage ./internal/httpapi ./internal/prober ./internal/tenancy/... ./cmd/...` e `sqlc diff`. Os e2e de `cmd/stillon` e os testes que gravam alvo de 60 s **via admin** (`InsertTargetParams`) não passam pelo `Create` e não mudam; o seed do compose, o e2e do painel (`demo@stillon.local`) e `deploy/ci/memoria/carga.py` (95 alvos de 30 s) usam o usuário do `stillon user create`, que é operador: conferir com `git grep -n 'user create' deploy .github` antes de dar por visto.
 - [ ] **Step 5:** `feat(targets): cota de 20 alvos e intervalo mínimo de 300 s para titular grátis`
 
 ### Task 5: heartbeats — teto do titular (simples)
 
 **Files:**
-- Modify: `internal/heartbeat/service.go:24-27,236-252` (`inserir`; sai `MaxPerUser`), testes que usam `heartbeat.MaxPerUser`
-- Test: `internal/heartbeat/plano_test.go`
+- Modify: `internal/heartbeat/service.go` (sai `MaxPerUser` :24-26; `inserir` :236-252 lê `ProjectTitularPlan` no lugar de `ProjectTitular`)
+- Modify: `internal/tenancy/pgstore/transfer.go:186` (`c.Heartbeats > tenancy.LimitesDe(operador).Heartbeats`)
+- Modify (testes que usam `heartbeat.MaxPerUser`): `internal/heartbeat/service_test.go` (`TestHeartbeatLimitHoldsUnderConcurrency` passa a 20, titular grátis; :25, :64, :77), `internal/httpapi/heartbeats_integration_test.go:1395`, `internal/httpapi/cotas_projetos_integration_test.go` (subteste `heartbeats`), `internal/tenancy/pgstore/transfer_test.go:329`
+- Test: `internal/heartbeat/plano_test.go` (novo), os de cima
 
 **Interfaces:**
-- Consumes: `ProjectTitularPlan` (Task 4), `tenancy.LimitesDe`.
-- Produces: `inserir` lê o plano antes de `LockTitularHeartbeats` e compara com `limites.Heartbeats`.
+- Consumes: `ProjectTitularPlan` (Task 4), `tenancy.LimitesDe`, `SetDepoisDeContar` (`internal/heartbeat/export_test.go`).
+- Produces: `inserir` lê o plano, toma `LockTitularHeartbeats(titular)` (chave de hoje), conta e compara com `l.Heartbeats`. `Create` e `Clone` passam por ele, então os dois ganham a regra.
 
 - [ ] **Step 1: testes que falham**
-  - `TestFreeTitularStopsAtTwentyHeartbeats`: U grátis com 20 (admin); `Create` e `Clone` dão `ErrLimitReached`. Sabotagem: comparar com 100.
+  - `TestFreeTitularStopsAtTwentyHeartbeats` (`plano_test.go`): U grátis com 20 (admin); `Create` e `Clone` dão `ErrLimitReached`; com 19, `Create` passa. Sabotagem: comparar com `LimitesDe(true).Heartbeats`.
   - `TestOperatorTitularKeepsHundredHeartbeats`: O com 99; `Create` passa; o seguinte dá `ErrLimitReached`.
-  - `TestFreePlanHeartbeatQuotaRace`: U com 19; dois `Create` simultâneos (gancho `depoisDeContar`); um passa.
-- [ ] **Step 2:** `go test -race -count=1 -p 1 ./internal/heartbeat -run 'TestFreeTitularStopsAtTwentyHeartbeats|TestOperatorTitularKeepsHundredHeartbeats|TestFreePlanHeartbeatQuotaRace'`. Esperado: o 21º passa.
+  - `TestHeartbeatLimitHoldsUnderConcurrency` (reescrito): U com 19; dois `Create` simultâneos com o gancho; um passa; via admin, 20.
+  - `TestAcceptRefusedOverReceiverLimits/heartbeats`: B grátis com 19 no padrão + 2 em PA → `heartbeat.ErrLimitReached`. Sabotagem: `transfer.go` com 100.
+- [ ] **Step 2:** `go test -race -count=1 -p 1 ./internal/heartbeat ./internal/tenancy/pgstore -run 'TestFreeTitularStopsAtTwentyHeartbeats|TestOperatorTitularKeepsHundredHeartbeats|TestHeartbeatLimitHoldsUnderConcurrency|TestAcceptRefusedOverReceiverLimits'`. Esperado: o 21º passa.
 - [ ] **Step 3: implementar.**
-- [ ] **Step 4:** o comando do Step 2 passa, mais `go test -race -count=1 -p 1 ./internal/heartbeat ./internal/httpapi`.
+- [ ] **Step 4:** o comando do Step 2 passa, mais `go test -race -count=1 -p 1 ./internal/heartbeat ./internal/httpapi ./internal/tenancy/...`.
 - [ ] **Step 5:** `feat(heartbeat): cota de 20 heartbeats para titular grátis`
 
 ### Task 6: canais — 5 por projeto (simples)
 
 **Files:**
-- Modify: `internal/storage/queries/channels.sql` (`CountProjectChannels`; `CountTitularChannels` sai do sqlc), `internal/notify/service.go:25-29,255-295` (`cabe`, `cabeNa`; sai `MaxChannels`), `internal/httpapi/cotas_projetos_integration_test.go` (subteste `canais` de `TestQuotaCountsSeeEveryProjectOfTheUser` sai: a regra mudou)
-- Modify (gerado): `internal/storage/db/channels.sql.go`
-- Test: `internal/notify/plano_test.go`, `internal/httpapi/cotas_plano_integration_test.go`
+- Modify: `internal/storage/queries/channels.sql` (`CountProjectChannels`; `CountTitularChannels` sai do sqlc; o comentário de :34 deixa de citar `notify.MaxChannels`), `internal/storage/queries/projects.sql` (`ProjectTitular` sai, se `git grep -n 'ProjectTitular(' -- '*.go'` não achar mais uso)
+- Modify: `internal/notify/service.go` (sai `MaxChannels` :25-29; `cabe` :262 e `cabeNa` :271-295), `internal/prober/avisos.go:17` (comentário: "no máximo `tenancy.LimitesDe(true).CanaisPorProjeto` canais")
+- Modify: `internal/tenancy/pgstore/transfer.go:188` (o canal deixa de somar os projetos do receptor: `CountProjectChannels(projectID) > LimitesDe(operador).CanaisPorProjeto`; `c.Canais` fica sem uso)
+- Modify (testes): `internal/notify/service_test.go` (`TestChannelLimitIsCheckedBeforeSending`, `TestConcurrentCreatesDoNotPassTheChannelLimit`: 5, titular grátis), `internal/httpapi/channels_integration_test.go`, `internal/httpapi/cotas_projetos_integration_test.go` (o subteste `canais` de `TestQuotaCountsSeeEveryProjectOfTheUser` sai: a regra mudou e `TestChannelQuotaIsPerProject` a substitui), `internal/tenancy/pgstore/transfer_test.go` (:338 e o :695, que chama `q.ProjectTitular`, passa a `ProjectTitularPlan`)
+- Modify (gerado): `internal/storage/db/channels.sql.go`, `internal/storage/db/projects.sql.go`
+- Test: `internal/notify/plano_test.go` (novo, pacote `notify`, como `service_test.go`), `internal/httpapi/cotas_plano_integration_test.go`
 
 **Interfaces:**
 - Consumes: `ProjectTitularPlan`, `LockUser`, `LockTitularChannels`.
@@ -250,59 +300,109 @@ func LimitesDe(isOperator bool) Limites
   -- name: CountProjectChannels :one
   SELECT count(*) FROM notif_channels WHERE project_id = sqlc.arg(project_id);
   ```
-  `cabeNa(ctx, q, sc, travar)`: com `travar`, as mesmas duas travas de hoje; conta só o projeto do escopo e compara com `limites.CanaisPorProjeto`. A pré-conferência (`cabe`) conta igual.
+  `cabeNa(ctx, q, sc, travar)`: lê `ProjectTitularPlan` nos dois modos; com `travar`, as mesmas duas travas de hoje (`LockUser` e `LockTitularChannels` do titular, para o binário anterior, que soma tudo com teto 10, contar em fila); conta só o projeto do escopo e compara com `l.CanaisPorProjeto`. A pré-conferência (`cabe`, antes do envio do teste ou da verificação) conta igual.
 
 - [ ] **Step 1: testes que falham**
-  - `TestChannelQuotaIsPerProject` (`httpapi`): U grátis titular de A (padrão) e B (`testdb.NovoProjeto`); A com 5 canais (admin); `POST /projects/{A}/channels` dá 409 `channel_limit_reached` e o `carteiroFalso` não recebe link; `POST /projects/{B}/channels` dá 201. Sabotagem: voltar a `CountTitularChannels` deixa o B vermelho.
+  - `TestChannelQuotaIsPerProject` (`httpapi`): U grátis titular de A (padrão) e B (`testdb.NovoProjeto`); A com 5 canais (admin); `POST /projects/{A}/channels` dá 409 `channel_limit_reached` e o testador/`carteiroFalso` não recebe nada; `POST /projects/{B}/channels` dá 201. Sabotagem: voltar a `CountTitularChannels` deixa o B vermelho.
   - `TestOperatorChannelQuotaIsTenPerProject` (`notify`): O com 9 canais num projeto; `Create` passa; o 11º dá `ErrLimitReached`.
-  - `TestFreePlanChannelQuotaRace` (`notify`): A com 4; dois `Create` simultâneos (gancho `depoisDeContar`); um passa.
-- [ ] **Step 2:** `go test -race -count=1 -p 1 ./internal/notify ./internal/httpapi -run 'TestChannelQuotaIsPerProject|TestOperatorChannelQuotaIsTenPerProject|TestFreePlanChannelQuotaRace'`. Esperado: o B dá 409 (queria 201).
-- [ ] **Step 3: implementar;** `make generate`. `TestTitularLockSharesKeyWithPreviousBinary` (2b) continua verde sem mudança: as chaves das travas não mudaram.
-- [ ] **Step 4:** o comando do Step 2 passa, mais `go test -race -count=1 -p 1 ./internal/notify ./internal/storage ./internal/httpapi` e `sqlc diff`.
+  - `TestConcurrentCreatesDoNotPassTheChannelLimit` (reescrito): A com 4; dois `Create` simultâneos (`b.svc.depoisDeContar`); um passa; via admin, 5.
+  - `TestAcceptRefusedOverReceiverLimits/canais` (reescrito): B grátis; PA com 6 canais (admin) → `notify.ErrLimitReached`. Novo `TestAcceptChannelsCountOnlyTheProject`: B grátis com 5 no padrão e PA com 5 → aceite passa. Sabotagem: manter `c.Canais` (soma) deixa o segundo vermelho.
+- [ ] **Step 2:** `go test -race -count=1 -p 1 ./internal/notify ./internal/httpapi ./internal/tenancy/pgstore -run 'TestChannelQuotaIsPerProject|TestOperatorChannelQuotaIsTenPerProject|TestConcurrentCreatesDoNotPassTheChannelLimit|TestChannelLimitIsCheckedBeforeSending|TestAcceptRefusedOverReceiverLimits|TestAcceptChannelsCountOnlyTheProject'`. Esperado: o B dá 409 (queria 201).
+- [ ] **Step 3: implementar;** `make generate`. `TestTitularLockSharesKeyWithPreviousBinary` (`internal/targets/cota_titular_test.go`) continua verde sem mudança: as chaves não mudaram.
+- [ ] **Step 4:** o comando do Step 2 passa, mais `go test -race -count=1 -p 1 ./internal/notify ./internal/storage ./internal/httpapi ./internal/tenancy/... ./internal/prober` e `sqlc diff`.
 - [ ] **Step 5:** `feat(notify): cota de 5 canais por projeto para titular grátis`
 
 ### Task 7: membros — teto do plano no aceite do convite (condicional ao PR 4)
 
-**Interface que o PR 4 deve expor** (registrada aqui; se o PR 4 já a trouxe, esta task só troca o número):
-- O aceite do convite, na **mesma transação** do `INSERT INTO project_members`, toma `pg_advisory_xact_lock(hashtextextended('stillon.members:' || project_id::text, 0))`, conta `count(*) FROM project_members WHERE project_id = $1 AND user_id <> titular_id` e compara com `tenancy.LimitesDe(titular_is_operator).MembrosPorProjeto` (via `ProjectTitularPlan`).
-- Acima do teto: `tenancy.ErrMemberLimit` → 409 `member_limit_reached` no aceite, sem consumir o convite (pode ser aceito depois que alguém sair).
+**Revisão de 28/11:** o PR 4 já trouxe o teto, e na **criação** do convite: `conferirTetoDeMembros`
+(`internal/tenancy/pgstore/invitations.go:93`) recusa quando membros além do titular + pendentes
+válidos já chegam ao teto, sob `stillon.members`; `AcceptTransfer` confere o mesmo contra o teto do
+receptor, sob a mesma trava. Com isso, todo convite aceitável já tem a vaga reservada e o aceite
+nunca passa do teto. Uma conferência no próprio aceite não é possível sem banco novo: o escopo do
+aceite (`InInvitationAcceptTx`) não liga `app.project_id`, e `project_members_do_projeto_select`
+(00048) esconde os outros membros (ruling R6). Esta task, então: tira os números duplicados de
+`tenancy/members.go` (um lugar só, Decisão 1) e trava o invariante do aceite num teste.
 
-**Files (se o PR 4 deixou um teto provisório):** o arquivo do aceite no PR 4 (procurar por `ErrMemberLimit` ou pela trava `stillon.members:`).
+**Files:**
+- Modify: `internal/tenancy/members.go` (saem `MaxMembersPerProject`, `MaxMembersForOperator` e `MemberLimit` :10-23), `internal/tenancy/pgstore/invitations.go:106` e `internal/tenancy/pgstore/transfer.go:210` (`tenancy.LimitesDe(operador).MembrosPorProjeto`), o comentário de `conferirTetoDeMembros` (diz que é ele quem garante o teto no aceite)
+- Modify (testes): `internal/tenancy/members_test.go` (`TestMemberLimit` :102 sai; `internal/tenancy/limites_test.go` já cobre `MembrosPorProjeto`, conferir antes)
+- Test: `internal/tenancy/pgstore/invitations_test.go` (novo teste)
 
-- [ ] **Step 1: testes que falham**
-  - `TestInviteAcceptStopsAtThreeMembersBeyondTitular`: projeto de U grátis com 3 membros além de U; o aceite do 4º dá `ErrMemberLimit` e o convite continua válido. Sabotagem: contar o titular junto (`user_id <> titular_id` removido) deixa o 3º recusado.
-  - `TestInviteAcceptRaceAtLastSeat`: 2 membros; dois aceites simultâneos; um passa.
-- [ ] **Step 2:** rodar os dois. Esperado: o 4º aceito (teto provisório maior).
-- [ ] **Step 3:** trocar o teto por `LimitesDe(...).MembrosPorProjeto`.
-- [ ] **Step 4:** os dois passam, mais o pacote do aceite.
-- [ ] **Step 5:** `feat(tenancy): cota de 3 membros além do titular no aceite do convite`
+**Interfaces:** nenhuma nova. `tenancy.ErrMemberLimit` → 409 `member_limit_reached` continua igual.
 
-Se o PR 4 não trouxe teto nenhum, a task implementa a interface acima inteira, com os mesmos testes.
+- [ ] **Step 1: teste que falha**
+  - `TestAcceptingEveryPendingInviteStaysWithinMemberLimit` (`invitations_test.go`, com `novoTimeConvite`, que já põe M e V além de A): remover V via admin (1 membro além de A); convidar x1 e x2 (3 vagas ocupadas); o convite de x3 dá `ErrMemberLimit`; x1 e x2 aceitam (`Accept` com os tokens) → 3 membros além de A e 0 pendentes; convidar x3 de novo dá `ErrMemberLimit`; remover M via admin; convidar x3 passa. Determinístico, sem corrida. Sabotagem: contar só os membros em `conferirTetoDeMembros` (sem `CountPendingInvitations`) deixa o primeiro convite de x3 passar, e o aceite dos três dá 4 membros (vermelho).
+  - Sabotagem dos números: `MembrosPorProjeto: 4` em `LimitesDe(false)` deixa vermelhos `TestPendingInvitationsCountTowardLimit` e `TestAcceptRefusedOverReceiverLimits/membros`, que já existem.
+- [ ] **Step 2:** `go test -race -count=1 -p 1 ./internal/tenancy/... -run 'TestAcceptingEveryPendingInviteStaysWithinMemberLimit|TestPendingInvitationsCountTowardLimit|TestConcurrentInvitesAtLimitOnlyOnePasses|TestOperatorTitularHasLargerMemberLimit|TestAcceptRefusedOverReceiverLimits'`. Esperado: o teste novo verde já no código de hoje (ele trava um invariante); por isso a sabotagem acima é obrigatória e entra no relatório da task.
+- [ ] **Step 3:** trocar `MemberLimit` por `LimitesDe(...).MembrosPorProjeto` e apagar as constantes.
+- [ ] **Step 4:** o comando do Step 2 passa, mais `go test -race -count=1 -p 1 ./internal/tenancy/... ./internal/httpapi -run 'Invit|Convite|Member|Membro|Transfer'`.
+- [ ] **Step 5:** `refactor(tenancy): teto de membros lido de LimitesDe`
 
 ### Task 8: intervalos legados abaixo do mínimo (só com D2 = a)
 
+D2 = (a), decidida pelo dono em 2026-11-27: a task entra. Duas partes: a migration (o que já está
+gravado) e o aceite da transferência (o que um operador passa a um titular grátis, ruling R4).
+
 **Files:**
-- Create: `internal/storage/migrations/<N>_intervalo_minimo_do_plano.sql`
-- Test: `internal/storage/intervalo_minimo_test.go`
+- Create: `internal/storage/migrations/00054_intervalo_minimo_do_plano.sql` (número provisório)
+- Modify: `internal/storage/queries/targets.sql` (`RaiseTargetIntervalsToMinimum`), `internal/tenancy/pgstore/transfer.go` (`AcceptTransfer`, depois de `conferirCotaDoReceptor` e antes de `AcceptTitularTransfer`)
+- Modify (gerado): `internal/storage/db/targets.sql.go`
+- Test: `internal/storage/intervalo_minimo_test.go` (novo), `internal/tenancy/pgstore/transfer_test.go`
 
 **Interfaces (Produces):**
 ```sql
 -- +goose Up
+-- Intervalo mínimo do plano grátis (D2 = a, PR 5): alvos de titular não
+-- operador abaixo de 300 s sobem a 300. next_run_at fica: a próxima sonda sai
+-- quando já ia sair, e as seguintes a cada 300 s.
+-- targets tem FORCE ROW LEVEL SECURITY: sem um escopo, o UPDATE não enxerga
+-- linha nenhuma e passa em silêncio. O do sondador abre targets
+-- (targets_prober_select/update, 00004) e projects (projects_prober_select,
+-- 00050); users não tem RLS.
 SET LOCAL lock_timeout = '5s';
+SELECT set_config('app.scope', 'prober', true);
 UPDATE targets t SET interval_sec = 300
   FROM projects p JOIN users u ON u.id = p.titular_id
  WHERE p.id = t.project_id AND NOT u.is_operator AND t.interval_sec < 300;
+SELECT set_config('app.scope', '', true);
+
 -- +goose Down
 -- Sem volta: o intervalo anterior não foi guardado (D2).
+SET LOCAL lock_timeout = '5s';
 SELECT 1;
 ```
-O mesmo `UPDATE`, idempotente, entra no começo da N+1 (Task 9), para pegar o que o binário anterior gravou durante o release.
+```sql
+-- O aceite da transferência sobe ao mínimo do receptor os alvos do projeto
+-- (a mesma regra da 00054). Roda no InProjectTx do receptor, sob a trava de
+-- alvos dele.
+-- name: RaiseTargetIntervalsToMinimum :execrows
+UPDATE targets SET interval_sec = sqlc.arg(minimo)::int
+ WHERE project_id = sqlc.arg(project_id) AND interval_sec < sqlc.arg(minimo)::int;
+```
+`AcceptTransfer` chama `RaiseTargetIntervalsToMinimum(projectID, LimitesDe(operador).IntervaloMinimoSec)`;
+para receptor operador (30) o UPDATE não acha linha (o CHECK de `targets` já impõe ≥ 30). A ordem de
+travas não muda: a linha de `projects` (`ProjectTransferState FOR UPDATE`) vem antes das linhas de
+`targets`, como no PATCH (`ProjectTitular FOR KEY SHARE` → `GetTargetForUpdate`).
 
-- [ ] **Step 1: teste que falha** — `TestLegacyIntervalsRaisedForFreeTitulars` (`MigrateUpTo(N-1)`, alvos de U grátis com 30 e 600 e de O com 30; `MigrateUpTo(N)`): U fica com 300 e 600, O com 30; `next_run_at` intacto.
-- [ ] **Step 2:** `go test -race -count=1 -p 1 ./internal/storage -run TestLegacyIntervalsRaisedForFreeTitulars`. Esperado: U continua com 30.
-- [ ] **Step 3:** escrever a migration.
-- [ ] **Step 4:** o teste passa, mais `go test -race -count=1 -p 1 ./internal/storage`.
+**Janela da release:** o binário anterior aceita 30 s até sair do ar. O plano original repetia o
+`UPDATE` na N+1 (Task 9), mas o 5.3 entra antes com a 00053. Ruling R5: depois do run verde do
+`Coolify release` do 5.2, conferir na VPS (a consulta de intervalos do Step 0 da Task 4); se
+achar alguma linha, um PR pequeno com uma migration que repete o `UPDATE` (idempotente). Nada de DML
+à mão em produção.
+
+- [ ] **Step 1: testes que falham**
+  - `TestLegacyIntervalsRaisedForFreeTitulars` (`intervalo_minimo_test.go`, no molde de `TestInvitationsMigrationDownRestoresCatalog`): `testdb.EmptyDatabase`, `MigrateUpTo(versao-1)`; via admin, alvos de U grátis com 30 e 600 e de O operador com 30, todos com `next_run_at` fixo; `MigrateUpTo(versao)`: U fica com 300 e 600, O com 30, os três `next_run_at` iguais. Sabotagens: sem o `set_config('app.scope', 'prober', true)` o U continua com 30 (a RLS esconde a linha); sem `NOT u.is_operator`, o O vai a 300.
+  - `TestLegacyIntervalsMigrationDownUp`: `MigrateUpTo(versao)`, Down de uma versão, Up de novo, sem erro (o Down não desfaz nada).
+  - `TestAcceptRaisesIntervalsToReceiverMinimum` (`transfer_test.go`): A operador, PA com alvos de 30 e 600 s (admin); B grátis aceita → 300 e 600, `next_run_at` intacto. Sabotagem: tirar a chamada do aceite deixa 30.
+  - `TestAcceptByOperatorKeepsIntervals`: A grátis, PA com alvo de 300 s; B operador aceita → 300 (o UPDATE não sobe nem desce nada).
+- [ ] **Step 2:** `go test -race -count=1 -p 1 ./internal/storage ./internal/tenancy/pgstore -run 'TestLegacyIntervals|TestAcceptRaisesIntervalsToReceiverMinimum|TestAcceptByOperatorKeepsIntervals'`. Esperado: a migration não existe (`versaoDaMigration` falha) e B fica com 30.
+- [ ] **Step 3:** escrever a migration e a query; `make generate`.
+- [ ] **Step 4:** o comando do Step 2 passa, mais `go test -race -count=1 -p 1 ./internal/storage ./internal/tenancy/...` e `sqlc diff`.
 - [ ] **Step 5:** `fix(storage): intervalos abaixo de 300 s sobem ao mínimo do plano grátis`
+
+**Antes do PR do 5.2:** `go build ./... && go vet ./... && make test`; renumerar a migration para o
+próximo número livre da `main`; `sh deploy/ci/checar-nome.sh`. Depois do merge: o run do
+`Coolify release` do SHA e a conferência da janela (R5).
 
 ---
 
@@ -589,84 +689,149 @@ Login: a senha é conferida como hoje (mesmo custo de Argon2id); certa e suspens
 
 # 5.7 — uso da conta e slugs reservados
 
+> **Revisado em 28/11 contra accb2fb4.** Pré-voo: `.superpowers/sdd/2026-11-27-pr5-cotas-abuso/preflight-5.7.md` (git-ignored).
+> - **Ordem:** a Task 18 não depende de nada e vai primeiro. A Task 17 só começa com o **5.3 na `main`** (usa `TetoDeEmailsDeConta.EnviadosHojePelaConta` e `contaemail.TetoDiarioPorConta`) e, de preferência, com o **5.2** também (antes dele, o `usage` mostra os limites do plano, que ainda não são os aplicados). Se o 5.3 atrasar, a Task 18 sai num PR sozinha.
+> - **Migration provisória: 00056** (5.2 = 00054, 6.2 = 00055). A numeração é renumerada antes do merge, contígua com o que estiver na `main`, e as listas de teste que citam o nome do arquivo (`migrationsDaCota`) acompanham.
+> - O que já está na `main` e muda o desenho original: `tenancy.LimitesDe` (5.1) já tem `MembrosPorProjeto`; o teto de membros do 4.2 conta **membros além do titular + convites pendentes válidos** (`conferirTetoDeMembros`); a suspensão (5.6) só barra `InProjectTx`, então `InUserTx` continua servindo ao titular suspenso; a página pública é `/p/{slug}`, sem colisão de rota com o painel.
+
 ### Task 17: `stillon user usage` (complexa)
 
 **Files:**
-- Create: `internal/storage/migrations/<N+3>_uso_do_titular.sql`
-- Modify: `internal/storage/queries/projects.sql` (`TitularUsage`), `internal/account/account.go` (`Usage`), `cmd/stillon/user.go`, `cmd/stillon/main.go` (o CLI monta o `TetoDeEmailsDeConta`), `internal/storage/guarda_escopo_test.go` (`TestOnlyQuotaFunctionsUseQuotaGUCs` aceita a N+3), `internal/storage/cota_titular_test.go` (`TestQuotaPoliciesAndFunctionsAreContained`: cinco políticas, cinco funções)
-- Modify (gerado): `internal/storage/db/projects.sql.go`
+- Create: `internal/storage/migrations/00056_uso_do_titular.sql`, `internal/storage/queries/uso.sql` (arquivo próprio: o 6.2 mexe em `queries/projects.sql`), `internal/account/uso.go`
+- Create (gerado): `internal/storage/db/uso.sql.go`
+- Modify: `cmd/stillon/user.go` (`usoUser`, `subcomandoConhecido`, `switch` de `runUser`, `abrirServico` devolve também o teto de e-mails, `runUsage`, comentário de `saidaNaoCadastrado`), `docs/deploy/vps.md` (seção de operação, ao lado de `suspend`/`unsuspend`, ~linha 4557: uma linha)
+- Modify (contratos): `internal/storage/guarda_escopo_test.go` (`migrationsDaCota` ganha a 00056; `chamadoresDeInUserTx` ganha `internal/account/uso.go`, motivo "relatório de uso do titular para o operador (CLI)"), `internal/storage/cota_titular_test.go` (`TestQuotaPoliciesAndFunctionsAreContained`: seis políticas e sete funções)
 - Test: `internal/storage/uso_do_titular_test.go`, `internal/account/uso_test.go`, `cmd/stillon/user_test.go`
 
-**Interfaces (Produces, N+3):**
+**Interfaces (Produces, 00056):**
 ```sql
+-- +goose Up
+SET LOCAL lock_timeout = '5s';
 CREATE POLICY project_members_cota_select ON project_members FOR SELECT
     USING (project_id = ANY (NULLIF(current_setting('app.cota_projetos', true), '')::uuid[]));
--- uso_do_titular(): o titular é o app.user_id da transação (NULL → 42501);
--- mesmo preâmbulo e mesma cláusula SET das funções da 00045.
-CREATE FUNCTION uso_do_titular()
-    RETURNS TABLE (project_id uuid, name text, is_default boolean,
-                   alvos bigint, heartbeats bigint, canais bigint, membros bigint) …
+CREATE POLICY project_invitations_cota_select ON project_invitations FOR SELECT
+    USING (project_id = ANY (NULLIF(current_setting('app.cota_projetos', true), '')::uuid[]));
+-- uso_do_titular(agora): o titular é o app.user_id da transação (NULL → 42501).
+-- Molde de cota_do_receptor (00051): LANGUAGE plpgsql, SET search_path = public, pg_temp
+-- (nenhum outro proconfig), guarda app.project_id em `escopo`, zera, liga
+-- app.cota_titular_id e app.cota_projetos (COALESCE(projetos, '{}')), roda o
+-- RETURN QUERY, zera os dois da cota e devolve app.project_id := escopo antes do RETURN.
+-- Colunas de saída com prefixo (p_id, p_nome...): project_id/name sem prefixo colidem
+-- com as colunas das tabelas no plpgsql (erro de referência ambígua).
+CREATE FUNCTION uso_do_titular(agora timestamptz)
+    RETURNS TABLE (p_id uuid, p_nome text, p_padrao boolean,
+                   n_alvos bigint, n_heartbeats bigint, n_canais bigint,
+                   n_membros bigint, n_convites bigint) …
+-- Uma linha por projeto com titular_id = app.user_id, ORDER BY is_default DESC, created_at, id.
+-- n_membros: vínculos com user_id <> titular (= CountMembersBesidesTitular).
+-- n_convites: accepted_at IS NULL AND expires_at > agora (= CountPendingInvitations).
+REVOKE EXECUTE ON FUNCTION uso_do_titular(timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION uso_do_titular(timestamptz) TO CURRENT_USER;
+-- +goose Down
+SET LOCAL lock_timeout = '5s';
+DROP FUNCTION uso_do_titular(timestamptz);
+DROP POLICY project_invitations_cota_select ON project_invitations;
+DROP POLICY project_members_cota_select ON project_members;
 ```
-`membros` conta os vínculos sem o titular. Down: `DROP FUNCTION`, `DROP POLICY`.
+```sql
+-- queries/uso.sql. Casts e AS para o sqlc, como em CotaDoReceptor.
+-- name: TitularUsage :many
+SELECT u.p_id::uuid AS id, u.p_nome::text AS name, u.p_padrao::boolean AS is_default,
+       u.n_alvos::bigint AS alvos, u.n_heartbeats::bigint AS heartbeats, u.n_canais::bigint AS canais,
+       u.n_membros::bigint AS membros, u.n_convites::bigint AS convites
+  FROM uso_do_titular(sqlc.arg(agora)::timestamptz) AS u;
+```
 ```go
+// internal/account/uso.go
 type UsoDoProjeto struct {
-    ID uuid.UUID; Nome string; Padrao bool
-    Alvos, Heartbeats, Canais, Membros int64
+    ID     uuid.UUID
+    Nome   string
+    Padrao bool
+    Alvos, Heartbeats, Canais, Membros, Convites int64
 }
 type Uso struct {
-    Email       string
-    Operador    bool
-    SuspensaEm  *time.Time
-    Limites     tenancy.Limites
-    Projetos    []UsoDoProjeto
-    EmailsHoje  int // da conta (Task 9)
+    Email            string
+    Operador         bool
+    SuspensaEm       *time.Time
+    Limites          tenancy.Limites // tenancy.LimitesDe(Operador): os do plano, como o 5.2 aplica
+    Projetos         []UsoDoProjeto  // padrão primeiro
+    EmailsHoje       int             // da conta (5.3)
     EmailsHojeGlobal int
 }
-func (s *Service) Usage(ctx context.Context, email string) (Uso, error)
+// ContagemDeEmailsDeConta é o que Usage lê do teto de e-mails de conta
+// (*storage.TetoDeEmailsDeConta satisfaz). account não importa contaemail (ciclo).
+type ContagemDeEmailsDeConta interface {
+    EnviadosHoje(ctx context.Context) (int, error)
+    EnviadosHojePelaConta(ctx context.Context, conta uuid.UUID) (int, error)
+}
+// Usage: ErrUserNotFound para e-mail sem conta. Só lê: sem trava e sem auditoria.
+// GetUserIDByEmail (users não tem RLS), depois InUserTx(id): UserIsOperator,
+// UserSuspension e TitularUsage(agora = s.clk.Now()) na mesma transação.
+func (s *Service) Usage(ctx context.Context, email string, emails ContagemDeEmailsDeConta) (Uso, error)
 ```
-Saída do CLI, uma linha por item, `ACIMA` ao lado do que passa do limite (D1):
+`abrirServico(ctx, dsn) (svc *account.Service, emails *storage.TetoDeEmailsDeConta, fechar func(), err error)`, com `storage.NewTetoDeEmailsDeConta(pool, clock.Real{}, contaemail.TetoDiario, contaemail.TetoDiarioPorConta)` (assinatura do 5.3). Os outros subcomandos ignoram `emails`.
+
+Saída do CLI (stdout, código 0). `ACIMA` só quando o valor passa **estritamente** do limite (no limite exato a conta está cheia, não acima). O nome do projeto sai com `%q` (o nome é do usuário: aspas e caracteres de controle escapados no terminal do operador). Membros comparam `membros + convites` com o limite, como o portão do convite:
 ```
 conta: x@y (grátis, ativa)
 projetos: 2/3
 alvos: 21/20 ACIMA
 heartbeats: 3/20
 e-mails de conta hoje: 4/10 (global 17/50)
-projeto "Projeto padrão": 15 alvos, 2 heartbeats, 5/5 canais, 1/3 membros
+projeto "Projeto padrão" (padrão): 15 alvos, 2 heartbeats, 5/5 canais, 1/3 membros
+projeto "Loja": 6 alvos, 1 heartbeats, 6/5 canais ACIMA, 2/3 membros (+2 convites) ACIMA
 ```
+Primeira linha: `(grátis, ativa)`, `(operador, ativa)` ou `(grátis, suspensa desde 2026-11-28 14:03 UTC)` (`time.UTC`, formato `2006-01-02 15:04`). Os denominadores de e-mail vêm de `contaemail.TetoDiarioPorConta` e `contaemail.TetoDiario` no CLI. Comentário no `.go`: não escrever o nome dos GUCs da cota (`TestOnlyQuotaFunctionsUseQuotaGUCs` varre os `.go` de produção, comentários inclusive).
 
-- [ ] **Step 1: testes que falham**
-  - `TestTitularUsageCountsEveryProject` (`storage`): U titular de A e B com alvos, heartbeats, canais e um membro M em B; em `InUserTx(U)`, `TitularUsage` traz as duas linhas com as contagens certas, e depois, na mesma transação, `count(*)` em `targets` é 0 e os `app.cota_*` são `''`.
-  - `TestTitularUsageWorksWhileSuspended`: `testdb.Suspender(U)`; a função ainda devolve as linhas.
-  - `TestTitularUsageRefusesWithoutUserScope`: em `InProberTx`, 42501.
-  - `TestUsageMarksOverQuota` (`account`): U grátis com 21 alvos (admin) → `Uso.Limites.Alvos == 20` e a soma dos projetos 21.
-  - `TestUserUsageCLI` (`cmd`): a saída tem as linhas acima, com `ACIMA` só onde passa; sem conta → `saidaNaoCadastrado`.
-- [ ] **Step 2:** `go test -race -count=1 -p 1 ./internal/storage ./internal/account ./cmd/stillon -run 'TestTitularUsage|TestUsageMarksOverQuota|TestUserUsageCLI|TestOnlyQuotaFunctionsUseQuotaGUCs|TestQuotaPoliciesAndFunctionsAreContained'`. Esperado: `function uso_do_titular() does not exist`.
-- [ ] **Step 3: implementar;** `make generate`.
-- [ ] **Step 4:** o comando do Step 2 passa, mais `make test` e `sqlc diff`.
+**Fica para depois:** propostas de transferência recebidas (não contam para o receptor até o aceite, que confere a cota); flag `--json`.
+
+- [ ] **Step 0:** `git log --oneline origin/main -- internal/storage/migrations | head` mostra a 00053 do 5.3 (e, se já entrou, a do 5.2). Sem o 5.3 na `main`, pare e avise: a Task 18 segue sozinha. Rebase na `main` e renumere a migration para o próximo número livre.
+- [ ] **Step 1: testes que falham** (helpers: `testdb.New`, `testdb.NovoProjeto`, `testdb.Membro`, `testdb.Convite`, `testdb.Suspender`, `testdb.Operador`, `testdb.Admin` para semear alvos/heartbeats/canais e para vencer/aceitar convite)
+  - `TestTitularUsageCountsEveryProject` (`storage`): U titular do padrão A (3 alvos, 1 heartbeat, 2 canais) e de B (2 alvos, 0 heartbeats, 5 canais, M membro `member`, 1 convite válido, 1 vencido, 1 aceito). Em `InUserTx(U)`, `TitularUsage` devolve duas linhas, A primeiro: A = (3, 1, 2, 0, 0); B = (2, 0, 5, 1, 1). Na mesma transação, depois: `count(*)` em `targets` é 0 e `current_setting('app.cota_projetos', true)` e `…cota_titular_id…` são `''`. Sabotagens: tirar `user_id <> titular` → membros de A vira 1; contar canais com `ANY (projetos)` → A e B com 7; tirar o `expires_at > agora` → convites 2; tirar a restauração de `app.cota_projetos` → `count(*)` em `targets` vira 5.
+  - `TestTitularUsageIgnoresProjectsWhereOnlyMember`: U membro do projeto de O; em `InUserTx(U)`, só os projetos de que U é titular. Sabotagem: filtrar por projeto visível em vez de `titular_id` → aparece o de O.
+  - `TestTitularUsageWorksWhileSuspended`: `testdb.Suspender(U)`; as linhas voltam iguais. Sabotagem: `AND NOT projeto_suspenso(p.id)` → zero linhas.
+  - `TestTitularUsageRefusesWithoutUserScope`: em `InProberTx`, erro com SQLSTATE 42501. Sabotagem: tirar o `IF titular IS NULL THEN RAISE` → zero linhas sem erro.
+  - `TestUsageMarksOverQuota` (`account`): U grátis com 21 alvos (admin) no padrão; contagem falsa de e-mails devolvendo global 17 e conta 4 → `Uso.Limites == tenancy.LimitesDe(false)`, soma dos `Alvos` 21, `EmailsHojeGlobal == 17`, `EmailsHoje == 4`, `Operador == false`, `SuspensaEm == nil`. Sabotagens: `LimitesDe(true)` → `Alvos` 100; trocar as duas contagens → 4 e 17.
+  - `TestUsageOperatorAndSuspended`: O operador → `Limites == LimitesDe(true)`; U suspenso → `SuspensaEm` não nulo e as linhas ainda vêm.
+  - `TestUsageUnknownEmail`: `errors.Is(err, account.ErrUserNotFound)`.
+  - `TestUserUsageCLI` (`cmd`, tabela no molde de `TestUserSuspendCLI`, `stdinProibido`): o cenário do bloco acima semeado por admin (contas `account_email_daily` = 17 e a da conta, tabela da 00053, = 4) dá exatamente aquele stdout; e-mail sem conta → código 4 e `stillon user: nenhum usuário com o e-mail ninguem@exemplo.com; nada foi alterado`; argumento sobrando → 2 e `argumento inesperado: "x"`. Sabotagem: `>=` no lugar de `>` → `5/5 canais ACIMA` e o teste fica vermelho.
+  - `TestUserSubcommandsListedInUsage`: passa a exigir também `stillon user usage --email`.
+- [ ] **Step 2:** `go test -race -count=1 -p 1 ./internal/storage ./internal/account ./cmd/stillon -run 'TestTitularUsage|TestUsage|TestUserUsageCLI|TestUserSubcommandsListedInUsage|TestOnlyQuotaFunctionsUseQuotaGUCs|TestQuotaPoliciesAndFunctionsAreContained|TestInUserTxOnlyInPersonalContexts'`. Esperado: não compila (`q.TitularUsage undefined`, `svc.Usage undefined`); com a migration e a query antes do Go, `function uso_do_titular(timestamp with time zone) does not exist`; com a migration, as duas guardas de contenção ficam vermelhas até as listas mudarem.
+- [ ] **Step 3: implementar;** `make generate` e `sqlc diff`.
+- [ ] **Step 4:** o comando do Step 2 passa, mais `go build ./... && go vet ./... && make test`.
 - [ ] **Step 5:** `feat(cli): stillon user usage com projetos, contagens e e-mails do dia`
 
 ### Task 18: slugs reservados da status page (simples)
 
+**Onde o slug é validado hoje:** `internal/statuspage/statuspage.go:49` (`slugRE`, par do CHECK da 00006) em `validate` (`:100-107`), chamado no `Create` antes da transação e no `Update` depois de `aplicarPatch`, sob a trava de `lerTravada` (`service.go:69-133`); a unicidade vem do UNIQUE `status_pages_slug_key` traduzido para `ErrSlugTaken` (`service.go:274-281`) → 409 `slug_taken` (`httpapi/statuspagehandlers.go:162`). No painel, a mesma regex em `web/src/features/statuspage/PaginaStatusPage.tsx:26`, que já trata `slug_taken` ("Este endereço já está em uso."). Nenhuma lista reservada existe; o comentário de `ErrSlugTaken` (`statuspage.go:27`) já a menciona.
+
 **Files:**
 - Create: `internal/statuspage/slugs_reservados.go`
-- Modify: `internal/statuspage/service.go` (`Create`; `Update` só quando o slug muda), `internal/statuspage/statuspage.go:27` (comentário)
-- Test: `internal/statuspage/slugs_reservados_test.go`, `internal/httpapi/statuspages_projeto_integration_test.go`
+- Modify: `internal/statuspage/service.go` (`Create`: depois de `validate`, antes da transação; `Update`: dentro da transação, depois de `validate`, só quando `in.Slug != antes.Slug`), `internal/statuspage/statuspage.go:27` (o comentário cita `slugReservado`)
+- Test: `internal/statuspage/slugs_reservados_test.go` (`package statuspage`), `internal/httpapi/statuspages_projeto_integration_test.go`
+- Sem mudança: `apierr`, `ERROS_DO_SERVIDOR` (o 409 `slug_taken` já existe), painel, migrations.
 
 **Interfaces (Produces):**
 ```go
-// slugReservado: a lista abaixo e todo slug que começa com "stillon".
+// slugReservado: os nomes da lista e todo slug que começa com "stillon" ou
+// "still-on". A lista é um switch (ou um map não exportado), sem estado mutável
+// exportado. Não vale para a página que já tem o slug (Update compara com o
+// atual relido sob a trava).
 func slugReservado(slug string) bool
 ```
-Lista inicial: `admin`, `administrador`, `api`, `app`, `assets`, `auth`, `blog`, `cdn`, `conta`, `contas`, `dashboard`, `docs`, `help`, `ajuda`, `login`, `entrar`, `cadastro`, `signup`, `logout`, `mail`, `email`, `painel`, `privacidade`, `termos`, `root`, `static`, `status`, `suporte`, `support`, `www`, `oficial`, `official`, `security`, `seguranca`, `billing`, `pagamento`, `healthchecks`, `google`, `microsoft`, `apple`, `amazon`, `aws`, `azure`, `cloudflare`, `github`, `gitlab`, `paypal`, `stripe`, `facebook`, `meta`, `instagram`, `whatsapp`, `netflix`, `nubank`, `itau`, `bradesco`, `santander`, `caixa`, `bancodobrasil`, `pix`, `mercadopago`, `mercadolivre`, `resend`, `hostinger`.
+Lista: `admin`, `administrador`, `api`, `app`, `assets`, `auth`, `blog`, `cdn`, `conta`, `contas`, `account`, `dashboard`, `docs`, `help`, `ajuda`, `login`, `entrar`, `cadastro`, `signup`, `logout`, `mail`, `email`, `painel`, `privacidade`, `termos`, `root`, `static`, `status`, `suporte`, `support`, `www`, `oficial`, `official`, `security`, `seguranca`, `billing`, `pagamento`, `healthchecks`, e as rotas de conta do painel: `confirm-email`, `forgot-password`, `reset-password`, `settings`, `configuracoes`, `projects`, `projetos`, `invite`, `convite`, `convites`, `export`, `exportar`; marcas: `google`, `microsoft`, `apple`, `amazon`, `aws`, `azure`, `cloudflare`, `github`, `gitlab`, `paypal`, `stripe`, `facebook`, `meta`, `instagram`, `whatsapp`, `netflix`, `nubank`, `itau`, `bradesco`, `santander`, `caixa`, `bancodobrasil`, `pix`, `mercadopago`, `mercadolivre`, `resend`, `hostinger`. A página pública mora em `/p/{slug}`: a lista evita confusão e phishing ("stillon.tech/p/reset-password"), não colisão de rota.
 
+**Retroatividade:** pergunta ao dono (P1 do pré-voo). O plano segue a recomendação (a): a página que já tem um slug reservado fica com ele, e ninguém novo o adota. Se o dono escolher outra opção, esta task muda antes do Step 3.
+
+- [ ] **Step 0 (informativo, antes do merge):** na produção, `SELECT count(*) FROM status_pages WHERE slug = ANY(<lista>) OR slug LIKE 'stillon%' OR slug LIKE 'still-on%'` e anotar o número no PR.
 - [ ] **Step 1: testes que falham**
-  - `TestReservedSlugs` (tabela): `admin`, `www`, `stillon`, `stillon-status`, `paypal` → `true`; `minha-loja`, `status-da-loja` → `false`.
-  - `TestCreateWithReservedSlugIsTaken` (`httpapi`): `POST /projects/{id}/status-pages` com `admin` dá 409 `slug_taken`, igual a slug ocupado.
-  - `TestRenameToReservedSlugIsTaken`: `PATCH` para `api` dá 409 `slug_taken`.
-  - `TestExistingReservedSlugKeepsWorking`: página com slug `status` gravada via admin; `PATCH` só do título passa.
+  - `TestReservedSlugs` (tabela): `admin`, `www`, `termos`, `privacidade`, `reset-password`, `stillon`, `stillon-status`, `still-on`, `paypal` → `true`; `minha-loja`, `status-da-loja`, `meu-stillon`, `administradora` → `false`. Sabotagens: sem o prefixo → `stillon-status` falso; `strings.Contains` no lugar de `HasPrefix` → `meu-stillon` verdadeiro; prefixo da lista inteira (`admin*`) → `administradora` verdadeiro.
+  - `TestCreateWithReservedSlugIsTaken` (`httpapi`): `POST /api/v1/projects/{id}/status-pages` com `admin` → 409 `slug_taken`, igual a slug ocupado; o `GET` da página do projeto continua 404 (nada gravado). Sabotagem: pular a conferência no `Create` → 201.
+  - `TestRenameToReservedSlugIsTaken`: página `minha-loja`; `PATCH` com `slug: "api"` → 409 `slug_taken`; o `GET` ainda mostra `minha-loja`. Sabotagem: conferir só no `Create` → 200.
+  - `TestExistingReservedSlugKeepsWorking`: página com slug `status` gravada via admin, publicada; `PATCH` só de `title` → 200; `PATCH` com `slug: "status"` (o mesmo) → 200; `GET /p/status` → 200. Sabotagem: conferir `slugReservado(in.Slug)` sem comparar com `antes.Slug` → 409 no `PATCH` do título.
 - [ ] **Step 2:** `go test -race -count=1 -p 1 ./internal/statuspage ./internal/httpapi -run 'TestReservedSlugs|TestCreateWithReservedSlugIsTaken|TestRenameToReservedSlugIsTaken|TestExistingReservedSlugKeepsWorking'`. Esperado: `undefined: slugReservado`.
 - [ ] **Step 3: implementar.**
-- [ ] **Step 4:** o comando do Step 2 passa, mais `go test -race -count=1 -p 1 ./internal/statuspage ./internal/httpapi`.
+- [ ] **Step 4:** o comando do Step 2 passa, mais `go test -race -count=1 -p 1 ./internal/statuspage ./internal/httpapi` e `go build ./... && go vet ./...`.
 - [ ] **Step 5:** `feat(statuspage): slugs reservados respondem como ocupados`
 
 ---

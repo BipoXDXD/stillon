@@ -35,16 +35,17 @@ func (q *Queries) ConfirmChannel(ctx context.Context, arg ConfirmChannelParams) 
 	return result.RowsAffected(), nil
 }
 
-const countTitularChannels = `-- name: CountTitularChannels :one
-SELECT cota_canais_do_titular($1::uuid)::bigint
+const countProjectChannels = `-- name: CountProjectChannels :one
+SELECT count(*) FROM notif_channels WHERE project_id = $1::uuid
 `
 
-// Conta no escopo de quem chama: projeto que ele não enxerga é 42501.
-func (q *Queries) CountTitularChannels(ctx context.Context, projectID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countTitularChannels, projectID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
+// A cota de canais é por projeto (tenancy.Limites.CanaisPorProjeto). Roda
+// no escopo do projeto: a RLS só mostra os canais dele.
+func (q *Queries) CountProjectChannels(ctx context.Context, projectID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countProjectChannels, projectID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const deleteChannel = `-- name: DeleteChannel :execrows
@@ -66,7 +67,7 @@ func (q *Queries) DeleteChannel(ctx context.Context, arg DeleteChannelParams) (i
 
 const disableEmailChannelsCreatedBy = `-- name: DisableEmailChannelsCreatedBy :execrows
 UPDATE notif_channels SET enabled = false
- WHERE project_id = $1 AND user_id = $2
+ WHERE project_id = $1 AND user_id = $2::uuid
    AND kind = 'email' AND enabled
 `
 
@@ -77,7 +78,8 @@ type DisableEmailChannelsCreatedByParams struct {
 
 // Membro removido (ou que sai) do projeto: os canais de e-mail que ele criou
 // ali param de avisar, porque o endereço é dele (decisão 5 do 2b). Os de
-// outros tipos e os de outros projetos ficam como estão.
+// outros tipos e os de outros projetos ficam como estão. O ::uuid mantém o
+// parâmetro uuid.UUID com a coluna anulável (00055); NULL nunca casa.
 func (q *Queries) DisableEmailChannelsCreatedBy(ctx context.Context, arg DisableEmailChannelsCreatedByParams) (int64, error) {
 	result, err := q.db.Exec(ctx, disableEmailChannelsCreatedBy, arg.ProjectID, arg.UserID)
 	if err != nil {
@@ -183,7 +185,7 @@ const insertChannel = `-- name: InsertChannel :exec
 INSERT INTO notif_channels (id, user_id, kind, config_enc, verified_at,
                             verify_token_hash, verify_expires_at, enabled, created_at,
                             project_id)
-VALUES ($1, $2, $3, $4,
+VALUES ($1, $2::uuid, $3, $4,
         $5, $6, $7,
         true, $8, $9::uuid)
 `
@@ -272,7 +274,7 @@ type ListChannelsRow struct {
 }
 
 // Sem paginação: a listagem traz os canais do projeto, que nunca passam do
-// limite pequeno do titular, somando os projetos dele (notify.MaxChannels).
+// limite pequeno por projeto (tenancy.Limites.CanaisPorProjeto).
 func (q *Queries) ListChannels(ctx context.Context, projectID uuid.UUID) ([]ListChannelsRow, error) {
 	rows, err := q.db.Query(ctx, listChannels, projectID)
 	if err != nil {
@@ -322,8 +324,8 @@ SELECT id FROM users WHERE id = $1 FOR UPDATE
 `
 
 // Canais (spec §8, §5.8). As do dono rodam sob InProjectTx e filtram por
-// project_id; as exceções são a cota do titular do projeto (LockUser,
-// LockTitularChannels, CountTitularChannels). FindChannelByVerification e
+// project_id; as exceções são as travas da cota do titular do projeto
+// (LockUser, LockTitularChannels). FindChannelByVerification e
 // ConfirmChannel rodam sob InVerifyTx.
 // A trava do binário anterior, que serializava as criações de canal pelo
 // usuário (o titular, único membro): fica para os dois binários contarem em

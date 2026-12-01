@@ -25,6 +25,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/config"
 	"github.com/BipoXDXD/stillon/internal/crypto"
+	"github.com/BipoXDXD/stillon/internal/discordlink"
 	"github.com/BipoXDXD/stillon/internal/exportacao"
 	"github.com/BipoXDXD/stillon/internal/heartbeat"
 	"github.com/BipoXDXD/stillon/internal/httpapi"
@@ -75,9 +76,10 @@ func apiSemBanco(t *testing.T) (*httptest.Server, *clock.Fake) {
 	}
 	segundoFator := auth.NewTOTP(pool, box, "StillOn")
 	store := auth.NewPGStore(pool)
+	contas := account.NewService(pool, segundoFator, clk, cfg.IPHashKey)
 	srv := httptest.NewServer(httpapi.Routes(ctx, cfg, httpapi.Deps{
 		Store: store, Sessions: auth.NewManager(store, clk, cfg.IPHashKey), TOTP: segundoFator,
-		Accounts:        account.NewService(pool, segundoFator, clk, cfg.IPHashKey),
+		Accounts:        contas,
 		Proofs:          auth.NewFamilyProofs(pool, clk),
 		Targets:         targets.NewService(pool, box, clk),
 		Incidents:       history.NewService(pool, clk),
@@ -99,6 +101,8 @@ func apiSemBanco(t *testing.T) (*httptest.Server, *clock.Fake) {
 		Clock:           clk, Ready: pool.Ping,
 		LimitesIP:  storage.NewOrcamentosPorIP(pool, clk),
 		Exportacao: exportacao.Novo(pool, box, clk),
+		Exclusao:   account.NovaExclusao(contas, box, &mailerDeContaFalso{}),
+		Discord:    discordlink.NewService(pool, discordlink.Options{}, nil, clk, cfg.IPHashKey),
 	}))
 	t.Cleanup(srv.Close)
 	return srv, clk
@@ -151,6 +155,7 @@ func TestBancoForaNaoVazaNadaEmNenhumaRota(t *testing.T) {
 			"POST /api/v1/auth/login":       `{"email":"` + canario + `@exemplo.com","password":"` + canario + `"}`,
 			"POST /api/v1/auth/password":    `{"current_password":"` + canario + `","new_password":"` + canario + `","totp_code":"` + canario + `"}`,
 			"POST /api/v1/auth/totp/verify": `{"challenge":"` + desafio + `","code":"` + canario + `"}`,
+			"DELETE /api/v1/me":             `{"password":"` + canario + `","totp_code":"` + canario + `"}`,
 		},
 	}
 	c.proibidos = append([]string{c.canario, c.tokenDeURL, c.slug}, marcasDeDetalheInterno...)

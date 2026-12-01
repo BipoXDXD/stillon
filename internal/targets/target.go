@@ -13,7 +13,8 @@ import (
 
 var ErrNotFound = errors.New("alvo não encontrado")
 
-// ErrLimitReached: o titular já tem MaxTargetsPerUser alvos, somando os
+// ErrLimitReached: o titular já tem o teto de alvos do plano dele
+// (tenancy.LimitesDe(...).Alvos; o maior é LimitesDe(true).Alvos), somando os
 // projetos dele.
 var ErrLimitReached = errors.New("limite de alvos atingido")
 
@@ -126,14 +127,11 @@ const (
 	DefaultDegradedThresholdMS int32 = 2000
 
 	DefaultPageSize int32 = 50
-	MaxPageSize     int32 = 100
-
-	// MaxTargetsPerUser é o teto de alvos por titular, somando os projetos
-	// dele (o nome fica até o PR 5). É o mesmo número de MaxPageSize, então
-	// uma página de GET /targets sempre cabe todos os alvos de um projeto, e
-	// o custo de GET /targets/summary, que não pagina, tem teto (~33 ms e
-	// ~180 KB com 100 alvos, medidos na spec).
-	MaxTargetsPerUser = int64(MaxPageSize)
+	// MaxPageSize é o mesmo número de tenancy.LimitesDe(true).Alvos, o maior
+	// teto de alvos por titular: uma página de GET /targets sempre cabe todos
+	// os alvos de um projeto, e o custo de GET /targets/summary, que não
+	// pagina, tem teto (~33 ms e ~180 KB com 100 alvos, medidos na spec).
+	MaxPageSize int32 = 100
 
 	// DefaultContentRulesPerHost é o teto de alvos com regra de conteúdo por
 	// host quando o serviço nasce sem ComTetoDeRegrasPorHost. O padrão

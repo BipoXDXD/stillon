@@ -21,6 +21,8 @@ import (
 	"github.com/BipoXDXD/stillon/internal/config"
 	"github.com/BipoXDXD/stillon/internal/contaemail"
 	"github.com/BipoXDXD/stillon/internal/crypto"
+	"github.com/BipoXDXD/stillon/internal/discordapi"
+	"github.com/BipoXDXD/stillon/internal/discordlink"
 	"github.com/BipoXDXD/stillon/internal/exportacao"
 	"github.com/BipoXDXD/stillon/internal/heartbeat"
 	"github.com/BipoXDXD/stillon/internal/httpapi"
@@ -146,6 +148,17 @@ const avisoDeBloqueioACada = time.Minute
 // exemplo —, o contexto do grupo cancela, os outros encerram, e o processo
 // sai com erro, em vez de seguir meio vivo.
 func run(ctx context.Context, cfg *config.Config) error {
+	// A vinculação Discord é da API e se valida antes do banco: um convite
+	// inválido derruba o boot aqui, sem esperar a conexão.
+	var discordOpts discordlink.Options
+	var discordAPI discordlink.API
+	if cfg.Role.RunsAPI() {
+		var err error
+		if discordOpts, discordAPI, err = discordDoBoot(cfg); err != nil {
+			return err
+		}
+	}
+
 	pool, err := storage.NewPoolNamed(ctx, cfg.DatabaseURL, "stillon-"+string(cfg.Role))
 	if err != nil {
 		return err
@@ -255,6 +268,8 @@ func run(ctx context.Context, cfg *config.Config) error {
 			Clock:       clk,
 			LimitesIP:   limitesIP,
 			Exportacao:  exportacao.Novo(pool, box, clk),
+			Exclusao:    account.NovaExclusao(contas, box, mailerDeConta(enviador)),
+			Discord:     discordlink.NewService(pool, discordOpts, discordAPI, clk, cfg.IPHashKey),
 			Ready:       pool.Ping,
 			Cadastro:    account.NewCadastro(pool, clk, mailerDeConta(enviador), links),
 			Recuperacao: account.NewRecuperacao(pool, clk, mailerDeConta(enviador), links),
@@ -262,6 +277,12 @@ func run(ctx context.Context, cfg *config.Config) error {
 			// Desligado (sem o par do Turnstile ou sem e-mail), signup e
 			// forgot dão 404; a confirmação e a redefinição seguem no ar.
 			CadastroPublico: httpapi.ConfigCadastro{Habilitado: cfg.SignupEnabled(), SiteKey: cfg.TurnstileSiteKey},
+		}
+		// O worker da vinculação Discord acompanha a API: concilia o cargo e
+		// limpa as tentativas vencidas. Desligada, as linhas ficam paradas.
+		if cfg.DiscordEnabled() {
+			worker := discordlink.NewWorker(pool, discordAPI, clk)
+			g.Go(func() error { return worker.Run(gctx) })
 		}
 		apiParou := servir(gctx, g, httpapi.NewServer(cfg, httpapi.Routes(gctx, cfg, deps)), "api", cfg.ShutdownGrace)
 		if enviador != nil {
@@ -421,4 +442,30 @@ func servir(ctx context.Context, g *errgroup.Group, srv *http.Server, nome strin
 		return err
 	})
 	return encerrou
+}
+
+// discordDoBoot monta as opções e o cliente da vinculação Discord. Desligada
+// (as seis variáveis vazias), sai com o zero e sem cliente: o serviço responde
+// unavailable sem chamar ninguém. Ligada, o convite passa pelo ParseInviteURL,
+// e o erro nomeia a variável sem repetir o valor. O config.Load já cobrou as
+// seis juntas e os IDs no formato do Discord.
+func discordDoBoot(cfg *config.Config) (discordlink.Options, discordlink.API, error) {
+	if !cfg.DiscordEnabled() {
+		return discordlink.Options{}, nil, nil
+	}
+	convite, err := discordlink.ParseInviteURL(cfg.DiscordInviteURL)
+	if err != nil {
+		return discordlink.Options{}, nil, fmt.Errorf("DISCORD_INVITE_URL: %w", err)
+	}
+	opts := discordlink.Options{
+		Enabled:     true,
+		ClientID:    cfg.DiscordOAuthClientID,
+		GuildID:     cfg.DiscordGuildID,
+		RoleID:      cfg.DiscordVerifiedRoleID,
+		RedirectURL: httpapi.DiscordRedirectURL(cfg.PublicBaseURL),
+		InviteURL:   convite,
+	}
+	api := discordapi.NewClient(cfg.DiscordOAuthClientID,
+		crypto.Secret(cfg.DiscordOAuthClientSecret), crypto.Secret(cfg.DiscordBotToken))
+	return opts, api, nil
 }

@@ -52,6 +52,14 @@ const (
 	CodeAlreadyMember       ErrorCode = "already_member"
 	CodeInvitationOther     ErrorCode = "invitation_other_account"
 	CodeTransferTarget      ErrorCode = "titular_transfer_target"
+	// A exclusão de projeto (PR 6.2).
+	CodeDefaultProjectProtected ErrorCode = "default_project_protected"
+	// A exclusão de conta (PR 6.3).
+	CodeAccountDeletionBlocked ErrorCode = "account_deletion_blocked"
+	CodeOperatorAccount        ErrorCode = "operator_account"
+	// A vinculação com o Discord.
+	CodeDiscordAlreadyLinked ErrorCode = "discord_already_linked"
+	CodeDiscordLinkActive    ErrorCode = "discord_link_active"
 	// #nosec G101 -- o regex do gosec bate no NOME da constante ("Token"); o valor é um código de erro da API, não um segredo.
 	CodeTokenInvalid ErrorCode = "token_invalid"
 )
@@ -123,6 +131,20 @@ var errorTable = map[ErrorCode]struct {
 	// A titularidade só vai para outro owner do projeto, e o Projeto padrão
 	// não é transferido (PR 4.3).
 	CodeTransferTarget: {http.StatusConflict, "A titularidade só pode ser transferida para outro owner, e o Projeto padrão não é transferido."},
+	// O Projeto padrão não é excluído enquanto as rotas antigas dependerem
+	// dele (PR 6.2).
+	CodeDefaultProjectProtected: {http.StatusConflict, "O Projeto padrão não pode ser excluído."},
+	// A conta é titular de projetos com outros membros (PR 6.3). Sem a lista:
+	// o painel a lê em GET /me/deletion-preview.
+	CodeAccountDeletionBlocked: {http.StatusConflict, "Transfira a titularidade ou remova os membros dos projetos compartilhados antes de excluir a conta."},
+	// Sem a conta do operador, ninguém administra a instância pelo CLI.
+	CodeOperatorAccount: {http.StatusConflict, "A conta do operador não pode ser excluída pela API."},
+	// A conta já tem vínculo com o Discord, em qualquer estado: o início
+	// novo é recusado até a remoção terminar. Não diz qual identidade.
+	CodeDiscordAlreadyLinked: {http.StatusConflict, "Esta conta já está vinculada a uma conta do Discord."},
+	// A exclusão de conta espera o vínculo com o Discord sair: desvincule e
+	// aguarde a remoção do cargo.
+	CodeDiscordLinkActive: {http.StatusConflict, "Desvincule a conta do Discord e aguarde a remoção antes de excluir a conta."},
 }
 
 // FieldError aponta o campo culpado de um 400. Field e Reason vêm de

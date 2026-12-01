@@ -44,7 +44,7 @@ func TestPublicPageRendersWithoutLeaking(t *testing.T) {
 		t.Fatal(err)
 	}
 	alvoSecreto := map[string]any{
-		"name": "db-primario-interno", "url": "https://interno.exemplo.com/saude-secreta", "interval_sec": 60,
+		"name": "db-primario-interno", "url": "https://interno.exemplo.com/saude-secreta", "interval_sec": 300,
 		"headers": map[string]string{"Authorization": "Bearer token-do-cliente"},
 	}
 	var alvo alvoJSON

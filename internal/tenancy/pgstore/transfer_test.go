@@ -322,11 +322,11 @@ func TestAcceptRefusedOverReceiverLimits(t *testing.T) {
 			testdb.NovoProjeto(t, c.b, "B3")
 		}, tenancy.ErrProjectLimit},
 		{"alvos", func(t *testing.T, _ *pgxpool.Pool, c cessao) {
-			encher(t, encherAlvos, c.b, c.padraoB, targets.MaxTargetsPerUser)
+			encher(t, encherAlvos, c.b, c.padraoB, tenancy.LimitesDe(false).Alvos)
 			encher(t, encherAlvos, c.a, c.pa, 1)
 		}, targets.ErrLimitReached},
 		{"heartbeats", func(t *testing.T, _ *pgxpool.Pool, c cessao) {
-			encher(t, encherHeartbeats, c.b, c.padraoB, heartbeat.MaxPerUser-1)
+			encher(t, encherHeartbeats, c.b, c.padraoB, tenancy.LimitesDe(false).Heartbeats-1)
 			encher(t, encherHeartbeats, c.a, c.pa, 2)
 		}, heartbeat.ErrLimitReached},
 		// B já está no teto de regras no host; PA traz mais uma no mesmo.
@@ -334,9 +334,9 @@ func TestAcceptRefusedOverReceiverLimits(t *testing.T) {
 			encher(t, encherRegras, c.b, c.padraoB, targets.DefaultContentRulesPerHost)
 			encher(t, encherRegras, c.a, c.pa, 1)
 		}, targets.ErrContentHostLimit},
+		// Canais contam por projeto: PA traz um a mais que o teto de B.
 		{"canais", func(t *testing.T, _ *pgxpool.Pool, c cessao) {
-			encher(t, encherCanais, c.b, c.padraoB, notify.MaxChannels)
-			encher(t, encherCanais, c.a, c.pa, 1)
+			encher(t, encherCanais, c.a, c.pa, tenancy.LimitesDe(false).CanaisPorProjeto+1)
 		}, notify.ErrLimitReached},
 		// A, operador, tem folga de membros; B não tem: PA com A, C, D e E
 		// além de B passaria do teto de B (3).
@@ -366,13 +366,32 @@ func TestAcceptRefusedOverReceiverLimits(t *testing.T) {
 	}
 }
 
+// Canais contam só o projeto transferido: B, grátis, com o Projeto padrão no
+// teto de canais, recebe PA também no teto.
+func TestAcceptChannelsCountOnlyTheProject(t *testing.T) {
+	pool := testdb.New(t)
+	c := novaCessao(t, pool)
+	st := pgstore.New(pool)
+	teto := tenancy.LimitesDe(false).CanaisPorProjeto
+	encher(t, encherCanais, c.b, c.padraoB, teto)
+	encher(t, encherCanais, c.a, c.pa, teto)
+	propor(t, st, c.a, c.pa, c.b)
+
+	if _, err := st.AcceptTransfer(context.Background(), c.b, c.pa, time.Now()); err != nil {
+		t.Errorf("aceite com %d canais em cada projeto: %v", teto, err)
+	}
+	if got := titularDe(t, c.pa); got != c.b {
+		t.Errorf("titular = %s, queria B", got)
+	}
+}
+
 // No limite exato o aceite passa: as contagens já somam o projeto.
 func TestAcceptAtExactLimitPasses(t *testing.T) {
 	pool := testdb.New(t)
 	c := novaCessao(t, pool)
 	st := pgstore.New(pool)
 	testdb.NovoProjeto(t, c.b, "B2") // B fica com 3 contando PA
-	encher(t, encherAlvos, c.b, c.padraoB, targets.MaxTargetsPerUser-1)
+	encher(t, encherAlvos, c.b, c.padraoB, tenancy.LimitesDe(false).Alvos-1)
 	encher(t, encherAlvos, c.a, c.pa, 1)
 	propor(t, st, c.a, c.pa, c.b)
 
@@ -583,7 +602,7 @@ func resultado(t *testing.T, fim chan error) error {
 // O aceite e uma criação simultânea do receptor não passam juntos do teto: o
 // aceite toma as travas de cota do receptor (projetos, alvos, heartbeats,
 // canais) antes de contar, e uma criação em voo no próprio projeto termina
-// antes de o aceite contar (ProjectTitular FOR KEY SHARE contra o FOR UPDATE
+// antes de o aceite contar (ProjectTitularPlan FOR KEY SHARE contra o FOR UPDATE
 // de ProjectTransferState).
 func TestConcurrentAcceptAndCreateRespectQuota(t *testing.T) {
 	travas := []struct{ nome, chave string }{
@@ -675,7 +694,7 @@ func TestConcurrentAcceptAndCreateRespectQuota(t *testing.T) {
 		ctx := context.Background()
 		c := novaCessao(t, pool)
 		st := pgstore.New(pool)
-		encher(t, encherAlvos, c.b, c.padraoB, targets.MaxTargetsPerUser-1)
+		encher(t, encherAlvos, c.b, c.padraoB, tenancy.LimitesDe(false).Alvos-1)
 		propor(t, st, c.a, c.pa, c.b)
 
 		tx, err := pool.Begin(ctx)
@@ -684,7 +703,7 @@ func TestConcurrentAcceptAndCreateRespectQuota(t *testing.T) {
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
 		// O caminho de InProjectTx com a transação aberta: escopo de C (um
-		// manager de PA) no projeto, e o ProjectTitular de quem cria.
+		// manager de PA) no projeto, e o ProjectTitularPlan de quem cria.
 		q := db.New(tx)
 		if err := q.ScopeToUser(ctx, c.c); err != nil {
 			t.Fatal(err)
@@ -692,7 +711,7 @@ func TestConcurrentAcceptAndCreateRespectQuota(t *testing.T) {
 		if err := q.ScopeToProject(ctx, c.pa); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := q.ProjectTitular(ctx, c.pa); err != nil {
+		if _, err := q.ProjectTitularPlan(ctx, c.pa); err != nil {
 			t.Fatal(err)
 		}
 
@@ -711,4 +730,100 @@ func TestConcurrentAcceptAndCreateRespectQuota(t *testing.T) {
 			t.Errorf("aceite com a criação em voo: %v, queria targets.ErrLimitReached", err)
 		}
 	})
+}
+
+// alvoComIntervalo grava, por fora da RLS, um alvo do dono no projeto, com o
+// intervalo dado e next_run_at fixo.
+func alvoComIntervalo(t *testing.T, dono, projeto uuid.UUID, intervalo int32, proximo time.Time) uuid.UUID {
+	t.Helper()
+	id := uuid.Must(uuid.NewV7())
+	if _, err := testdb.Admin(t).Exec(context.Background(), `
+		INSERT INTO targets (id, user_id, project_id, name, url, method, interval_sec, timeout_ms,
+		                     expected_status, next_run_at)
+		VALUES ($1, $2, $3, 'alvo', 'https://exemplo.com', 'GET', $4, 10000, 200, $5)`,
+		id, dono, projeto, intervalo, proximo); err != nil {
+		t.Fatalf("semear alvo: %v", err)
+	}
+	return id
+}
+
+// intervaloDe lê, por fora da RLS, o intervalo e o next_run_at do alvo.
+func intervaloDe(t *testing.T, alvo uuid.UUID) (int32, time.Time) {
+	t.Helper()
+	var intervalo int32
+	var proximo time.Time
+	if err := testdb.Admin(t).QueryRow(context.Background(),
+		`SELECT interval_sec, next_run_at FROM targets WHERE id = $1`, alvo).Scan(&intervalo, &proximo); err != nil {
+		t.Fatal(err)
+	}
+	return intervalo, proximo
+}
+
+// R4: A, operador, passa PA com alvos de 30 e 600 s a B, grátis. O aceite
+// sobe o de 30 ao mínimo de B (300) e deixa o de 600; next_run_at não muda.
+func TestAcceptRaisesIntervalsToReceiverMinimum(t *testing.T) {
+	pool := testdb.New(t)
+	c := novaCessao(t, pool)
+	st := pgstore.New(pool)
+	testdb.Operador(t, c.a)
+	proximo := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	curto := alvoComIntervalo(t, c.a, c.pa, 30, proximo)
+	longo := alvoComIntervalo(t, c.a, c.pa, 600, proximo)
+	propor(t, st, c.a, c.pa, c.b)
+
+	if _, err := st.AcceptTransfer(context.Background(), c.b, c.pa, time.Now()); err != nil {
+		t.Fatalf("aceitar: %v", err)
+	}
+	minimo := tenancy.LimitesDe(false).IntervaloMinimoSec
+	for _, k := range []struct {
+		nome  string
+		alvo  uuid.UUID
+		quero int32
+	}{{"30 s", curto, minimo}, {"600 s", longo, 600}} {
+		intervalo, prox := intervaloDe(t, k.alvo)
+		if intervalo != k.quero {
+			t.Errorf("alvo de %s: intervalo = %d, queria %d", k.nome, intervalo, k.quero)
+		}
+		if !prox.Equal(proximo) {
+			t.Errorf("alvo de %s: next_run_at = %s, queria %s", k.nome, prox, proximo)
+		}
+	}
+}
+
+// Receptor operador: o alvo de 60 s fica com 60, porque o mínimo dele é 30.
+func TestAcceptByOperatorKeepsIntervals(t *testing.T) {
+	pool := testdb.New(t)
+	c := novaCessao(t, pool)
+	st := pgstore.New(pool)
+	testdb.Operador(t, c.b)
+	alvo := alvoComIntervalo(t, c.a, c.pa, 60, time.Now())
+	propor(t, st, c.a, c.pa, c.b)
+
+	if _, err := st.AcceptTransfer(context.Background(), c.b, c.pa, time.Now()); err != nil {
+		t.Fatalf("aceitar: %v", err)
+	}
+	if intervalo, _ := intervaloDe(t, alvo); intervalo != 60 {
+		t.Errorf("intervalo = %d depois do aceite do operador, queria 60", intervalo)
+	}
+}
+
+// Receptor operador escapa das cotas grátis no aceite: PA com um alvo, um
+// heartbeat e um canal acima dos tetos grátis passa, porque valem os dele.
+func TestAcceptByOperatorUsesOperatorLimits(t *testing.T) {
+	pool := testdb.New(t)
+	c := novaCessao(t, pool)
+	st := pgstore.New(pool)
+	testdb.Operador(t, c.b)
+	gratis := tenancy.LimitesDe(false)
+	encher(t, encherAlvos, c.a, c.pa, gratis.Alvos+1)
+	encher(t, encherHeartbeats, c.a, c.pa, gratis.Heartbeats+1)
+	encher(t, encherCanais, c.a, c.pa, gratis.CanaisPorProjeto+1)
+	propor(t, st, c.a, c.pa, c.b)
+
+	if _, err := st.AcceptTransfer(context.Background(), c.b, c.pa, time.Now()); err != nil {
+		t.Errorf("aceite do operador acima das cotas grátis: %v", err)
+	}
+	if got := titularDe(t, c.pa); got != c.b {
+		t.Errorf("titular = %s, queria B", got)
+	}
 }

@@ -15,6 +15,7 @@ import (
 	"net/mail"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -140,6 +141,48 @@ type Config struct {
 	// site key é pública (vai ao painel); o secret, não.
 	TurnstileSiteKey   string
 	TurnstileSecretKey string
+
+	// Vinculação com o Discord: as seis andam juntas; vazias, a função fica
+	// desligada. O client secret e o token do bot são segredos, como a
+	// ResendAPIKey: o main os embrulha em crypto.Secret ao montar o cliente.
+	// O convite é validado por discordlink.ParseInviteURL no main, porque
+	// este pacote só importa a biblioteca padrão.
+	DiscordOAuthClientID     string
+	DiscordOAuthClientSecret string
+	DiscordBotToken          string
+	DiscordGuildID           string
+	DiscordVerifiedRoleID    string
+	DiscordInviteURL         string
+
+	// DiscordAllowInsecureLoopback permite o callback do OAuth em http, só
+	// com PUBLIC_BASE_URL http de loopback (desenvolvimento local). Padrão
+	// false; nunca vale para http remoto.
+	DiscordAllowInsecureLoopback bool
+}
+
+// DiscordEnabled diz se o operador configurou a vinculação com o Discord: as
+// seis variáveis definidas.
+func (c *Config) DiscordEnabled() bool {
+	for _, v := range c.discord() {
+		if v == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// discord devolve os valores das seis variáveis na ordem de discordNomes.
+func (c *Config) discord() [6]string {
+	return [6]string{
+		c.DiscordOAuthClientID, c.DiscordOAuthClientSecret, c.DiscordBotToken,
+		c.DiscordGuildID, c.DiscordVerifiedRoleID, c.DiscordInviteURL,
+	}
+}
+
+// discordNomes são as variáveis da vinculação, na ordem de Config.discord.
+var discordNomes = [6]string{
+	"DISCORD_OAUTH_CLIENT_ID", "DISCORD_OAUTH_CLIENT_SECRET", "DISCORD_BOT_TOKEN",
+	"DISCORD_GUILD_ID", "DISCORD_VERIFIED_ROLE_ID", "DISCORD_INVITE_URL",
 }
 
 // EmailEnabled diz se o operador configurou o envio de e-mail.
@@ -209,11 +252,20 @@ func Load(getenv func(string) string) (*Config, error) {
 		AccountEmailFrom:    strings.TrimSpace(getenv("ACCOUNT_EMAIL_FROM")),
 		TurnstileSiteKey:    strings.TrimSpace(getenv("TURNSTILE_SITE_KEY")),
 		TurnstileSecretKey:  strings.TrimSpace(getenv("TURNSTILE_SECRET_KEY")),
+
+		DiscordOAuthClientID:         strings.TrimSpace(getenv("DISCORD_OAUTH_CLIENT_ID")),
+		DiscordOAuthClientSecret:     strings.TrimSpace(getenv("DISCORD_OAUTH_CLIENT_SECRET")),
+		DiscordBotToken:              strings.TrimSpace(getenv("DISCORD_BOT_TOKEN")),
+		DiscordGuildID:               strings.TrimSpace(getenv("DISCORD_GUILD_ID")),
+		DiscordVerifiedRoleID:        strings.TrimSpace(getenv("DISCORD_VERIFIED_ROLE_ID")),
+		DiscordInviteURL:             strings.TrimSpace(getenv("DISCORD_INVITE_URL")),
+		DiscordAllowInsecureLoopback: l.booleano("DISCORD_ALLOW_INSECURE_LOOPBACK"),
 	}
 
 	l.exigirEmailPareado(cfg)
 	l.exigirRemetenteDeConta(cfg)
 	l.exigirTurnstilePareado(cfg)
+	l.exigirDiscord(cfg)
 	avisarSeFaltaListaDeProxies(cfg)
 	l.exigirListaDaHospedagem(cfg)
 	l.recusarChavesDeDemo(cfg)
@@ -250,6 +302,21 @@ func (l *leitor) opcional(name, def string) string {
 		return v
 	}
 	return def
+}
+
+// booleano lê uma variável true/false; vazia é false. A mensagem omite o
+// valor, como as demais.
+func (l *leitor) booleano(name string) bool {
+	raw := strings.TrimSpace(l.getenv(name))
+	if raw == "" {
+		return false
+	}
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		l.falha("%s precisa ser true ou false", name)
+		return false
+	}
+	return v
 }
 
 func (l *leitor) chave(name string) []byte {
@@ -483,6 +550,45 @@ func (l *leitor) exigirRemetenteDeConta(cfg *Config) {
 func (l *leitor) exigirTurnstilePareado(cfg *Config) {
 	if (cfg.TurnstileSiteKey == "") != (cfg.TurnstileSecretKey == "") {
 		l.errs = append(l.errs, errors.New("TURNSTILE_SITE_KEY e TURNSTILE_SECRET_KEY andam juntas: defina as duas, ou nenhuma"))
+	}
+}
+
+// snowflakeDoDiscord é o formato de um ID do Discord, o mesmo dos CHECKs de
+// discord_links e do discordapi: servidor e cargo fora dele virariam uma
+// falha de configuração só no worker, depois do boot.
+var snowflakeDoDiscord = regexp.MustCompile(`^[1-9][0-9]{16,19}$`)
+
+// exigirDiscord cobra que as seis variáveis do Discord andam juntas, como o
+// par do Resend, e que o callback do OAuth nunca caia para http remoto: com a
+// função ligada, PUBLIC_BASE_URL é https, ou http de loopback com a flag
+// explícita. A flag fora do loopback é recusada mesmo com a função desligada.
+// As mensagens nomeiam as variáveis e nunca repetem um valor.
+func (l *leitor) exigirDiscord(cfg *Config) {
+	var faltam []string
+	for i, v := range cfg.discord() {
+		if v == "" {
+			faltam = append(faltam, discordNomes[i])
+		}
+	}
+	if len(faltam) > 0 && len(faltam) < len(discordNomes) {
+		l.falha("%s andam juntas: defina as seis, ou nenhuma (faltam: %s)",
+			strings.Join(discordNomes[:], ", "), strings.Join(faltam, ", "))
+	}
+	if cfg.DiscordEnabled() {
+		for _, id := range []struct{ nome, valor string }{
+			{"DISCORD_GUILD_ID", cfg.DiscordGuildID}, {"DISCORD_VERIFIED_ROLE_ID", cfg.DiscordVerifiedRoleID},
+		} {
+			if !snowflakeDoDiscord.MatchString(id.valor) {
+				l.falha("%s precisa ser um ID do Discord: só dígitos, de 17 a 20, sem zero à esquerda", id.nome)
+			}
+		}
+	}
+	if cfg.DiscordAllowInsecureLoopback && (EhHTTPS(cfg.PublicBaseURL) || !hostLocal(cfg.PublicBaseURL)) {
+		l.falha("DISCORD_ALLOW_INSECURE_LOOPBACK=true só vale com PUBLIC_BASE_URL http em localhost ou num IP de loopback")
+	}
+	if cfg.DiscordEnabled() && !EhHTTPS(cfg.PublicBaseURL) && !cfg.DiscordAllowInsecureLoopback {
+		l.falha("a vinculação Discord exige PUBLIC_BASE_URL https " +
+			"(em desenvolvimento local, http de loopback com DISCORD_ALLOW_INSECURE_LOOPBACK=true)")
 	}
 }
 
@@ -727,5 +833,13 @@ func (c *Config) LogValue() slog.Value {
 		slog.Bool("signup_enabled", c.SignupEnabled()),
 		slog.String("turnstile_site_key", c.TurnstileSiteKey),
 		slog.String("turnstile_secret_key", "[REDACTED]"),
+		slog.Bool("discord_enabled", c.DiscordEnabled()),
+		slog.String("discord_oauth_client_id", c.DiscordOAuthClientID),
+		slog.String("discord_oauth_client_secret", "[REDACTED]"),
+		slog.String("discord_bot_token", "[REDACTED]"),
+		slog.String("discord_guild_id", c.DiscordGuildID),
+		slog.String("discord_verified_role_id", c.DiscordVerifiedRoleID),
+		slog.String("discord_invite_url", c.DiscordInviteURL),
+		slog.Bool("discord_allow_insecure_loopback", c.DiscordAllowInsecureLoopback),
 	)
 }

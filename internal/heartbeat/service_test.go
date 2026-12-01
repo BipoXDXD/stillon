@@ -12,17 +12,19 @@ import (
 	"github.com/BipoXDXD/stillon/internal/heartbeat"
 	"github.com/BipoXDXD/stillon/internal/storage/db"
 	"github.com/BipoXDXD/stillon/internal/storage/testdb"
+	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
 // Dois POST no último lugar se encontram entre contar e inserir: sem a trava,
-// os dois veem 99 e os dois inserem. O gancho é o que garante o encontro; sem
+// os dois veem 19 (titular grátis) e os dois inserem. O gancho é o que garante o encontro; sem
 // ele, as transações quase nunca se sobrepõem, e o teste passaria sem provar.
 func TestHeartbeatLimitHoldsUnderConcurrency(t *testing.T) {
 	a := novoAmbiente(t)
 	ctx := context.Background()
+	teto := tenancy.LimitesDe(false).Heartbeats
 	periodo := int32(3600)
 	err := testdb.NoProjetoPadrao(t, a.pool, a.dono, func(q *db.Queries, projeto uuid.UUID) error {
-		for range heartbeat.MaxPerUser - 1 {
+		for range teto - 1 {
 			_, hash := heartbeat.NewPingToken()
 			if err := q.InsertHeartbeat(ctx, db.InsertHeartbeatParams{
 				ID: uuid.Must(uuid.NewV7()), UserID: a.dono, ProjectID: projeto, Name: "h", PingTokenHash: hash, PeriodSec: &periodo,
@@ -61,8 +63,20 @@ func TestHeartbeatLimitHoldsUnderConcurrency(t *testing.T) {
 	wg.Wait()
 
 	n := a.contarHeartbeats(t, a.dono)
-	if n != heartbeat.MaxPerUser {
-		t.Errorf("%d heartbeats depois de dois POST simultâneos (erros: %v), queria %d", n, erros, heartbeat.MaxPerUser)
+	if n != teto {
+		t.Errorf("%d heartbeats depois de dois POST simultâneos (erros: %v), queria %d", n, erros, teto)
+	}
+	ok, noLimite := 0, 0
+	for _, err := range erros {
+		switch {
+		case err == nil:
+			ok++
+		case errors.Is(err, heartbeat.ErrLimitReached):
+			noLimite++
+		}
+	}
+	if ok != 1 || noLimite != 1 {
+		t.Errorf("erros %v, queria um Create e um ErrLimitReached", erros)
 	}
 }
 
@@ -71,10 +85,11 @@ func TestHeartbeatLimitHoldsUnderConcurrency(t *testing.T) {
 func TestCloneLimitHoldsUnderConcurrency(t *testing.T) {
 	a := novoAmbiente(t)
 	ctx := context.Background()
+	teto := tenancy.LimitesDe(false).Heartbeats
 	original, _ := a.novoHeartbeat(t)
 	periodo := int32(3600)
 	err := testdb.NoProjetoPadrao(t, a.pool, a.dono, func(q *db.Queries, projeto uuid.UUID) error {
-		for range heartbeat.MaxPerUser - 2 {
+		for range teto - 2 {
 			_, hash := heartbeat.NewPingToken()
 			if err := q.InsertHeartbeat(ctx, db.InsertHeartbeatParams{
 				ID: uuid.Must(uuid.NewV7()), UserID: a.dono, ProjectID: projeto, Name: "h", PingTokenHash: hash, PeriodSec: &periodo,
@@ -113,8 +128,8 @@ func TestCloneLimitHoldsUnderConcurrency(t *testing.T) {
 	wg.Wait()
 
 	n := a.contarHeartbeats(t, a.dono)
-	if n != 100 {
-		t.Errorf("%d heartbeats depois de duas cópias simultâneas (erros: %v), queria 100", n, erros)
+	if n != teto {
+		t.Errorf("%d heartbeats depois de duas cópias simultâneas (erros: %v), queria %d", n, erros, teto)
 	}
 	ok, noLimite := 0, 0
 	for _, err := range erros {

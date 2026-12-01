@@ -33,6 +33,7 @@ export function EstadoDaConsulta<T>({
   consulta,
   esqueleto,
   refeitaNoAviso = false,
+  mensagemDoErro,
   children,
 }: {
   consulta: Pick<UseQueryResult<T>, 'data' | 'error' | 'isPending' | 'refetch' | 'dataUpdatedAt'>
@@ -40,6 +41,9 @@ export function EstadoDaConsulta<T>({
   esqueleto?: ReactNode
   // Outro aviso da tela já tem o botão que refaz esta consulta: aqui, só o erro.
   refeitaNoAviso?: boolean
+  // O texto da falha sem dados da tela, no lugar do genérico (o 404 continua
+  // com o dele).
+  mensagemDoErro?: string
   children: (dados: T) => ReactNode
 }) {
   const semRede = useSemRede()
@@ -58,7 +62,7 @@ export function EstadoDaConsulta<T>({
   if (consulta.data === undefined || naoEncontrado(consulta.error)) {
     return (
       <div role="alert" className="space-y-2 rounded-padrao border border-perigo p-4">
-        <p>{mensagemDe(consulta.error)}</p>
+        <p>{(!naoEncontrado(consulta.error) && mensagemDoErro) || mensagemDe(consulta.error)}</p>
         {tentar}
       </div>
     )
