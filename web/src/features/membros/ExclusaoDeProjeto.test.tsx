@@ -101,7 +101,8 @@ describe('exclusão de projeto', () => {
     expect(cliente.getQueryData<ListaDeProjetos>(chaves.projetos)?.items.some((p) => p.id === PROJETO)).toBe(false)
     expect(cliente.getQueriesData({ queryKey: chaves.doProjeto(PROJETO).todas })).toEqual([])
     expect(cliente.getQueryData(chaves.doProjeto(PROJETO_PADRAO).alvo('preservado'))).toEqual({ name: 'Alvo de outro projeto' })
-    expect(localStorage.getItem(CHAVE_DO_ULTIMO_PROJETO)).toBe(PROJETO_PADRAO)
+    // A rota chega antes do efeito que lembra o próximo projeto.
+    await waitFor(() => expect(localStorage.getItem(CHAVE_DO_ULTIMO_PROJETO)).toBe(PROJETO_PADRAO))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(await screen.findByText(`Projeto ${NOME} excluído.`)).toBeInTheDocument()
   })
