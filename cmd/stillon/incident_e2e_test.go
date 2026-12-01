@@ -246,7 +246,7 @@ func TestAPIRoleWiresIncidentsChannelsAndReadyz(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	for _, caminho := range []string{"/api/v1/channels", "/api/v1/incidents", "/api/v1/status-pages"} {
+	for _, caminho := range []string{"/api/v1/projects/" + testdb.ProjetoPadrao(t, dono).String() + "/channels", "/api/v1/projects/" + testdb.ProjetoPadrao(t, dono).String() + "/incidents", "/api/v1/projects/" + testdb.ProjetoPadrao(t, dono).String() + "/status-pages"} {
 		if s := pedir(caminho); s != http.StatusOK {
 			t.Errorf("GET %s deu %d, queria 200", caminho, s)
 		}

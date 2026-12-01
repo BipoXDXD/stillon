@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils'
 import { useLimitesDoProjeto, useMeuId } from './comum'
 import { ConvitesPendentes } from './ConvitesPendentes'
 import { DialogoConvidar } from './DialogoConvidar'
+import { ExclusaoDeProjeto } from './ExclusaoDeProjeto'
 import { ListaDeMembros } from './ListaDeMembros'
 import { RenomearProjeto } from './RenomearProjeto'
 import { O_QUE_VOCE_PODE, PAPEIS } from './rotulos'
@@ -48,6 +49,7 @@ export function PaginaMembros() {
       <RenomearProjeto />
       {pode(papel, 'manage_members') && membros.data && <Titularidade membros={membros.data.items} />}
       {membros.data && <SairDoProjeto membros={membros.data.items} />}
+      <ExclusaoDeProjeto />
     </div>
   )
 }

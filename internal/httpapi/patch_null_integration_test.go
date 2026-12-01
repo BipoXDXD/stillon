@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/BipoXDXD/stillon/internal/apierr"
@@ -27,8 +28,8 @@ func mudarTags(string) map[string]any { return map[string]any{"tags": []string{"
 
 var (
 	alvoDePatch = recursoDePatch{
-		nome: "alvo", rota: "/api/v1/targets",
-		leitura: func(id string) string { return "/api/v1/targets/" + id },
+		nome: "alvo", rota: "/targets",
+		leitura: func(id string) string { return "/targets/" + id },
 		corpo: func(*testing.T, *api, string) map[string]any {
 			return map[string]any{"name": "antes", "url": "https://exemplo.com"}
 		},
@@ -36,18 +37,18 @@ var (
 		mudancaJunto: mudarTags,
 	}
 	heartbeatDePatch = recursoDePatch{
-		nome: "heartbeat", rota: "/api/v1/heartbeats",
-		leitura:      func(id string) string { return "/api/v1/heartbeats/" + id },
+		nome: "heartbeat", rota: "/heartbeats",
+		leitura:      func(id string) string { return "/heartbeats/" + id },
 		corpo:        func(*testing.T, *api, string) map[string]any { return corpoDePeriodo },
 		obrigatorios: []string{"name", "schedule", "grace_sec", "enabled", "ping_resumes"},
 		mudancaJunto: mudarTags,
 	}
 	paginaDePatch = recursoDePatch{
-		nome: "pagina", rota: "/api/v1/status-pages",
-		leitura: func(string) string { return "/api/v1/status-pages" },
+		nome: "pagina", rota: "/status-pages",
+		leitura: func(string) string { return "/status-pages" },
 		corpo: func(t *testing.T, a *api, dono string) map[string]any {
 			t.Helper()
-			status, alvo := lerCru(t, a, http.MethodPost, "/api/v1/targets", dono, alvoValido)
+			status, alvo := lerCru(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), dono, alvoValido)
 			if status != http.StatusCreated {
 				t.Fatalf("criar alvo deu %d: %s", status, alvo)
 			}
@@ -71,19 +72,19 @@ var (
 // confere se a leitura continua igual à de agora.
 func criarParaPatch(t *testing.T, a *api, dono string, r recursoDePatch) (string, func()) {
 	t.Helper()
-	status, criado := lerCru(t, a, http.MethodPost, r.rota, dono, r.corpo(t, a, dono))
+	status, criado := lerCru(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, r.rota), dono, r.corpo(t, a, dono))
 	if status != http.StatusCreated {
 		t.Fatalf("criar deu %d: %s", status, criado)
 	}
 	id := decodificar(t, criado)["id"].(string)
-	_, antes := lerCru(t, a, http.MethodGet, r.leitura(id), dono, nil)
+	_, antes := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, r.leitura(id)), dono, nil)
 	continuaIgual := func() {
 		t.Helper()
-		if _, depois := lerCru(t, a, http.MethodGet, r.leitura(id), dono, nil); depois != antes {
+		if _, depois := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, r.leitura(id)), dono, nil); depois != antes {
 			t.Errorf("o recurso mudou:\n%s\n%s", antes, depois)
 		}
 	}
-	return r.rota + "/" + id, continuaIgual
+	return rotaNoPadrao(t, a.userID, r.rota) + "/" + id, continuaIgual
 }
 
 func conferirRecusa(t *testing.T, status int, resp string, querCampos []apierr.FieldError) {
@@ -154,13 +155,15 @@ func TestPatchWithNullDoesNotRevealWhetherTheResourceExists(t *testing.T) {
 			a := newAPI(t)
 			dono := tokenDe(t, a, a.userID)
 			caminho, continuaIgual := criarParaPatch(t, a, dono, r)
-			intruso := tokenDe(t, a, outroUsuario(t, a))
+			idDoIntruso := outroUsuario(t, a)
+			intruso := tokenDe(t, a, idDoIntruso)
+			caminhoDoIntruso := strings.Replace(caminho, rotaNoPadrao(t, a.userID, r.rota), rotaNoPadrao(t, idDoIntruso, r.rota), 1)
 			campo := r.obrigatorios[0]
 			quer := []apierr.FieldError{{Field: campo, Reason: "required"}}
 
-			status, resp := lerCru(t, a, http.MethodPatch, caminho, intruso, map[string]any{campo: nil})
+			status, resp := lerCru(t, a, http.MethodPatch, caminhoDoIntruso, intruso, map[string]any{campo: nil})
 			conferirRecusa(t, status, resp, quer)
-			inexistente := r.rota + "/00000000-0000-7000-8000-000000000000"
+			inexistente := rotaNoPadrao(t, idDoIntruso, r.rota) + "/00000000-0000-7000-8000-000000000000"
 			status, resp = lerCru(t, a, http.MethodPatch, inexistente, intruso, map[string]any{campo: nil})
 			conferirRecusa(t, status, resp, quer)
 
@@ -183,7 +186,7 @@ func TestPatchKeepsRejectingUnknownFieldsInsideOptionalObjects(t *testing.T) {
 		}},
 		{paginaDePatch, func(t *testing.T, a *api, dono string, interno map[string]any) map[string]any {
 			t.Helper()
-			interno["target_id"], interno["display_name"] = paginasDe(t, a, dono)[0].Items[0].TargetID, "API"
+			interno["target_id"], interno["display_name"] = paginasDe(t, a, a.userID, dono)[0].Items[0].TargetID, "API"
 			return map[string]any{"items": []map[string]any{interno}}
 		}},
 	}

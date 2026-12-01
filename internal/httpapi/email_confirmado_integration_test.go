@@ -64,7 +64,7 @@ func contaNaoConfirmada(t *testing.T) (a *api, token, projeto, hb string) {
 	t.Helper()
 	a = newAPI(t)
 	_, token = entrar(t, a)
-	hb, _ = criarHB(t, a, token, corpoDePeriodo)
+	hb, _ = criarHB(t, a, a.userID, token, corpoDePeriodo)
 	projeto = testdb.ProjetoPadrao(t, a.userID).String()
 	if _, err := a.pool.Exec(context.Background(),
 		`UPDATE users SET email_verified_at = NULL WHERE id = $1`, a.userID); err != nil {
@@ -111,10 +111,10 @@ func TestContaNaoConfirmadaNaoCriaPorNenhumaRota(t *testing.T) {
 // /me diz ao painel que falta confirmar.
 func TestContaNaoConfirmadaLeEEdita(t *testing.T) {
 	a, token, _, hb := contaNaoConfirmada(t)
-	if status, corpo := lerCru(t, a, http.MethodGet, "/api/v1/targets", token, nil); status != http.StatusOK {
+	if status, corpo := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets"), token, nil); status != http.StatusOK {
 		t.Errorf("GET /api/v1/targets deu %d %s, queria 200", status, corpo)
 	}
-	if status, corpo := lerCru(t, a, http.MethodPatch, "/api/v1/heartbeats/"+hb, token,
+	if status, corpo := lerCru(t, a, http.MethodPatch, rotaNoPadrao(t, a.userID, "/heartbeats/")+hb, token,
 		map[string]any{"name": "renomeado"}); status != http.StatusOK {
 		t.Errorf("PATCH do heartbeat deu %d %s, queria 200", status, corpo)
 	}
@@ -139,7 +139,7 @@ func TestContaConfirmadaCria(t *testing.T) {
 		`UPDATE users SET email_verified_at = now() WHERE id = $1`, a.userID); err != nil {
 		t.Fatal(err)
 	}
-	if status, corpo := lerCru(t, a, http.MethodPost, "/api/v1/targets", token, alvoValido); status != http.StatusCreated {
+	if status, corpo := lerCru(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), token, alvoValido); status != http.StatusCreated {
 		t.Errorf("POST /api/v1/targets de conta confirmada deu %d %s, queria 201", status, corpo)
 	}
 	status, corpo := lerCru(t, a, http.MethodGet, "/api/v1/me", token, nil)

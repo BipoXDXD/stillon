@@ -50,6 +50,7 @@ export function Dialogo({
   descricao,
   travado = false,
   reserva,
+  focoInicial,
   children,
 }: {
   aberto: boolean
@@ -58,6 +59,7 @@ export function Dialogo({
   descricao?: string
   travado?: boolean
   reserva?: Reserva
+  focoInicial?: Reserva
   children: ReactNode
 }) {
   const segurar = (e: Event) => {
@@ -73,6 +75,12 @@ export function Dialogo({
           onEscapeKeyDown={segurar}
           onPointerDownOutside={segurar}
           onCloseAutoFocus={devolverFoco}
+          onOpenAutoFocus={(e) => {
+            if (focoInicial?.current) {
+              e.preventDefault()
+              focoInicial.current.focus()
+            }
+          }}
         >
           <Dialog.Title className="text-lg font-semibold">{titulo}</Dialog.Title>
           {descricao ? (

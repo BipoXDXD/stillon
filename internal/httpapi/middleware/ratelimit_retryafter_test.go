@@ -53,7 +53,7 @@ func TestRateLimitUserEveryAnnouncesItsOwnRetryAfter(t *testing.T) {
 
 	var rec *httptest.ResponseRecorder
 	for range 2 {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/channels", nil)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/0190a0b0-0000-7000-8000-000000000001/channels", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, req)

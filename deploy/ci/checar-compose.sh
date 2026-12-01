@@ -32,6 +32,29 @@ subir() {
     inicio=$(agora_ms)
     # shellcheck disable=SC2086 # UP_ARGS são várias flags, de propósito
     docker compose up --wait ${UP_ARGS:-} >&2 || return 1
+    # Sem healthcheck no proxy, --wait pode voltar antes de ele servir HTTP.
+    # O login só começa com o endereço publicado pronto; não se repete login.
+    pronto=0
+    while :; do
+        restante=$((TETO_S * 1000 - ($(agora_ms) - inicio)))
+        [ "$restante" -gt 0 ] || break
+        prazo=$restante
+        [ "$prazo" -le 3000 ] || prazo=3000
+        prazo_s=$(printf '%d.%03d' $((prazo / 1000)) $((prazo % 1000)))
+        codigo=$(curl -s --connect-timeout 2 --max-time "$prazo_s" -o /dev/null -w '%{http_code}' "$BASE/readyz") || codigo=000
+        decorrido=$(($(agora_ms) - inicio))
+        if [ "$codigo" = 200 ] && [ "$decorrido" -le $((TETO_S * 1000)) ]; then
+            pronto=1
+            break
+        fi
+        restante=$((TETO_S * 1000 - decorrido))
+        [ "$restante" -gt 0 ] || break
+        # Só há intervalo após sondagem negativa: no máximo 1/s, abaixo da
+        # reposição do piso por IP (2/s), que também conta o /readyz.
+        [ "$restante" -le 1000 ] || restante=1000
+        sleep "$(printf '%d.%03d' $((restante / 1000)) $((restante % 1000)))"
+    done
+    [ "$pronto" = 1 ] || { echo "FALHOU: GET /readyz pelo endereço publicado não deu 200 em até ${TETO_S} s" >&2; return 1; }
     echo $(($(agora_ms) - inicio))
 }
 sql() { docker compose exec -T db psql -U postgres -d stillon -Atq -c "$1"; }
@@ -88,7 +111,11 @@ subir >/dev/null || falhar "o segundo up --wait falhou"
 
 # 8. Persistência no layout do 18 (D11): down sem -v, up, e o usuário continua.
 docker compose down >&2
-subir >/dev/null || falhar "o up depois do down falhou"
+if ! subir >/dev/null; then
+    falhar "o up depois do down falhou"
+    docker compose logs >&2
+    exit 1
+fi
 [ "$(sql "SELECT count(*) FROM users")" = 1 ] || falhar "o usuário sumiu depois de down + up"
 [ "$(entrar)" = 200 ] || falhar "login depois de down + up não deu 200"
 

@@ -11,6 +11,7 @@ const MS_DA_PREVIA = 60_000
 // As chaves e os intervalos de atualização (spec §11.4).
 export const chaves = {
   me: ['me'] as const,
+  previaDaExclusao: ['me', 'deletion-preview'] as const,
   discord: ['me', 'discord'] as const,
   // GET /auth/signup-config: pública, a mesma com e sem sessão.
   configDoCadastro: ['signup-config'] as const,
@@ -86,6 +87,19 @@ export function useProjetos() {
 export function useMe() {
   const api = useApi()
   return useQuery({ queryKey: chaves.me, queryFn: ({ signal }) => api.me(signal), staleTime: Infinity })
+}
+
+export function usePreviaDaExclusao(aberto: boolean) {
+  const api = useApi()
+  const { estado } = useSessao()
+  return useQuery({
+    queryKey: chaves.previaDaExclusao,
+    queryFn: ({ signal }) => api.previaDaExclusao(signal),
+    enabled: aberto && estado === 'autenticado',
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    retry: false,
+  })
 }
 
 export const INTERVALO_PENDENTE_MS = 4_000

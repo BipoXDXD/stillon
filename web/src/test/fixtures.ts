@@ -12,6 +12,7 @@ import type {
   Me,
   Membro,
   PaginaDeStatus,
+  PreviaDaExclusao,
   Projeto,
   Sessao,
 } from '@/lib/api/schemas'
@@ -197,6 +198,10 @@ export function convite(p: Partial<z.input<typeof Convite>> = {}): z.input<typeo
     expires_at: '2026-09-27T10:00:00Z',
     ...p,
   }
+}
+
+export function previaDaExclusao(p: Partial<z.input<typeof PreviaDaExclusao>> = {}): z.input<typeof PreviaDaExclusao> {
+  return { operator: false, blocking_projects: [], projects_to_delete: [], ...p }
 }
 
 export function discordStatus(p: Partial<z.input<typeof DiscordStatus>> = {}): z.input<typeof DiscordStatus> {

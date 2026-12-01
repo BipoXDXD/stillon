@@ -279,6 +279,8 @@ export function criarApiFalsa() {
     discordAuthorizationURL: 'https://discord.com/oauth2/authorize?client_id=teste&state=teste',
     esperaDiscordStart: null as Promise<void> | null,
     totpLigado: false,
+    operador: false,
+    vinculoDiscordAtivo: false,
     totpPendente: false,
     // Troca de autenticador em andamento: o segredo pendente do rotate
     // (spec do Plano 9 §3.2), com o rotation que o identifica (A7 do Plano
@@ -534,6 +536,20 @@ export function criarApiFalsa() {
     if (h.state === 'failing') return 'failing'
     if (h.open_incident_id !== null || new Date(h.deadline_at) <= agora()) return 'late'
     return terminouAlgumaExecucao(r, h) ? 'up' : 'waiting'
+  }
+
+  // A prévia usa a titularidade efetiva, não a quantidade de owners.
+  function previaDaConta() {
+    const proprios = st.projetos.filter((p) => titularDe(p) === USUARIO)
+    return {
+      operator: st.operador,
+      blocking_projects: proprios.filter((p) => p.membros.some((m) => m.user_id !== USUARIO)).map((p) => ({
+        id: p.projeto.id, name: p.projeto.name, is_default: p.projeto.is_default, transfer_pending: p.pendente !== null,
+      })),
+      projects_to_delete: proprios.filter((p) => p.membros.every((m) => m.user_id === USUARIO)).map((p) => ({
+        id: p.projeto.id, name: p.projeto.name,
+      })),
+    }
   }
 
   // FirstDeadline do servidor, com um período fixo: sempre no futuro.
@@ -1034,6 +1050,18 @@ export function criarApiFalsa() {
         pf.projeto.name = nome
         return HttpResponse.json(respostaDoProjeto(pf))
       })),
+      rotaP('delete', '', estrita(['name'], ({ pf, papel, corpo }) => {
+        if (papel !== 'owner') return erro(403, 'forbidden')
+        if (pf.projeto.is_default) return erro(409, 'default_project_protected')
+        if (typeof corpo.name !== 'string' || corpo.name.trim() !== pf.projeto.name) {
+          return erro(400, 'validation_failed', [{ field: 'name', reason: 'mismatch' }])
+        }
+        st.projetos = st.projetos.filter((p) => p !== pf)
+        for (const [token, convite] of st.tokensDeConvite) {
+          if (convite.projeto === pf) st.tokensDeConvite.delete(token)
+        }
+        return new HttpResponse(null, { status: 204 })
+      })),
 
       // ListPending: de manager para cima.
       rotaP('get', '/invitations', estrita([], exige('invite_basic', ({ pf }) => HttpResponse.json({ items: pf.convites })))),
@@ -1188,6 +1216,27 @@ export function criarApiFalsa() {
         created_at: '2026-09-01T10:00:00Z',
       }),
     ),
+    rota('get', '/me/deletion-preview', () => HttpResponse.json(previaDaConta())),
+    rota('get', '/me/export', () => new HttpResponse(JSON.stringify({ format_version: 1, account: { email: EMAIL } }), {
+      headers: { 'Content-Type': 'application/json', 'Content-Disposition': 'attachment; filename="stillon-export-2026-09-24.json"' },
+    })),
+    rota('delete', '/me', estrita(['password', 'totp_code'], ({ request, corpo }) => {
+      // HasLink lê a existência do vínculo em qualquer estado. Quando a
+      // função está desligada, o status público não revela a linha oculta.
+      const temVinculoDiscord = st.vinculoDiscordAtivo || !['unlinked', 'unavailable'].includes(st.discord.state)
+      if (temVinculoDiscord) return erro(409, 'discord_link_active')
+      if (st.operador) return erro(409, 'operator_account')
+      if (previaDaConta().blocking_projects.length) return erro(409, 'account_deletion_blocked')
+      if (corpo.password !== SENHA || (st.totpLigado && !provaDoFator(String(corpo.totp_code ?? '')))) {
+        return provaErrada(request, 401, 'invalid_credentials')
+      }
+      st.cadastro.contas.delete(EMAIL)
+      st.projetos = []
+      st.acessos.clear()
+      st.pote = null
+      st.familiaRevogada = true
+      return new HttpResponse(null, { status: 204 })
+    })),
 
     // O cadastro público (contrato HTTP do PR 3). Desligado, signup e forgot
     // são 404; a config diz isso ao painel com a site key vazia.

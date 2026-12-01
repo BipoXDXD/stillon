@@ -1,11 +1,12 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { APIRequestContext, APIResponse } from '@playwright/test'
 import { controlePositivo, expect, test } from './fixtures'
+import { projetoPadrao } from './projeto-padrao'
 
 // A página pública redesenhada (PR 7 do redesign) contra o binário de
 // verdade: o template Go, a CSP com font-src 'self' e as fontes de /fonts/,
 // que o painel serve no mesmo host. A API monta um alvo e a status page do
-// usuário (há uma por usuário: a que existir é alterada e, no fim, volta a
+// projeto (há uma por projeto: a que existir é alterada e, no fim, volta a
 // ser o que era). O alvo é apagado no fim.
 // Sabotagem: tirar o font-src 'self' de politicaDaPagina (publicpage.go) e
 // refazer o binário → as fontes ficam em "error" e a CSP acusa a violação.
@@ -100,7 +101,9 @@ test('página pública: faixa, legenda, fontes sob a CSP, título longo a 400 px
   const cabecalhos = await entrar(request, credenciais.email, credenciais.senha)
   const limpeza: Etapa[] = [{ nome: 'encerrar a sessão', fazer: (api) => api.post('/api/v1/auth/logout', { headers: MUTACAO }) }]
   try {
-    const criado = await request.post('/api/v1/targets', {
+    const projeto = await projetoPadrao(request, cabecalhos)
+    const prefixo = `/api/v1/projects/${projeto}`
+    const criado = await request.post(`${prefixo}/targets`, {
       headers: cabecalhos,
       data: {
         name: `E2E pública ${Date.now()}`,
@@ -113,9 +116,9 @@ test('página pública: faixa, legenda, fontes sob a CSP, título longo a 400 px
     })
     expect(criado.status(), 'criar o alvo').toBe(201)
     const { id: alvo } = (await criado.json()) as { id: string }
-    limpeza.unshift({ nome: 'apagar o alvo', fazer: (api) => api.delete(`/api/v1/targets/${alvo}`, { headers: cabecalhos }) })
+    limpeza.unshift({ nome: 'apagar o alvo', fazer: (api) => api.delete(`${prefixo}/targets/${alvo}`, { headers: cabecalhos }) })
 
-    const lista = await request.get('/api/v1/status-pages', { headers: cabecalhos })
+    const lista = await request.get(`${prefixo}/status-pages`, { headers: cabecalhos })
     expect(lista.status(), 'listar as status pages').toBe(200)
     const original = ((await lista.json()) as { items: Pagina[] }).items[0]
     const corpo = { title: TITULO, published: true, items: [{ target_id: alvo, display_name: NOME }] }
@@ -124,15 +127,15 @@ test('página pública: faixa, legenda, fontes sob a CSP, título longo a 400 px
       limpeza.unshift({
         nome: 'restaurar a status page',
         fazer: (api) =>
-          api.patch(`/api/v1/status-pages/${original.id}`, {
+          api.patch(`${prefixo}/status-pages/${original.id}`, {
             headers: cabecalhos,
             data: { title: original.title, published: original.published, items: original.items },
           }),
       })
     }
     const salva = original
-      ? await request.patch(`/api/v1/status-pages/${original.id}`, { headers: cabecalhos, data: corpo })
-      : await request.post('/api/v1/status-pages', { headers: cabecalhos, data: { ...corpo, slug: 'e2e-pagina-publica' } })
+      ? await request.patch(`${prefixo}/status-pages/${original.id}`, { headers: cabecalhos, data: corpo })
+      : await request.post(`${prefixo}/status-pages`, { headers: cabecalhos, data: { ...corpo, slug: 'e2e-pagina-publica' } })
     expect(salva.status(), 'salvar a status page').toBe(original ? 200 : 201)
     const nossa = (await salva.json()) as Pagina
     // A API não apaga status page: a criada aqui sai do ar, vazia, e a próxima
@@ -141,7 +144,7 @@ test('página pública: faixa, legenda, fontes sob a CSP, título longo a 400 px
       limpeza.unshift({
         nome: 'despublicar a status page',
         fazer: (api) =>
-          api.patch(`/api/v1/status-pages/${nossa.id}`, { headers: cabecalhos, data: { published: false, items: [] } }),
+          api.patch(`${prefixo}/status-pages/${nossa.id}`, { headers: cabecalhos, data: { published: false, items: [] } }),
       })
     }
 

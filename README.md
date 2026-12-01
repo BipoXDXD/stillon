@@ -135,10 +135,10 @@ para repassá-los ao contêiner. [Cadastro público no runbook](docs/deploy/vps.
   tarefa pausada; o painel tem "Sinalizar agora" para registrar um sucesso à mão. Eles aparecem
   na tabela de monitores do painel, junto dos alvos, com a última duração, a execução em curso e
   os mesmos filtros. Período e tolerância vão até 365 dias, e a descrição até 10000 caracteres. A
-  tarefa pode ser duplicada (`POST /api/v1/heartbeats/{id}/clone`): a cópia ganha o nome com
+  tarefa pode ser duplicada (`POST /api/v1/projects/{projectID}/heartbeats/{id}/clone`): a cópia ganha o nome com
   " (cópia)" e sai sem token, eventos, estado nem incidentes da original; a URL de ping nova
   aparece uma vez só, a cópia conta no limite da conta, e um agendamento que esta versão não
-  entende responde 409. O log de eventos pode ser limpo (`POST /api/v1/heartbeats/{id}/events/clear`,
+  entende responde 409. O log de eventos pode ser limpo (`POST /api/v1/projects/{projectID}/heartbeats/{id}/events/clear`,
   204), com registro em `audit_log` e sem mexer no prazo nem nos sinais. O diálogo da URL traz
   exemplos prontos para curl (com run id e `/log`), crontab, wget, Python e PowerShell, todos com
   `POST`.
@@ -266,6 +266,11 @@ make e2e           # APAGA o banco do compose, sobe com --build, confere e roda 
   rodam em série. O fluxo principal espera ~21 s antes de começar, para os limitadores de
   requisição (login e por usuário) encherem de novo depois das specs anteriores, e a limpeza do
   fim, que roda com os baldes gastos, repete com recuo (até ~30 s) quando leva um 429.
+  A preparação em [`checar-compose.sh`](deploy/ci/checar-compose.sh) espera `GET /readyz` responder
+  200 pela porta pública depois de cada uma das três subidas, antes dos logins correspondentes,
+  dentro do teto de 90 s contado desde o início de cada `up`. Essa garantia é do script.
+  As sondagens dispensam sessão, mas usam o limitador compartilhado por IP; entre sondagens
+  malsucedidas, o intervalo é de 1 s, limitado pelo tempo restante.
 - O **backup** de produção tem workflow próprio que restaura o dump num banco descartável e o
   confere; ele roda todo dia, ligado em 2026-10-14 com `BACKUP_ENABLED=1`. Os artifacts são
   públicos (o repositório é público), mas cifrados com `age`: a decisão está no

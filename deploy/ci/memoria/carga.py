@@ -53,9 +53,19 @@ def entrar():
     return json.loads(corpo)['access_token']
 
 
-def cadastrar_alvos(token, contagem):
+def projeto_padrao(token):
+    status, corpo = chamar('GET', '/api/v1/projects', token=token)
+    if status != 200:
+        raise SystemExit(f'projetos da carga devolveram {status}: {corpo[:200]!r}')
+    for projeto in json.loads(corpo)['items']:
+        if projeto['is_default']:
+            return projeto['id']
+    raise SystemExit('carga: usuário sem projeto padrão')
+
+
+def cadastrar_alvos(token, projeto, contagem):
     for i in range(ALVOS):
-        status, _ = chamar('POST', '/api/v1/targets', {
+        status, _ = chamar('POST', f'/api/v1/projects/{projeto}/targets', {
             'name': f'Carga {i}', 'url': f'https://alvo-{i}.carga.invalid/',
             'interval_sec': 30, 'timeout_ms': 5000,
         }, token)
@@ -63,9 +73,9 @@ def cadastrar_alvos(token, contagem):
         time.sleep(PAUSA_DA_API_S)
 
 
-def ler_resumo(token, fim, contagem):
+def ler_resumo(token, projeto, fim, contagem):
     while time.monotonic() < fim:
-        status, _ = chamar('GET', '/api/v1/targets/summary', token=token)
+        status, _ = chamar('GET', f'/api/v1/projects/{projeto}/targets/summary', token=token)
         contagem[f'resumo {status}'] += 1
         time.sleep(PAUSA_DA_API_S)
 
@@ -124,10 +134,11 @@ def main():
     contagem = collections.Counter()
     time.sleep(ESPERA_INICIAL_S)
     token = entrar()
-    cadastrar_alvos(token, contagem)
+    projeto = projeto_padrao(token)
+    cadastrar_alvos(token, projeto, contagem)
     fim = time.monotonic() + DURACAO_S
     linhas = [
-        threading.Thread(target=registrando_morte(ler_resumo, contagem), args=(token, fim, contagem)),
+        threading.Thread(target=registrando_morte(ler_resumo, contagem), args=(token, projeto, fim, contagem)),
         threading.Thread(target=registrando_morte(rajadas_de_login, contagem), args=(fim, contagem)),
     ]
     for linha in linhas:

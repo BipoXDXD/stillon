@@ -42,10 +42,10 @@ type listaIncidentesJSON struct {
 // incidentesDe cria um alvo do usuário pela API e abre incidentes nele pelo
 // escopo do sondador, que é quem os abre de verdade. Todos, menos o último,
 // saem resolvidos (só pode haver um aberto por alvo).
-func incidentesDe(t *testing.T, a *api, token string, n int) (alvo string, ids []string) {
+func incidentesDe(t *testing.T, a *api, userID uuid.UUID, token string, n int) (alvo string, ids []string) {
 	t.Helper()
 	var criado alvoJSON
-	lerCorpo(t, chamar(t, a, http.MethodPost, "/api/v1/targets", token, alvoValido), &criado)
+	lerCorpo(t, chamar(t, a, http.MethodPost, rotaNoPadrao(t, userID, "/targets"), token, alvoValido), &criado)
 	ctx := context.Background()
 	for i := range n {
 		id := uuid.Must(uuid.NewV7())
@@ -72,24 +72,24 @@ func incidentesDe(t *testing.T, a *api, token string, n int) (alvo string, ids [
 func TestIncidentListFiltersAndAck(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
-	alvo, ids := incidentesDe(t, a, tok, 2)
+	alvo, ids := incidentesDe(t, a, a.userID, tok, 2)
 	resolvido, aberto := ids[0], ids[1]
 
 	var todos listaIncidentesJSON
-	lerCorpo(t, chamar(t, a, http.MethodGet, "/api/v1/incidents", tok, nil), &todos)
+	lerCorpo(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/incidents"), tok, nil), &todos)
 	if len(todos.Items) != 2 || todos.Items[0].ID != aberto || todos.Items[0].TargetID != alvo ||
 		todos.Items[0].TargetName != "API" || todos.Items[0].Cause != "timeout" || todos.Items[1].ResolvedAt == nil {
 		t.Fatalf("lista = %+v", todos.Items)
 	}
 	for status, quer := range map[string]string{"open": aberto, "resolved": resolvido} {
 		var l listaIncidentesJSON
-		lerCorpo(t, chamar(t, a, http.MethodGet, "/api/v1/incidents?status="+status, tok, nil), &l)
+		lerCorpo(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/incidents?status=")+status, tok, nil), &l)
 		if len(l.Items) != 1 || l.Items[0].ID != quer {
 			t.Errorf("status=%s: %+v", status, l.Items)
 		}
 	}
 
-	resp := chamar(t, a, http.MethodPost, "/api/v1/incidents/"+aberto+"/ack", tok, nil)
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/incidents/")+aberto+"/ack", tok, nil)
 	var ack incidenteJSON
 	lerCorpo(t, resp, &ack)
 	if resp.StatusCode != http.StatusOK || ack.AcknowledgedAt == nil || !ack.AcknowledgedAt.Equal(a.clk.Now()) {
@@ -97,7 +97,7 @@ func TestIncidentListFiltersAndAck(t *testing.T) {
 	}
 	primeiro := *ack.AcknowledgedAt
 	a.clk.Advance(time.Hour)
-	lerCorpo(t, chamar(t, a, http.MethodPost, "/api/v1/incidents/"+aberto+"/ack", tok, nil), &ack)
+	lerCorpo(t, chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/incidents/")+aberto+"/ack", tok, nil), &ack)
 	if !ack.AcknowledgedAt.Equal(primeiro) {
 		t.Errorf("segundo ack mudou acknowledged_at para %v", ack.AcknowledgedAt)
 	}
@@ -115,7 +115,7 @@ func TestIncidentListRejectsBadQueries(t *testing.T) {
 		"target_id=x":       {Field: "target_id", Reason: "invalid"},
 	} {
 		var env envelopeComCampos
-		resp := chamar(t, a, http.MethodGet, "/api/v1/incidents?"+consulta, tok, nil)
+		resp := chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/incidents?")+consulta, tok, nil)
 		lerCorpo(t, resp, &env)
 		if resp.StatusCode != http.StatusBadRequest || len(env.Error.Fields) != 1 || env.Error.Fields[0] != quer {
 			t.Errorf("%s deu %d/%+v, queria 400 %+v", consulta, resp.StatusCode, env.Error.Fields, quer)
@@ -134,20 +134,20 @@ func TestIncidentListRejectsBadQueries(t *testing.T) {
 func TestIncidentListFiltersByTarget(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
-	alvo, ids := incidentesDe(t, a, tok, 2)
+	alvo, ids := incidentesDe(t, a, a.userID, tok, 2)
 	// Outro alvo do mesmo dono, também com um incidente resolvido: sem o
 	// filtro, a consulta abaixo traria dois.
-	incidentesDe(t, a, tok, 2)
+	incidentesDe(t, a, a.userID, tok, 2)
 
 	var l listaIncidentesJSON
-	lerCorpo(t, chamar(t, a, http.MethodGet, "/api/v1/incidents?target_id="+alvo+"&status=resolved", tok, nil), &l)
+	lerCorpo(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/incidents?target_id=")+alvo+"&status=resolved", tok, nil), &l)
 	if len(l.Items) != 1 || l.Items[0].ID != ids[0] {
 		t.Errorf("target_id + status: %+v, queria só %s", l.Items, ids[0])
 	}
 
 	intruso := outroUsuario(t, a)
-	alheio, _ := incidentesDe(t, a, tokenDe(t, a, intruso), 1)
-	resp := chamar(t, a, http.MethodGet, "/api/v1/incidents?target_id="+alheio, tok, nil)
+	alheio, _ := incidentesDe(t, a, intruso, tokenDe(t, a, intruso), 1)
+	resp := chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/incidents?target_id=")+alheio, tok, nil)
 	var vazia listaIncidentesJSON
 	lerCorpo(t, resp, &vazia)
 	if resp.StatusCode != http.StatusOK || len(vazia.Items) != 0 {
@@ -158,15 +158,15 @@ func TestIncidentListFiltersByTarget(t *testing.T) {
 func TestIncidentListPaginates(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
-	_, ids := incidentesDe(t, a, tok, 3)
+	_, ids := incidentesDe(t, a, a.userID, tok, 3)
 
 	var p1 listaIncidentesJSON
-	lerCorpo(t, chamar(t, a, http.MethodGet, "/api/v1/incidents?limit=2", tok, nil), &p1)
+	lerCorpo(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/incidents?limit=2"), tok, nil), &p1)
 	if len(p1.Items) != 2 || p1.NextCursor != ids[1] {
 		t.Fatalf("primeira página: %d itens, cursor %q", len(p1.Items), p1.NextCursor)
 	}
 	var p2 listaIncidentesJSON
-	lerCorpo(t, chamar(t, a, http.MethodGet, "/api/v1/incidents?limit=2&cursor="+p1.NextCursor, tok, nil), &p2)
+	lerCorpo(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/incidents?limit=2&cursor=")+p1.NextCursor, tok, nil), &p2)
 	if len(p2.Items) != 1 || p2.Items[0].ID != ids[0] || p2.NextCursor != "" {
 		t.Errorf("segunda página: %+v, cursor %q", p2.Items, p2.NextCursor)
 	}
@@ -178,17 +178,17 @@ func TestIncidentListPaginates(t *testing.T) {
 func TestIncidentListPaginatesWithinTheTarget(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
-	incidentesDe(t, a, tok, 2) // o outro alvo, antes: ids menores que os de X
-	alvo, ids := incidentesDe(t, a, tok, 3)
+	incidentesDe(t, a, a.userID, tok, 2) // o outro alvo, antes: ids menores que os de X
+	alvo, ids := incidentesDe(t, a, a.userID, tok, 3)
 
 	var p1 listaIncidentesJSON
-	lerCorpo(t, chamar(t, a, http.MethodGet, "/api/v1/incidents?target_id="+alvo+"&limit=2", tok, nil), &p1)
+	lerCorpo(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/incidents?target_id=")+alvo+"&limit=2", tok, nil), &p1)
 	if len(p1.Items) != 2 || p1.Items[0].ID != ids[2] || p1.Items[1].ID != ids[1] || p1.NextCursor != ids[1] {
 		t.Fatalf("primeira página: %+v, cursor %q", p1.Items, p1.NextCursor)
 	}
 	var p2 listaIncidentesJSON
 	lerCorpo(t, chamar(t, a, http.MethodGet,
-		"/api/v1/incidents?target_id="+alvo+"&limit=2&cursor="+p1.NextCursor, tok, nil), &p2)
+		rotaNoPadrao(t, a.userID, "/incidents?target_id=")+alvo+"&limit=2&cursor="+p1.NextCursor, tok, nil), &p2)
 	if len(p2.Items) != 1 || p2.Items[0].ID != ids[0] || p2.NextCursor != "" {
 		t.Errorf("segunda página: %+v, cursor %q; queria só %s e sem cursor", p2.Items, p2.NextCursor, ids[0])
 	}
@@ -196,20 +196,21 @@ func TestIncidentListPaginatesWithinTheTarget(t *testing.T) {
 
 func TestAnotherUsersIncidentIs404(t *testing.T) {
 	a := newAPI(t)
-	_, ids := incidentesDe(t, a, tokenDe(t, a, a.userID), 1)
-	intruso := tokenDe(t, a, outroUsuario(t, a))
+	_, ids := incidentesDe(t, a, a.userID, tokenDe(t, a, a.userID), 1)
+	idDoIntruso := outroUsuario(t, a)
+	intruso := tokenDe(t, a, idDoIntruso)
 
-	resp := chamar(t, a, http.MethodPost, "/api/v1/incidents/"+ids[0]+"/ack", intruso, nil)
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, idDoIntruso, "/incidents/")+ids[0]+"/ack", intruso, nil)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("ack pelo intruso deu %d, queria 404", resp.StatusCode)
 	}
 	var l listaIncidentesJSON
-	lerCorpo(t, chamar(t, a, http.MethodGet, "/api/v1/incidents", intruso, nil), &l)
+	lerCorpo(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, idDoIntruso, "/incidents"), intruso, nil), &l)
 	if len(l.Items) != 0 {
 		t.Errorf("o intruso listou %d incidentes", len(l.Items))
 	}
-	resp = chamar(t, a, http.MethodPost, "/api/v1/incidents/nao-e-uuid/ack", tokenDe(t, a, a.userID), nil)
+	resp = chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/incidents/nao-e-uuid/ack"), tokenDe(t, a, a.userID), nil)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("id malformado deu %d, queria 404", resp.StatusCode)
@@ -219,8 +220,8 @@ func TestAnotherUsersIncidentIs404(t *testing.T) {
 func TestIncidentRoutesRequireAuthentication(t *testing.T) {
 	a := newAPI(t)
 	for _, r := range []struct{ metodo, caminho string }{
-		{http.MethodGet, "/api/v1/incidents"},
-		{http.MethodPost, "/api/v1/incidents/" + uuid.NewString() + "/ack"},
+		{http.MethodGet, rotaNoPadrao(t, a.userID, "/incidents")},
+		{http.MethodPost, rotaNoPadrao(t, a.userID, "/incidents/") + uuid.NewString() + "/ack"},
 	} {
 		resp := chamar(t, a, r.metodo, r.caminho, "", nil)
 		resp.Body.Close()

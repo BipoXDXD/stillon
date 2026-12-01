@@ -71,7 +71,7 @@
       "environment": {
         "STILLON_DOMINIO": "${STILLON_DOMINIO:?defina STILLON_DOMINIO no /opt/stillon/.env}"
       },
-      "image": "caddy:2@sha256:b060aafbec4f8f5404c80273c8d8758248f157920d0a0cdd5cb5656a527f6ec5",
+      "image": "caddy:2@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b",
       "logging": {
         "driver": "json-file",
         "options": {

@@ -53,7 +53,7 @@ func TestTOTPConfirmSemCadastroNaoContaComoErro(t *testing.T) {
 func limiarDe(t *testing.T, a *api, tok, id string) *int32 {
 	t.Helper()
 	var got alvoJSON
-	resp := chamar(t, a, http.MethodGet, "/api/v1/targets/"+id, tok, nil)
+	resp := chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets/")+id, tok, nil)
 	cru := lerCorpo(t, resp, &got)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET do alvo deu %d: %s", resp.StatusCode, cru)
@@ -76,12 +76,12 @@ func TestPatchAlvoDegradedThresholdComValor(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
 	var criado alvoJSON
-	resp := chamar(t, a, http.MethodPost, "/api/v1/targets", tok,
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok,
 		map[string]any{"name": "limiar", "url": "https://limiar.exemplo.com"})
 	if cru := lerCorpo(t, resp, &criado); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("POST deu %d: %s", resp.StatusCode, cru)
 	}
-	caminho := "/api/v1/targets/" + criado.ID
+	caminho := rotaNoPadrao(t, a.userID, "/targets/") + criado.ID
 
 	patch := func(t *testing.T, corpo map[string]any) (int, string) {
 		t.Helper()
@@ -114,8 +114,9 @@ func TestPatchAlvoDegradedThresholdComValor(t *testing.T) {
 		})
 	}
 
-	intruso := tokenDe(t, a, outroUsuario(t, a))
-	status, corpo := lerCru(t, a, http.MethodPatch, caminho, intruso, map[string]any{"degraded_threshold_ms": 900})
+	idDoIntruso := outroUsuario(t, a)
+	intruso := tokenDe(t, a, idDoIntruso)
+	status, corpo := lerCru(t, a, http.MethodPatch, rotaNoPadrao(t, idDoIntruso, "/targets/")+criado.ID, intruso, map[string]any{"degraded_threshold_ms": 900})
 	if status != http.StatusNotFound || codigoDoEnvelope(t, corpo) != string(apierr.CodeNotFound) {
 		t.Errorf("PATCH alheio deu %d: %s, queria 404", status, corpo)
 	}
@@ -186,7 +187,7 @@ func TestEventosEIncidentesDeHeartbeatPaginam(t *testing.T) {
 	a := newAPI(t)
 	ctx := context.Background()
 	tok := tokenDe(t, a, a.userID)
-	hb, _ := criarHB(t, a, tok, corpoDePeriodo)
+	hb, _ := criarHB(t, a, a.userID, tok, corpoDePeriodo)
 	hbID := uuid.MustParse(hb)
 
 	var eventos, incidentes []string
@@ -218,15 +219,16 @@ func TestEventosEIncidentesDeHeartbeatPaginam(t *testing.T) {
 	}
 
 	t.Run("eventos", func(t *testing.T) {
-		conferirDuasPaginas(t, a, tok, "/api/v1/heartbeats/"+hb+"/events", eventos)
+		conferirDuasPaginas(t, a, tok, rotaNoPadrao(t, a.userID, "/heartbeats/")+hb+"/events", eventos)
 	})
 	t.Run("incidentes", func(t *testing.T) {
-		conferirDuasPaginas(t, a, tok, "/api/v1/heartbeats/"+hb+"/incidents", incidentes)
+		conferirDuasPaginas(t, a, tok, rotaNoPadrao(t, a.userID, "/heartbeats/")+hb+"/incidents", incidentes)
 	})
 
-	intruso := tokenDe(t, a, outroUsuario(t, a))
+	idDoIntruso := outroUsuario(t, a)
+	intruso := tokenDe(t, a, idDoIntruso)
 	for _, rota := range []string{"/events", "/incidents"} {
-		status, corpo := lerCru(t, a, http.MethodGet, "/api/v1/heartbeats/"+hb+rota+"?limit=2", intruso, nil)
+		status, corpo := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, idDoIntruso, "/heartbeats/")+hb+rota+"?limit=2", intruso, nil)
 		if status != http.StatusNotFound || codigoDoEnvelope(t, corpo) != string(apierr.CodeNotFound) {
 			t.Errorf("%s alheio deu %d: %s, queria 404", rota, status, corpo)
 		}
@@ -253,7 +255,7 @@ func TestResumoComIncidenteAbertoESpark(t *testing.T) {
 		}
 	}
 	var criado alvoJSON
-	resp := chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido)
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, alvoValido)
 	if cru := lerCorpo(t, resp, &criado); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("POST deu %d: %s", resp.StatusCode, cru)
 	}
@@ -284,7 +286,7 @@ func TestResumoComIncidenteAbertoESpark(t *testing.T) {
 	var corpo struct {
 		Items []map[string]json.RawMessage `json:"items"`
 	}
-	resp = chamar(t, a, http.MethodGet, "/api/v1/targets/summary", tok, nil)
+	resp = chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets/summary"), tok, nil)
 	cru := lerCorpo(t, resp, &corpo)
 	if resp.StatusCode != http.StatusOK || len(corpo.Items) != 1 {
 		t.Fatalf("resumo deu %d com %d itens: %s", resp.StatusCode, len(corpo.Items), cru)
@@ -333,8 +335,9 @@ func TestResumoComIncidenteAbertoESpark(t *testing.T) {
 		t.Errorf("o resumo vazou a URL: %s", cru)
 	}
 
-	intruso := tokenDe(t, a, outroUsuario(t, a))
-	status, alheio := lerCru(t, a, http.MethodGet, "/api/v1/targets/summary", intruso, nil)
+	idDoIntruso := outroUsuario(t, a)
+	intruso := tokenDe(t, a, idDoIntruso)
+	status, alheio := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, idDoIntruso, "/targets/summary"), intruso, nil)
 	if status != http.StatusOK || strings.Contains(alheio, criado.ID) || strings.Contains(alheio, incidente.String()) {
 		t.Errorf("resumo do intruso deu %d com dado do dono: %s", status, alheio)
 	}

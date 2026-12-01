@@ -13,13 +13,13 @@ import (
 func TestSummaryRouteReturnsTheContractShape(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
-	criado := chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido)
+	criado := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, alvoValido)
 	if criado.StatusCode != http.StatusCreated {
 		t.Fatalf("POST deu %d: %s", criado.StatusCode, lerCorpo(t, criado, nil))
 	}
 	criado.Body.Close()
 
-	resp := chamar(t, a, http.MethodGet, "/api/v1/targets/summary", tok, nil)
+	resp := chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets/summary"), tok, nil)
 	var corpo struct {
 		Items []map[string]json.RawMessage `json:"items"`
 	}

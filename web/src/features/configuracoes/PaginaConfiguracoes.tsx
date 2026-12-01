@@ -5,6 +5,8 @@ import { estiloDeCartao } from '@/components/ui/cartao'
 import { useMe } from '@/lib/api/consultas'
 import { dataHora } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { SeusDados } from './SeusDados'
+import { ExclusaoDeConta } from './ExclusaoDeConta'
 import { TrocaDeSenha } from './TrocaDeSenha'
 import { SecaoDiscord } from './SecaoDiscord'
 import { SessoesAtivas } from './SessoesAtivas'
@@ -72,6 +74,7 @@ export function PaginaConfiguracoes() {
         </h2>
         <SessoesAtivas />
       </section>
+      {me.data && <><SeusDados /><ExclusaoDeConta /></>}
       {dialogos}
     </>
   )
