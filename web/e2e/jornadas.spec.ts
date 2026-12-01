@@ -111,7 +111,12 @@ test('conta: cadastro, exclusão e novo cadastro com o mesmo e-mail (API imitada
   await cadastrar(senha)
   await entrarPeloPainel(page, email, senha)
   await expect(page).toHaveURL(/\/projects\/proj-cadastro-1\/$/)
+  const discord = page.waitForResponse((r) => r.url().endsWith('/api/v1/me/discord') && r.request().method() === 'GET')
   await page.goto('/settings')
+  const estadoDiscord = await discord
+  expect(estadoDiscord.status()).toBe(200)
+  expect(await estadoDiscord.json()).toMatchObject({ enabled: false, state: 'unavailable', invite_url: '' })
+  await expect(page.getByRole('region', { name: 'Discord', exact: true }).getByText('Integração indisponível.', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Excluir conta', exact: true }).click()
   const dialogo = page.getByRole('dialog', { name: 'Excluir sua conta?' })
   await expect(dialogo.getByText('Projeto padrão', { exact: true })).toBeVisible()

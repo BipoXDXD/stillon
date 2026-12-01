@@ -7,6 +7,7 @@ import {
   alvo,
   canal,
   convite,
+  discordStatus,
   eventoDeHeartbeat,
   heartbeat,
   incidente,
@@ -75,6 +76,7 @@ const respostas: Record<string, unknown> = {
   'POST /auth/refresh': { access_token: 'token-de-teste', expires_in: 900 },
   'GET /me': me({ created_at: agora }),
   'GET /me/deletion-preview': previaDaExclusao({ projects_to_delete: [{ id: 'proj-padrao', name: 'Projeto padrão' }, { id: 'proj-clientes', name: 'Clientes' }] }),
+  'GET /me/discord': discordStatus(),
   'GET /targets/summary': {
     items: [
       { ...item('a1', 'API', 'up'), tags: ['prod', 'api'] }, { ...item('a2', 'Site', 'degraded'), tags: ['prod'] },
@@ -287,7 +289,7 @@ export async function imitarCicloDaConta(page: Page) {
   const token = { access_token: 'token-da-conta-sintetica', expires_in: 900 }
   const semSessao = (route: Route) => route.fulfill({ status: 401, json: erroDaApi('invalid_session') })
   const projetoAtual = () => projeto({ id: `proj-${conta!.id}`, name: 'Projeto padrão', created_at: agora })
-  await page.route(/\/api\/v1\/(me(?:\/deletion-preview)?|projects|auth\/(signup|login|refresh|logout))$/, (route) => {
+  await page.route(/\/api\/v1\/(me(?:\/(deletion-preview|discord))?|projects|auth\/(signup|login|refresh|logout))$/, (route) => {
     const caminho = new URL(route.request().url()).pathname.replace('/api/v1', '')
     const metodo = route.request().method()
     if (caminho === '/auth/signup') {
@@ -314,6 +316,11 @@ export async function imitarCicloDaConta(page: Page) {
     }
     if (!autenticada || !conta) return semSessao(route)
     if (caminho === '/projects') return route.fulfill({ status: 200, json: { items: [projetoAtual()] } })
+    // Esta jornada não liga a integração. A leitura segue o DTO real do
+    // serviço desabilitado, sob a mesma sessão da conta que será excluída.
+    if (caminho === '/me/discord') return metodo === 'GET'
+      ? route.fulfill({ status: 200, json: discordStatus({ enabled: false, state: 'unavailable', invite_url: '' }) })
+      : route.fulfill({ status: 503, json: erroDaApi('unavailable') })
     if (caminho === '/me/deletion-preview') return route.fulfill({ status: 200, json: previaDaExclusao({ projects_to_delete: [{ id: projetoAtual().id, name: 'Projeto padrão' }] }) })
     if (caminho === '/me' && metodo === 'DELETE') {
       const entrada = route.request().postDataJSON() as { password: string }

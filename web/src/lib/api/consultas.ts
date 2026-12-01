@@ -12,6 +12,7 @@ const MS_DA_PREVIA = 60_000
 export const chaves = {
   me: ['me'] as const,
   previaDaExclusao: ['me', 'deletion-preview'] as const,
+  discord: ['me', 'discord'] as const,
   // GET /auth/signup-config: pública, a mesma com e sem sessão.
   configDoCadastro: ['signup-config'] as const,
   sessoes: ['sessions'] as const,
@@ -98,6 +99,18 @@ export function usePreviaDaExclusao(aberto: boolean) {
     staleTime: 0,
     refetchOnWindowFocus: false,
     retry: false,
+  })
+}
+
+export const INTERVALO_PENDENTE_MS = 4_000
+
+export function useDiscordAccount() {
+  const api = useApi()
+  return useQuery({
+    queryKey: chaves.discord,
+    queryFn: ({ signal }) => api.discordAccount(signal),
+    refetchInterval: (q) => q.state.data?.state === 'role_pending' || q.state.data?.state === 'removal_pending'
+      ? INTERVALO_PENDENTE_MS : false,
   })
 }
 

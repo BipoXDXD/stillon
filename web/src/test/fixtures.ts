@@ -3,6 +3,7 @@ import type {
   Alvo,
   Canal,
   Convite,
+  DiscordStatus,
   EventoDeHeartbeat,
   Heartbeat,
   Incidente,
@@ -201,4 +202,11 @@ export function convite(p: Partial<z.input<typeof Convite>> = {}): z.input<typeo
 
 export function previaDaExclusao(p: Partial<z.input<typeof PreviaDaExclusao>> = {}): z.input<typeof PreviaDaExclusao> {
   return { operator: false, blocking_projects: [], projects_to_delete: [], ...p }
+}
+
+export function discordStatus(p: Partial<z.input<typeof DiscordStatus>> = {}): z.input<typeof DiscordStatus> {
+  return {
+    enabled: true, state: 'unlinked', display_name: '', last_result: '',
+    confirmed_at: null, retry_at: null, invite_url: 'https://discord.gg/stillon', ...p,
+  }
 }

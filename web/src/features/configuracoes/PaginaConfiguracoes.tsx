@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils'
 import { SeusDados } from './SeusDados'
 import { ExclusaoDeConta } from './ExclusaoDeConta'
 import { TrocaDeSenha } from './TrocaDeSenha'
+import { SecaoDiscord } from './SecaoDiscord'
 import { SessoesAtivas } from './SessoesAtivas'
 import { useDialogosDoTotp } from './useDialogosDoTotp'
 
@@ -66,6 +67,7 @@ export function PaginaConfiguracoes() {
           </>
         )}
       </EstadoDaConsulta>
+      <SecaoDiscord />
       <section aria-labelledby="t-sessoes" className={cn(estiloDeCartao, 'max-w-2xl space-y-4')}>
         <h2 id="t-sessoes" className="text-xl">
           Sessões ativas

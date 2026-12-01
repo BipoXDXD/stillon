@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { RECUPERACAO_OK, TOTP_OK } from '@/test/api-falsa'
-import { previaDaExclusao } from '@/test/fixtures'
+import { discordStatus, previaDaExclusao } from '@/test/fixtures'
 import { renderizarPainel, SENHA } from '@/test/renderizar'
 import { servidor } from '@/test/setup'
 
@@ -289,4 +289,47 @@ it('uma prévia antiga não autoriza excluir quando a releitura falha', async ()
   expect(await nova.findByRole('alert')).toHaveTextContent('Erro interno')
   expect(nova.queryByLabelText('Senha da conta')).not.toBeInTheDocument()
   expect(nova.queryByRole('button', { name: 'Excluir minha conta' })).not.toBeInTheDocument()
+})
+
+
+async function conferirBloqueioDoDiscord(r: Awaited<ReturnType<typeof renderizarPainel>>) {
+  // A senha errada torna visível qualquer consumo indevido de uma prova:
+  // HasLink no backend recusa antes de reservar/verificar as credenciais.
+  const d = await confirmar(r, 'senha incorreta')
+  await r.usuario.click(d.getByRole('button', { name: 'Excluir minha conta' }))
+  expect(await d.findByRole('alert')).toHaveTextContent('Desvincule a conta do Discord e aguarde a remoção')
+  expect(r.falsa.estado.provasErradas.get(r.falsa.estado.familia) ?? 0).toBe(0)
+  expect(r.falsa.chamadas('DELETE /me')).toBe(1)
+  expect(r.sessao.estado()).toBe('autenticado')
+  expect(d.queryByLabelText('Senha da conta')).not.toBeInTheDocument()
+  return d
+}
+
+it.each(['awaiting_member', 'awaiting_screening', 'role_pending', 'confirmed', 'removal_pending', 'paused'] as const)(
+  'o vínculo Discord em %s bloqueia excluir antes de gastar provas', async (state) => {
+    const r = await renderizarPainel('/settings', { antes: (f) => { f.estado.discord = discordStatus({ state }) } })
+    await conferirBloqueioDoDiscord(r)
+    expect(r.falsa.estado.discord.state).toBe(state)
+  },
+)
+
+it('o vínculo Discord oculto com a função desligada continua bloqueando excluir', async () => {
+  const r = await renderizarPainel('/settings', { antes: (f) => {
+    f.estado.discord = discordStatus({ enabled: false, state: 'unavailable', invite_url: '' })
+    f.estado.vinculoDiscordAtivo = true
+  } })
+  await conferirBloqueioDoDiscord(r)
+  expect(r.falsa.estado.vinculoDiscordAtivo).toBe(true)
+})
+
+it('desvincular Discord mantém o bloqueio até a remoção terminar', async () => {
+  const r = await renderizarPainel('/settings', { antes: (f) => { f.estado.discord = discordStatus({ state: 'confirmed' }) } })
+  await expect(r.api.desvincularDiscord()).resolves.toMatchObject({ state: 'removal_pending' })
+  const bloqueado = await conferirBloqueioDoDiscord(r)
+  await r.usuario.click(bloqueado.getByRole('button', { name: 'Cancelar' }))
+  // O reconciliador terminou a remoção: o backend já não tem linha de vínculo.
+  r.falsa.estado.discord = discordStatus({ state: 'unlinked' })
+  const livre = await confirmar(r)
+  await r.usuario.click(livre.getByRole('button', { name: 'Excluir minha conta' }))
+  expect(await screen.findByText('Sua conta foi excluída.')).toBeInTheDocument()
 })

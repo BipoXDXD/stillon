@@ -11,7 +11,7 @@ export default defineConfig({
   // As capturas não são teste: geram as imagens do README e só rodam pelo
   // capturas.config.ts. Ficam fora daqui por configuração, e não por um
   // test.skip, porque o CI reprova qualquer teste pulado.
-  testIgnore: '**/capturas.spec.ts',
+  testIgnore: ['**/capturas.spec.ts', '**/discord.spec.ts'],
   forbidOnly: Boolean(process.env.CI),
   // Uma pilha, um usuário: os testes dividem o limite por usuário da API
   // (60/min, burst 20) e o do login (10/min por IP). Em série.

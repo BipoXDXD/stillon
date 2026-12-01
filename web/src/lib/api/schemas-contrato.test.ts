@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { me, pagina } from '@/test/fixtures'
 import { textoDoErroDeCanal } from './mensagens'
-import { Canal, Convite, Me, Membro, PaginaDeStatus, Projeto, TiposConhecidosDeCanal } from './schemas'
+import { Canal, Convite, DiscordStatus, DiscordStart, Me, Membro, PaginaDeStatus, Projeto, TiposConhecidosDeCanal } from './schemas'
 
 // O JSON real de channelResponse, escrito e conferido pelo teste Go
 // TestChannelResponseKeepsThePanelContract
@@ -207,5 +207,26 @@ describe('o schema Convite aceita o que a API devolve', () => {
   it.each(RESPOSTAS_DE_CONVITES)('%s: as datas vêm em RFC 3339', (_caso, resposta) => {
     const lidas = z.object({ created_at: Rfc3339, expires_at: Rfc3339 }).safeParse(resposta)
     expect(lidas.success ? [] : lidas.error.issues).toEqual([])
+  })
+})
+
+const CASOS_DISCORD = casosDoContrato('contrato-discord.json')
+describe('contrato Discord real', () => {
+  it.each(CASOS_DISCORD)('$caso', ({ resposta }) => {
+    expect(DiscordStatus.parse(resposta)).toEqual(resposta)
+  })
+  it('recusa campo extra, ausente, estado desconhecido e data sem fuso', () => {
+    const resposta = CASOS_DISCORD[0]!.resposta
+    expect(DiscordStatus.safeParse({ ...resposta, segredo: 'nao' }).success).toBe(false)
+    const { enabled: _, ...incompleta } = resposta
+    expect(DiscordStatus.safeParse(incompleta).success).toBe(false)
+    expect(DiscordStatus.safeParse({ ...resposta, state: 'desconhecido' }).success).toBe(false)
+    expect(DiscordStatus.safeParse({ ...resposta, confirmed_at: '2026-11-28T12:00:00' }).success).toBe(false)
+  })
+  it('o início exige exatamente authorization_url e expires_at', () => {
+    const inicio = { authorization_url: 'https://discord.com/oauth2/authorize?state=teste', expires_at: '2026-11-28T12:00:00Z' }
+    expect(DiscordStart.parse(inicio)).toEqual(inicio)
+    expect(DiscordStart.safeParse({ ...inicio, verifier: 'nao' }).success).toBe(false)
+    expect(DiscordStart.safeParse({ authorization_url: inicio.authorization_url }).success).toBe(false)
   })
 })

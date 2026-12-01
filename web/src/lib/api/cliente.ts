@@ -9,6 +9,8 @@ import {
   Canal,
   ConfirmacaoTotp,
   ConfigDoCadastro,
+  DiscordStatus,
+  DiscordStart,
   Heartbeat,
   HeartbeatComPing,
   IncidenteDeHeartbeat,
@@ -388,6 +390,11 @@ export function criarApi(sessao: Sessao, buscar: Buscar, o: OpcoesDaApi = {}) {
     exportarDados,
     excluirConta: (entrada: { password: string; totp_code?: string }) => excluir('/me', entrada),
     excluirProjeto: (id: string, name: string) => excluir(caminho`/projects/${id}`, { name }),
+
+    discordAccount: (sinal?: AbortSignal) => get('/me/discord', DiscordStatus, sinal),
+    iniciarDiscord: () => pedir({ metodo: 'POST', caminho: '/me/discord/authorize' }, DiscordStart),
+    verificarDiscord: () => pedir({ metodo: 'POST', caminho: '/me/discord/check' }, DiscordStatus),
+    desvincularDiscord: () => pedir({ metodo: 'DELETE', caminho: '/me/discord' }, DiscordStatus),
 
     // Cadastro público (PR 3). O resend é o único com sessão: reenvia a
     // confirmação para o e-mail da conta logada.
