@@ -122,13 +122,13 @@ func ligar2FA(t *testing.T, c cenaDaExclusao) []string {
 // recursosDoProjeto semeia, por fora, um alvo com check e incidente, um
 // heartbeat com evento, um canal Discord com notificação pendente e a página
 // de status, com user_id = dono. Devolve os ids por tabela.
-func recursosDoProjeto(t *testing.T, dono, projeto uuid.UUID, slug string) map[string]uuid.UUID {
+func recursosDoProjeto(t *testing.T, dono, projeto uuid.UUID, slug string, agora time.Time) map[string]uuid.UUID {
 	t.Helper()
 	ids := map[string]uuid.UUID{}
 	for _, k := range []string{"targets", "incidents", "heartbeats", "notif_channels", "status_pages"} {
 		ids[k] = uuid.Must(uuid.NewV7())
 	}
-	agora := time.Now()
+	agora = agora.UTC()
 	passos := []struct {
 		sql  string
 		args []any
@@ -162,6 +162,34 @@ func recursosDoProjeto(t *testing.T, dono, projeto uuid.UUID, slug string) map[s
 		}
 	}
 	return ids
+}
+
+func TestRecursosDoProjetoUsaMesUTCNaViradaDoMes(t *testing.T) {
+	c := montarExclusao(t)
+	brt := time.FixedZone("BRT", -3*60*60)
+	agora := time.Date(2026, time.September, 30, 23, 30, 0, 0, brt)
+	admin := testdb.Admin(t)
+
+	// Sem a partição UTC preexistente, o INSERT denuncia se o fixture
+	// voltar a criar setembro a partir da data local recebida.
+	var existe bool
+	if err := admin.QueryRow(c.ctx, `SELECT to_regclass('public.checks_2026_10') IS NOT NULL`).Scan(&existe); err != nil {
+		t.Fatal(err)
+	}
+	if existe {
+		t.Fatal("a partição de outubro já existe antes de preparar os recursos")
+	}
+
+	ids := recursosDoProjeto(t, c.user, c.padrao, "status-virada-utc", agora)
+	var particao string
+	var gravado time.Time
+	if err := admin.QueryRow(c.ctx, `SELECT tableoid::regclass::text, checked_at FROM checks WHERE target_id = $1`,
+		ids["targets"]).Scan(&particao, &gravado); err != nil {
+		t.Fatal(err)
+	}
+	if particao != "checks_2026_10" || !gravado.Equal(agora) {
+		t.Errorf("check em %s, instante %s; queria checks_2026_10 e %s", particao, gravado, agora.UTC())
+	}
 }
 
 // canalDeEmail grava, por fora, um canal de e-mail verificado com o endereço
@@ -244,8 +272,8 @@ func contaExiste(t *testing.T, id uuid.UUID) bool {
 func TestExcluirContaApagaProjetosSoDela(t *testing.T) {
 	c := montarExclusao(t)
 	solo := testdb.NovoProjeto(t, c.user, "Solo")
-	recPadrao := recursosDoProjeto(t, c.user, c.padrao, "status-padrao")
-	recSolo := recursosDoProjeto(t, c.user, solo, "status-solo")
+	recPadrao := recursosDoProjeto(t, c.user, c.padrao, "status-padrao", time.Now())
+	recSolo := recursosDoProjeto(t, c.user, solo, "status-solo", time.Now())
 	if _, err := testdb.Admin(t).Exec(c.ctx,
 		`INSERT INTO project_invitations (id, project_id, email, role, token_hash, invited_by, created_at, expires_at)
 		 VALUES ($1, $2, 'x@exemplo.com', 'viewer', sha256('convite'::bytea), $3, now(), now() + interval '7 days')`,
@@ -701,7 +729,7 @@ func TestExcluirContaDeMembroPreservaRecursosNoProjetoAlheio(t *testing.T) {
 	a := outraConta(t, "a@exemplo.com")
 	p := testdb.NovoProjeto(t, a, "Equipe")
 	testdb.Membro(t, p, c.user, "member")
-	ids := recursosDoProjeto(t, c.user, p, "status-equipe")
+	ids := recursosDoProjeto(t, c.user, p, "status-equipe", time.Now())
 
 	if err := c.excluir(senha, ""); err != nil {
 		t.Fatalf("Excluir: %v", err)
