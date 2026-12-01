@@ -488,6 +488,8 @@ func TestTargetQueriesRejectMalformedValues(t *testing.T) {
 // A janela é [from, to): o check em from entra, o check em to não.
 func TestChecksWindowIsHalfOpen(t *testing.T) {
 	a := newAPI(t)
+	// A janela atravessa a meia-noite UTC entre setembro e outubro.
+	a.clk.Advance(time.Date(2026, time.October, 1, 0, 1, 0, 0, time.UTC).Sub(a.clk.Now()))
 	ctx := context.Background()
 	tok := tokenDe(t, a, a.userID)
 	if err := storage.EnsureChecksPartitions(ctx, a.pool, a.clk.Now()); err != nil {
@@ -497,6 +499,9 @@ func TestChecksWindowIsHalfOpen(t *testing.T) {
 	lerCorpo(t, chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido), &criado)
 	fim := a.clk.Now().UTC().Truncate(time.Minute)
 	for _, em := range []time.Time{fim.Add(-2 * time.Minute), fim.Add(-time.Minute), fim} {
+		if err := storage.EnsureChecksPartitions(ctx, a.pool, em); err != nil {
+			t.Fatal(err)
+		}
 		p := db.InsertCheckParams{ID: uuid.Must(uuid.NewV7()), TargetID: uuid.MustParse(criado.ID), CheckedAt: em, Status: "up", LatencyMS: 5}
 		if err := storage.InProberTx(ctx, a.pool, func(q *db.Queries) error { return q.InsertCheck(ctx, p) }); err != nil {
 			t.Fatal(err)
@@ -700,6 +705,8 @@ func TestListPaginatesWithNextCursor(t *testing.T) {
 
 func TestChecksEndpoint(t *testing.T) {
 	a := newAPI(t)
+	// Só o check de 30h atrás pertence ao mês anterior.
+	a.clk.Advance(time.Date(2026, time.October, 1, 12, 0, 0, 0, time.UTC).Sub(a.clk.Now()))
 	ctx := context.Background()
 	tok := tokenDe(t, a, a.userID)
 	if err := storage.EnsureChecksPartitions(ctx, a.pool, a.clk.Now()); err != nil {
@@ -719,6 +726,9 @@ func TestChecksEndpoint(t *testing.T) {
 		}
 		if st == "down" {
 			p.ErrorKind = &kind
+		}
+		if err := storage.EnsureChecksPartitions(ctx, a.pool, p.CheckedAt); err != nil {
+			t.Fatal(err)
 		}
 		if err := storage.InProberTx(ctx, a.pool, func(q *db.Queries) error { return q.InsertCheck(ctx, p) }); err != nil {
 			t.Fatal(err)
@@ -742,6 +752,9 @@ func TestChecksEndpoint(t *testing.T) {
 	velho := db.InsertCheckParams{
 		ID: uuid.Must(uuid.NewV7()), TargetID: alvoID, CheckedAt: fim.Add(-30*time.Hour + time.Minute),
 		Status: "down", LatencyMS: 10000, ErrorKind: &kind,
+	}
+	if err := storage.EnsureChecksPartitions(ctx, a.pool, velho.CheckedAt); err != nil {
+		t.Fatal(err)
 	}
 	if err := storage.InProberTx(ctx, a.pool, func(q *db.Queries) error { return q.InsertCheck(ctx, velho) }); err != nil {
 		t.Fatal(err)
@@ -949,6 +962,8 @@ func TestContentRuleHostCapIs409(t *testing.T) {
 // as janelas do painel valem; window junto com from é ambíguo e recusado.
 func TestChecksWindowIsComputedByTheServer(t *testing.T) {
 	a := newAPI(t)
+	// O check de 90 min cai em setembro; o de 30 min, em outubro.
+	a.clk.Advance(time.Date(2026, time.October, 1, 1, 0, 0, 0, time.UTC).Sub(a.clk.Now()))
 	ctx := context.Background()
 	tok := tokenDe(t, a, a.userID)
 	if err := storage.EnsureChecksPartitions(ctx, a.pool, a.clk.Now()); err != nil {
@@ -958,6 +973,9 @@ func TestChecksWindowIsComputedByTheServer(t *testing.T) {
 	lerCorpo(t, chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido), &criado)
 	agora := a.clk.Now().UTC()
 	for _, em := range []time.Time{agora.Add(-90 * time.Minute), agora.Add(-30 * time.Minute)} {
+		if err := storage.EnsureChecksPartitions(ctx, a.pool, em); err != nil {
+			t.Fatal(err)
+		}
 		p := db.InsertCheckParams{ID: uuid.Must(uuid.NewV7()), TargetID: uuid.MustParse(criado.ID), CheckedAt: em, Status: "up", LatencyMS: 5}
 		if err := storage.InProberTx(ctx, a.pool, func(q *db.Queries) error { return q.InsertCheck(ctx, p) }); err != nil {
 			t.Fatal(err)
