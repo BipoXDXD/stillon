@@ -6,7 +6,7 @@
 # O piso tem de ler e operar as linhas que o schema novo permite. Do PR 2: período e
 # tolerância de até 365 dias, descrição de até 10000 caracteres. Do PR 3:
 # eventos `log`, com run_id e source, last_run_id e ping_resumes, que o piso
-# não conhece e não pode apagar ao gravar. Uso, da raiz do repositório:
+# atual também conhece e precisa preservar ao gravar. Uso, da raiz do repositório:
 #
 #   STILLON_TAG=<tag-do-branch> docker compose build
 #   sh deploy/ci/ensaiar-piso.sh <tag-do-piso> <tag-do-branch>
@@ -53,6 +53,8 @@ EMAIL=demo@stillon.local
 SENHA=demo-stillon-2026
 # 365 dias, o novo teto de período e de tolerância (migration heartbeat_limits).
 UM_ANO=31536000
+# Um segundo acima de MaxPeriod: o piso recente aceita o teto de um ano.
+ACIMA_DO_TETO=$((UM_ANO + 1))
 # O run id dos pings do ensaio. Fixo, porque o banco nasce vazio a cada ensaio.
 RID=3f6b2c1e-8d4a-4f0b-9c7e-5a1d2e3f4b5c
 
@@ -131,8 +133,8 @@ trocar_app() {
         falhar "o app com a tag $1 não ficou saudável"
 }
 
-# 1. O branch sobe a pilha (aplica a migration nova) e grava linhas que só o
-#    schema novo aceita.
+# 1. O branch sobe a pilha (aplica suas migrations) e grava os casos de
+#    fronteira que o piso publicado precisa continuar lendo e operando.
 passo "1. branch $BRANCH: pilha, tarefa de um ano e cópia"
 exigir_imagem "$BRANCH"
 exigir_imagem "$BRANCH-tools"
@@ -208,7 +210,7 @@ pingar "$PING_URL" "POST na ping_url no piso"
 codigo=$(api PATCH "/api/v1/projects/$PROJETO/heartbeats/$ID" '{"name":"ensaio do piso, renomeada"}') ||
     falhar "a API não respondeu em $BASE"
 [ "$codigo" = 200 ] || falhar "PATCH de name no piso deu $codigo"
-# O UPDATE do piso não lista ping_resumes: renomear a pausada não pode zerá-lo.
+# Renomear a pausada no piso não pode zerar ping_resumes.
 codigo=$(api PATCH "/api/v1/projects/$PROJETO/heartbeats/$PAUSADA" '{"name":"ensaio do piso, pausada e renomeada"}') ||
     falhar "a API não respondeu em $BASE"
 [ "$codigo" = 200 ] || falhar "PATCH de name da tarefa pausada no piso deu $codigo"
@@ -216,7 +218,14 @@ codigo=$(api PATCH "/api/v1/projects/$PROJETO/heartbeats/$PAUSADA" '{"name":"ens
 codigo=$(api PATCH "/api/v1/projects/$PROJETO/heartbeats/$ID" \
     "{\"schedule\":{\"kind\":\"period\",\"period_sec\":$UM_ANO}}") ||
     falhar "a API não respondeu em $BASE"
-[ "$codigo" = 400 ] || falhar "PATCH reenviando period_sec $UM_ANO no piso deu $codigo, queria 400"
+[ "$codigo" = 200 ] || falhar "PATCH reenviando period_sec $UM_ANO no piso deu $codigo, queria 200"
+[ "$(jq -r '.schedule.period_sec' "$CORPO")" = "$UM_ANO" ] ||
+    falhar "o PATCH no teto não preservou period_sec $UM_ANO"
+
+codigo=$(api PATCH "/api/v1/projects/$PROJETO/heartbeats/$ID" \
+    "{\"schedule\":{\"kind\":\"period\",\"period_sec\":$ACIMA_DO_TETO}}") ||
+    falhar "a API não respondeu em $BASE"
+[ "$codigo" = 400 ] || falhar "PATCH reenviando period_sec $ACIMA_DO_TETO no piso deu $codigo, queria 400"
 grep -q '"out_of_range"' "$CORPO" || falhar "o 400 do PATCH no piso não traz out_of_range"
 periodo=$(sql "SELECT period_sec FROM heartbeats WHERE id = '$ID'") ||
     falhar "não deu para ler o period_sec no banco"
