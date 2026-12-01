@@ -7,8 +7,9 @@ const OFICIAL = 'https://discord.com/oauth2/authorize*'
 const MUTACAO = { 'X-Requested-With': 'stillon' }
 const secao = (page: Page) => page.getByRole('region', { name: 'Discord', exact: true })
 test.use({ actionTimeout: 15_000 })
-type Consentimento = { callback: string; code: string; state: string; challenge: string }
-type Retrato = { aceitos: number; recusados: number; adicoes: number; remocoes: number; cargo: boolean }
+type Consentimento = { callback: string; code: string; state: string; challenge: string; verifier: string }
+type Retrato = { aceitos: number; recusados: number; adicoes: number; remocoes: number; cargo: boolean;
+  trocas: { code: string; verifier: string }[] }
 
 async function controle(dados?: Record<string, unknown>): Promise<Retrato> {
   const url = process.env.E2E_DISCORD_FALSO_URL
@@ -38,7 +39,14 @@ async function consentimento(page: Page, opcoes: { cancelar?: boolean; pkceErrad
       body: JSON.stringify({ authorization_url: rota.request().url(), ...opcoes }),
     })
     expect(r.status).toBe(200)
-    visto = await r.json() as Consentimento
+    const recebido = await r.json() as Omit<Consentimento, 'verifier'>
+    // Só a pilha fictícia: cancelamento e revogação não chegam ao token.
+    // O hash liga o cookie real ao challenge, sem alterar o contrato OAuth.
+    const ponte = (await page.context().cookies()).find((c) => c.name === 'stillon_discord_oauth')
+    if (!ponte) throw new Error('E2E: cookie de ponte fictício ausente')
+    expect(ponte.value).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(createHash('sha256').update(ponte.value).digest('base64url')).toBe(recebido.challenge)
+    visto = { ...recebido, verifier: ponte.value }
     // A página oficial continua na origem oficial. Só seu consentimento é
     // substituído: callback, cookies, token, API e worker são os reais.
     await rota.fulfill({ contentType: 'text/html', body:
@@ -54,7 +62,7 @@ async function voltar(page: Page) {
   await expect(page.getByRole('heading', { name: 'Configurações', exact: true })).toBeVisible()
 }
 
-async function semVazamento(page: Page, vistos: Consentimento[], logs: string[], pedidos: string[]) {
+async function semVazamento(page: Page, vistos: Consentimento[], logs: string[], pedidos: string[], trocaEsperada = true) {
   const storage = await page.evaluate(async () => ({
     local: { ...localStorage }, session: { ...sessionStorage }, historico: history.state,
     caches: await Promise.all((await caches.keys()).map(async (nome) => {
@@ -64,15 +72,22 @@ async function semVazamento(page: Page, vistos: Consentimento[], logs: string[],
   }))
   const { origins } = await page.context().storageState({ indexedDB: true })
   const material = JSON.stringify({ storage, origins, logs, servidor: lerLogDaPilha(), final: page.url() })
-  for (const { code, state } of vistos) {
+  const { trocas } = await controle()
+  for (const { code, state, verifier } of vistos) {
+    // Nos fluxos que trocam token, o valor também precisa ter sido observado
+    // no POST real ao falso; a tentativa manual com verifier errado não conta.
+    expect(trocas.filter((t) => t.code === code && t.verifier === verifier)).toHaveLength(trocaEsperada ? 1 : 0)
     expect(material, 'code fora do callback').not.toContain(code)
     expect(material, 'state fora do callback').not.toContain(state)
+    expect(material, 'verifier fora do callback').not.toContain(verifier)
   }
   for (const pedido of pedidos) {
     const next = new URL(pedido).searchParams.get('next') ?? ''
-    for (const { code, state } of vistos) {
+    for (const { code, state, verifier } of vistos) {
       expect(next, 'next não transporta code').not.toContain(code)
       expect(next, 'next não transporta state').not.toContain(state)
+      expect(pedido, 'URL não transporta verifier').not.toContain(verifier)
+      expect(next, 'next não transporta verifier').not.toContain(verifier)
     }
   }
   expect(await page.context().cookies()).not.toContainEqual(expect.objectContaining({ name: 'stillon_discord_oauth' }))
@@ -157,7 +172,7 @@ for (const caso of [
     await voltar(page)
     await expect(secao(page).getByText(caso.mensagem, { exact: true })).toBeVisible()
     expect(await controle()).toMatchObject({ aceitos: caso.aceitos, recusados: caso.recusados, cargo: false })
-    await semVazamento(page, [visto()], logs, pedidos)
+    await semVazamento(page, [visto()], logs, pedidos, caso.aceitos + caso.recusados > 0)
   })
 }
 
@@ -175,7 +190,7 @@ test('sessão revogada durante o consentimento volta ao login sem code nem state
   await page.getByRole('link', { name: 'Continuar no StillOn' }).click()
   await expect(page).toHaveURL(/\/login\?next=%2Fsettings$/)
   expect(await controle()).toMatchObject({ aceitos: 0, cargo: false })
-  await semVazamento(page, [visto()], logs, pedidos)
+  await semVazamento(page, [visto()], logs, pedidos, false)
 })
 
 test('logout elimina o cache Discord antes de entrar novamente sem recarregar', async ({ page, credenciais }) => {

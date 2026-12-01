@@ -13,7 +13,8 @@ const CAMINHO_MEMBRO = `/api/v10/guilds/100000000000000002/members/${MEMBRO}`
 
 function novoEstado() {
   return { cargo: false, permitirCargo: false, membro: true, triagem: false,
-    aceitos: 0, recusados: 0, adicoes: 0, remocoes: 0 }
+    aceitos: 0, recusados: 0, adicoes: 0, remocoes: 0,
+    trocas: [] as { code: string; verifier: string }[] }
 }
 let estado = novoEstado()
 const tentativas = new Map<string, { challenge: string; redirect: string; consumido: boolean }>()
@@ -73,6 +74,11 @@ export async function subirDiscordFalso(): Promise<string> {
         const form = new URLSearchParams(corpo)
         const tentativa = tentativas.get(form.get('code') ?? '')
         const verifier = form.get('code_verifier') ?? ''
+        // Observação privada do harness, só em memória e apagada no reset.
+        // Inclui a troca recusada por PKCE, sem escrever credenciais em log.
+        if (tentativa && /^[A-Za-z0-9_-]{43}$/.test(verifier)) {
+          estado.trocas.push({ code: form.get('code')!, verifier })
+        }
         if (req.headers.authorization !== `Basic ${Buffer.from(`${CLIENTE}:${SEGREDO}`).toString('base64')}`
           || form.get('grant_type') !== 'authorization_code' || !tentativa || tentativa.consumido
           || tentativa.redirect !== form.get('redirect_uri') || !/^[A-Za-z0-9_-]{43}$/.test(verifier)

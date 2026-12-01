@@ -497,9 +497,11 @@ jobs:
             sleep $((30 * tentativa))
           done
           # O reporter json alimenta o sem-pulados: teste pulado reprova o job.
+          # O Playwright força cores nos workers; a escolha fica só nesta
+          # invocação e preserva todos os avisos, sem NO_COLOR conflitante.
           status=0
           PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/playwright.json" \
-            npx playwright test --trace off --reporter=list,json || status=$?
+            env -u NO_COLOR FORCE_COLOR=1 npx playwright test --trace off --reporter=list,json || status=$?
           python3 ../deploy/ci/sem-pulados.py playwright "$RUNNER_TEMP/playwright.json" || status=1
           exit "$status"
 
@@ -516,7 +518,7 @@ jobs:
           npm run build
           status=0
           PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/playwright-discord.json" \
-            npx playwright test -c playwright.discord.config.ts --trace off --reporter=list,json || status=$?
+            env -u NO_COLOR FORCE_COLOR=1 npx playwright test -c playwright.discord.config.ts --trace off --reporter=list,json || status=$?
           python3 ../deploy/ci/sem-pulados.py playwright "$RUNNER_TEMP/playwright-discord.json" || status=1
           exit "$status"
 

@@ -1,5 +1,6 @@
 /// <reference types="node" />
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -240,6 +241,35 @@ describe('o ciclo de vida do Discord falso', () => {
   afterEach(async () => {
     const { derrubarDiscordFalso } = await import('../../e2e/discord-falso')
     await derrubarDiscordFalso()
+  })
+
+  it('observa o verifier recebido na troca fictícia e o descarta ao reiniciar', async () => {
+    const { subirDiscordFalso } = await import('../../e2e/discord-falso')
+    const origem = await subirDiscordFalso()
+    const verifier = 'B'.repeat(43)
+    const authorization = new URL('https://discord.com/oauth2/authorize')
+    authorization.search = new URLSearchParams({
+      client_id: '100000000000000001', scope: 'identify', response_type: 'code',
+      redirect_uri: 'http://127.0.0.1:32124/api/v1/oauth/discord/callback',
+      state: 'C'.repeat(43), code_challenge_method: 'S256',
+      code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+    }).toString()
+    const consentimento = await fetch(`${origem}/consentimento`, {
+      method: 'POST', body: JSON.stringify({ authorization_url: authorization.href }),
+    })
+    expect(consentimento.status).toBe(200)
+    const { code } = await consentimento.json() as { code: string }
+    const troca = await fetch(`${origem}/api/v10/oauth2/token`, {
+      method: 'POST',
+      headers: { Authorization: `Basic ${Buffer.from('100000000000000001:segredo-ficticio-e2e').toString('base64')}` },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: verifier,
+        redirect_uri: 'http://127.0.0.1:32124/api/v1/oauth/discord/callback' }),
+    })
+    expect(troca.status).toBe(200)
+    expect(await (await fetch(`${origem}/controle`)).json()).toMatchObject({ trocas: [{ code, verifier }] })
+
+    const reinicio = await fetch(`${origem}/controle`, { method: 'POST', body: JSON.stringify({ reiniciar: true }) })
+    expect(await reinicio.json()).toMatchObject({ trocas: [] })
   })
 
   it('falha de subida fecha o provedor mesmo sem globalTeardown', async () => {
