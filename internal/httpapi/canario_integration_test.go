@@ -81,10 +81,10 @@ func TestCanaryInSensitiveFieldsNeverLeaks(t *testing.T) {
 			corpo: `{"challenge":"` + canario + `","code":"123456"}`},
 		{nome: "token de verificação inválido (GET)", metodo: http.MethodGet, caminho: "/verify/" + canario},
 		{nome: "token de verificação inválido (POST)", metodo: http.MethodPost, caminho: "/verify/" + canario},
-		{nome: "valor de cabeçalho do alvo", metodo: http.MethodPost, caminho: "/api/v1/targets", status: http.StatusCreated,
+		{nome: "valor de cabeçalho do alvo", metodo: http.MethodPost, caminho: rotaNoPadrao(t, a.userID, "/targets"), status: http.StatusCreated,
 			corpo:   `{"name":"api","url":"https://exemplo.com/","headers":{"Authorization":"Bearer ` + canario + `"}}`,
 			ajustar: func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token) }},
-		{nome: "lista de alvos com o cabeçalho gravado", metodo: http.MethodGet, caminho: "/api/v1/targets",
+		{nome: "lista de alvos com o cabeçalho gravado", metodo: http.MethodGet, caminho: rotaNoPadrao(t, a.userID, "/targets"),
 			ajustar: func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token) }},
 	}
 	for _, tt := range tentativas {

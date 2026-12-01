@@ -94,13 +94,13 @@ func TestUnknownScheduleIsListedAsUnknown(t *testing.T) {
 	id, _ := heartbeatDesconhecidoHTTP(t, a)
 	dono := tokenDe(t, a, a.userID)
 
-	status, corpo := lerCru(t, a, http.MethodGet, "/api/v1/heartbeats/"+id.String(), dono, nil)
+	status, corpo := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/heartbeats/")+id.String(), dono, nil)
 	if status != http.StatusOK {
 		t.Fatalf("detalhe: %d %s", status, corpo)
 	}
 	schedules := []map[string]any{decodificar(t, corpo)["schedule"].(map[string]any)}
 
-	status, corpo = lerCru(t, a, http.MethodGet, "/api/v1/heartbeats", dono, nil)
+	status, corpo = lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/heartbeats"), dono, nil)
 	if status != http.StatusOK {
 		t.Fatalf("lista: %d %s", status, corpo)
 	}
@@ -154,7 +154,7 @@ func TestPatchOnUnknownScheduleConflicts(t *testing.T) {
 	}
 	for _, patch := range patches {
 		a.clk.Advance(time.Minute)
-		status, corpo := lerCru(t, a, http.MethodPatch, "/api/v1/heartbeats/"+id.String(), dono, patch)
+		status, corpo := lerCru(t, a, http.MethodPatch, rotaNoPadrao(t, a.userID, "/heartbeats/")+id.String(), dono, patch)
 		if status != http.StatusConflict || !strings.Contains(corpo, `"code":"schedule_unsupported"`) {
 			t.Errorf("PATCH %v: %d %s, queria 409 schedule_unsupported", patch, status, corpo)
 		}
@@ -173,10 +173,11 @@ func TestPatchByOtherUserOnUnknownScheduleIsNotFound(t *testing.T) {
 	a := newAPI(t)
 	semChecksDeAgendamento(t, a.pool)
 	id, _ := heartbeatDesconhecidoHTTP(t, a)
-	intruso := tokenDe(t, a, outroUsuario(t, a))
+	idDoIntruso := outroUsuario(t, a)
+	intruso := tokenDe(t, a, idDoIntruso)
 
 	a.clk.Advance(time.Minute)
-	status, corpo := lerCru(t, a, http.MethodPatch, "/api/v1/heartbeats/"+id.String(), intruso, map[string]any{"name": "x"})
+	status, corpo := lerCru(t, a, http.MethodPatch, rotaNoPadrao(t, idDoIntruso, "/heartbeats/")+id.String(), intruso, map[string]any{"name": "x"})
 	if status != http.StatusNotFound || !strings.Contains(corpo, `"code":"not_found"`) ||
 		strings.Contains(corpo, "schedule_unsupported") {
 		t.Errorf("PATCH alheio: %d %s, queria 404 not_found sem schedule_unsupported", status, corpo)
@@ -199,7 +200,7 @@ func TestCloneByOtherUserOnUnknownScheduleIsNotFound(t *testing.T) {
 	intruso := tokenDe(t, a, outro)
 
 	a.clk.Advance(time.Minute)
-	status, corpo := clonar(t, a, intruso, id.String(), nil)
+	status, corpo := clonar(t, a, outro, intruso, id.String(), nil)
 	if status != http.StatusNotFound || !strings.Contains(corpo, `"code":"not_found"`) ||
 		strings.Contains(corpo, "schedule_unsupported") || strings.Contains(corpo, id.String()) {
 		t.Errorf("duplicar alheio: %d %s, queria 404 not_found sem schedule_unsupported nem o id", status, corpo)
@@ -225,10 +226,10 @@ func TestDeleteAndRotateStillWorkOnUnknownSchedule(t *testing.T) {
 	rotacionar, _ := heartbeatDesconhecidoHTTP(t, a)
 	dono := tokenDe(t, a, a.userID)
 
-	if status, corpo := lerCru(t, a, http.MethodDelete, "/api/v1/heartbeats/"+apagar.String(), dono, nil); status != http.StatusNoContent {
+	if status, corpo := lerCru(t, a, http.MethodDelete, rotaNoPadrao(t, a.userID, "/heartbeats/")+apagar.String(), dono, nil); status != http.StatusNoContent {
 		t.Errorf("DELETE: %d %s", status, corpo)
 	}
-	status, corpo := lerCru(t, a, http.MethodPost, "/api/v1/heartbeats/"+rotacionar.String()+"/token/rotate", dono, nil)
+	status, corpo := lerCru(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/heartbeats/")+rotacionar.String()+"/token/rotate", dono, nil)
 	if status != http.StatusOK {
 		t.Fatalf("rotação: %d %s", status, corpo)
 	}
@@ -253,7 +254,7 @@ func TestLongPeriodRowPingsAndPatchOfOtherFieldsWorks(t *testing.T) {
 		t.Errorf("prazo depois do ping %v, queria %v", got, want)
 	}
 
-	status, corpo := lerCru(t, a, http.MethodPatch, "/api/v1/heartbeats/"+id.String(), dono, map[string]any{"name": "anual"})
+	status, corpo := lerCru(t, a, http.MethodPatch, rotaNoPadrao(t, a.userID, "/heartbeats/")+id.String(), dono, map[string]any{"name": "anual"})
 	if status != http.StatusOK {
 		t.Fatalf("PATCH do nome: %d %s", status, corpo)
 	}
@@ -262,7 +263,7 @@ func TestLongPeriodRowPingsAndPatchOfOtherFieldsWorks(t *testing.T) {
 	}
 
 	antes := linhaDoHeartbeat(t, a, id)
-	status, corpo = lerCru(t, a, http.MethodPatch, "/api/v1/heartbeats/"+id.String(), dono, map[string]any{
+	status, corpo = lerCru(t, a, http.MethodPatch, rotaNoPadrao(t, a.userID, "/heartbeats/")+id.String(), dono, map[string]any{
 		"name": "outro", "schedule": map[string]any{"kind": "period", "period_sec": 31536001},
 	})
 	if status != http.StatusBadRequest || !strings.Contains(corpo, `"reason":"out_of_range"`) {

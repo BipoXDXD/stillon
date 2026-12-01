@@ -215,6 +215,10 @@ func TestSignupFluxoCompleto(t *testing.T) {
 	a := newAPI(t)
 	const email = "fulano@exemplo.com"
 	exigir202SemCorpo(t, "signup", signup(t, a, email))
+	var userID uuid.UUID
+	if err := a.pool.QueryRow(t.Context(), `SELECT id FROM users WHERE email = $1`, email).Scan(&userID); err != nil {
+		t.Fatal(err)
+	}
 	token := a.conta.tokenDoUltimo(t)
 
 	c := clientWithJar(t)
@@ -228,7 +232,7 @@ func TestSignupFluxoCompleto(t *testing.T) {
 	if emailVerificadoNoMe(t, a, acesso) {
 		t.Fatal("/me da conta recém-cadastrada trouxe email_verified true")
 	}
-	if status, corpo := lerCru(t, a, http.MethodPost, "/api/v1/targets", acesso, alvoValido); status != http.StatusForbidden {
+	if status, corpo := lerCru(t, a, http.MethodPost, rotaNoPadrao(t, userID, "/targets"), acesso, alvoValido); status != http.StatusForbidden {
 		t.Fatalf("POST /targets antes da confirmação: %d %s, queria 403", status, corpo)
 	}
 
@@ -238,7 +242,7 @@ func TestSignupFluxoCompleto(t *testing.T) {
 	if !emailVerificadoNoMe(t, a, acesso) {
 		t.Fatal("/me depois da confirmação trouxe email_verified false")
 	}
-	if status, corpo := lerCru(t, a, http.MethodPost, "/api/v1/targets", acesso, alvoValido); status != http.StatusCreated {
+	if status, corpo := lerCru(t, a, http.MethodPost, rotaNoPadrao(t, userID, "/targets"), acesso, alvoValido); status != http.StatusCreated {
 		t.Fatalf("POST /targets depois da confirmação: %d %s, queria 201", status, corpo)
 	}
 }

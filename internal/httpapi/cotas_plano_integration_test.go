@@ -78,7 +78,7 @@ func TestTargetQuotaErrorsOnBothRoutes(t *testing.T) {
 			padrao := testdb.ProjetoPadrao(t, a.userID)
 			encherAlvosComoAdmin(t, a.userID, padrao, c.alvos)
 
-			for _, caminho := range []string{"/api/v1/targets", "/api/v1/projects/" + padrao.String() + "/targets"} {
+			for _, caminho := range []string{"/api/v1/targets", "/api/v1/projects/" + padrao.String() + "/targets"} { // rota antiga até o 7.3
 				resp := chamar(t, a, http.MethodPost, caminho, tok, c.corpo)
 				codigo, campos := erroDoCorpo(t, resp)
 				resp.Body.Close()

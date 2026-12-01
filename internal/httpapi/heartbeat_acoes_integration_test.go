@@ -18,9 +18,9 @@ import (
 
 // Ações sobre uma tarefa que já existe: duplicar e limpar o log.
 
-func clonar(t *testing.T, a *api, token, id string, corpo any) (int, string) {
+func clonar(t *testing.T, a *api, userID uuid.UUID, token, id string, corpo any) (int, string) {
 	t.Helper()
-	return lerCru(t, a, http.MethodPost, "/api/v1/heartbeats/"+id+"/clone", token, corpo)
+	return lerCru(t, a, http.MethodPost, rotaNoPadrao(t, userID, "/heartbeats/")+id+"/clone", token, corpo)
 }
 
 func contarHeartbeats(t *testing.T, a *api) int64 {
@@ -45,7 +45,7 @@ func contarHeartbeatsDe(t *testing.T, userID uuid.UUID) int64 {
 func TestCloneCopiesTheConfigurationAndNotTheState(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
-	original, tokenOriginal := criarHB(t, a, dono, map[string]any{
+	original, tokenOriginal := criarHB(t, a, a.userID, dono, map[string]any{
 		"name": "backup noturno", "description": "roda às 3h no servidor de dados", "tags": []string{"prod", "backup"},
 		"schedule": map[string]any{"kind": "period", "period_sec": 31536000}, "grace_sec": 600,
 		"ping_resumes": true,
@@ -56,10 +56,10 @@ func TestCloneCopiesTheConfigurationAndNotTheState(t *testing.T) {
 		}
 	}
 	avaliar(t, a)
-	if status, corpo := lerCru(t, a, http.MethodPatch, "/api/v1/heartbeats/"+original, dono, map[string]any{"enabled": false}); status != http.StatusOK {
+	if status, corpo := lerCru(t, a, http.MethodPatch, rotaNoPadrao(t, a.userID, "/heartbeats/")+original, dono, map[string]any{"enabled": false}); status != http.StatusOK {
 		t.Fatalf("pausar o original: %d %s", status, corpo)
 	}
-	_, corpo := lerCru(t, a, http.MethodGet, "/api/v1/heartbeats/"+original, dono, nil)
+	_, corpo := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/heartbeats/")+original, dono, nil)
 	antes := decodificar(t, corpo)
 	if antes["open_incident_id"] == nil || antes["last_ping_at"] == nil || antes["enabled"] != false {
 		t.Fatalf("o original precisa estar pausado, com ping e incidente aberto: %s", corpo)
@@ -70,7 +70,7 @@ func TestCloneCopiesTheConfigurationAndNotTheState(t *testing.T) {
 
 	a.clk.Advance(time.Minute)
 	agoraDaCopia := a.clk.Now()
-	status, corpo := clonar(t, a, dono, original, nil)
+	status, corpo := clonar(t, a, a.userID, dono, original, nil)
 	if status != http.StatusCreated {
 		t.Fatalf("duplicar: %d %s", status, corpo)
 	}
@@ -121,7 +121,7 @@ func TestCloneCopiesTheConfigurationAndNotTheState(t *testing.T) {
 	if n := contarEventos(t, a, uuid.MustParse(id)); n != 0 {
 		t.Errorf("a cópia nasceu com %d eventos", n)
 	}
-	_, corpo = lerCru(t, a, http.MethodGet, "/api/v1/heartbeats/"+id+"/incidents", dono, nil)
+	_, corpo = lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/heartbeats/")+id+"/incidents", dono, nil)
 	if n := len(decodificar(t, corpo)["items"].([]any)); n != 0 {
 		t.Errorf("a cópia nasceu com %d incidentes: %s", n, corpo)
 	}
@@ -142,13 +142,13 @@ func TestCloneCopiesTheConfigurationAndNotTheState(t *testing.T) {
 func TestCloneResponseHasExactKeys(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
-	original, _ := criarHB(t, a, dono, corpoDePeriodo)
+	original, _ := criarHB(t, a, a.userID, dono, corpoDePeriodo)
 	base := []string{"created_at", "deadline_at", "description", "enabled", "grace_sec", "id", "last_ping_at", "last_runtime_ms", "last_start_at",
 		"last_success_at", "name", "open_incident_id", "ping_resumes", "schedule", "state", "tags"}
 	comURL := append(slices.Clone(base), "ping_url")
 	sort.Strings(comURL)
 
-	status, corpo := clonar(t, a, dono, original, nil)
+	status, corpo := clonar(t, a, a.userID, dono, original, nil)
 	if status != http.StatusCreated {
 		t.Fatalf("duplicar: %d %s", status, corpo)
 	}
@@ -157,7 +157,7 @@ func TestCloneResponseHasExactKeys(t *testing.T) {
 		t.Errorf("chaves %v, queria %v", got, comURL)
 	}
 	token := tokenDaURL(t, corpo)
-	_, leitura := lerCru(t, a, http.MethodGet, "/api/v1/heartbeats/"+copia["id"].(string), dono, nil)
+	_, leitura := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/heartbeats/")+copia["id"].(string), dono, nil)
 	if got := chavesDe(decodificar(t, leitura)); !slices.Equal(got, base) {
 		t.Errorf("GET da cópia: chaves %v, queria %v", got, base)
 	}
@@ -172,16 +172,16 @@ func TestCloneCountsTowardsTheLimit(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
 	teto := tenancy.LimitesDe(false).Heartbeats
-	original, _ := criarHB(t, a, dono, corpoDePeriodo)
+	original, _ := criarHB(t, a, a.userID, dono, corpoDePeriodo)
 	encherHeartbeats(t, a, teto-2)
 
-	if status, corpo := clonar(t, a, dono, original, nil); status != http.StatusCreated {
+	if status, corpo := clonar(t, a, a.userID, dono, original, nil); status != http.StatusCreated {
 		t.Fatalf("a %dª: %d %s", teto, status, corpo)
 	}
 	if n := contarHeartbeats(t, a); n != teto {
 		t.Fatalf("%d tarefas, queria %d", n, teto)
 	}
-	status, corpo := clonar(t, a, dono, original, nil)
+	status, corpo := clonar(t, a, a.userID, dono, original, nil)
 	if status != http.StatusConflict || !strings.Contains(corpo, `"heartbeat_limit_reached"`) {
 		t.Errorf("acima do teto: %d %s", status, corpo)
 	}
@@ -198,7 +198,7 @@ func TestCloneOfUnknownScheduleConflicts(t *testing.T) {
 	id, _ := heartbeatDesconhecidoHTTP(t, a)
 	dono := tokenDe(t, a, a.userID)
 
-	status, corpo := clonar(t, a, dono, id.String(), nil)
+	status, corpo := clonar(t, a, a.userID, dono, id.String(), nil)
 	if status != http.StatusConflict || !strings.Contains(corpo, `"schedule_unsupported"`) {
 		t.Errorf("duplicar agendamento desconhecido: %d %s", status, corpo)
 	}
@@ -217,9 +217,9 @@ func TestCloneIgnoresTheBody(t *testing.T) {
 		"name": "backup noturno", "schedule": map[string]any{"kind": "period", "period_sec": 3600}, "grace_sec": 300,
 		"enabled": false,
 	}
-	original, _ := criarHB(t, a, dono, corpo)
+	original, _ := criarHB(t, a, a.userID, dono, corpo)
 
-	status, resp := clonar(t, a, dono, original, map[string]any{
+	status, resp := clonar(t, a, a.userID, dono, original, map[string]any{
 		"name": "x", "status": "up", "user_id": outro.String(), "enabled": true,
 	})
 	if status != http.StatusCreated {
@@ -230,10 +230,10 @@ func TestCloneIgnoresTheBody(t *testing.T) {
 		t.Errorf("o corpo mudou a cópia: nome %v, enabled %v", copia["name"], copia["enabled"])
 	}
 	id := copia["id"].(string)
-	if status, _ := lerCru(t, a, http.MethodGet, "/api/v1/heartbeats/"+id, dono, nil); status != http.StatusOK {
+	if status, _ := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/heartbeats/")+id, dono, nil); status != http.StatusOK {
 		t.Errorf("a cópia não é de quem chamou: GET deu %d", status)
 	}
-	_, lista := lerCru(t, a, http.MethodGet, "/api/v1/heartbeats", tokenDe(t, a, outro), nil)
+	_, lista := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, outro, "/heartbeats"), tokenDe(t, a, outro), nil)
 	if strings.Contains(lista, id) || strings.Contains(lista, "backup noturno") {
 		t.Errorf("a cópia foi para o usuário do corpo: %s", lista)
 	}
@@ -241,9 +241,9 @@ func TestCloneIgnoresTheBody(t *testing.T) {
 
 // Limpar o log.
 
-func limpar(t *testing.T, a *api, token, id string, corpo any) (int, string) {
+func limpar(t *testing.T, a *api, userID uuid.UUID, token, id string, corpo any) (int, string) {
 	t.Helper()
-	return lerCru(t, a, http.MethodPost, "/api/v1/heartbeats/"+id+"/events/clear", token, corpo)
+	return lerCru(t, a, http.MethodPost, rotaNoPadrao(t, userID, "/heartbeats/")+id+"/events/clear", token, corpo)
 }
 
 // pingarOK manda os sinais em ordem, como o curl da tarefa. Sinais iguais em
@@ -318,7 +318,7 @@ func conferirUmRegistro(t *testing.T, a *api, id string, quando time.Time) {
 func TestClearEventsWritesAudit(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
-	id, ping := criarHB(t, a, dono, corpoDePeriodo)
+	id, ping := criarHB(t, a, a.userID, dono, corpoDePeriodo)
 	pingarOK(t, a, ping, "/start", "", "/fail")
 	if n := contarEventos(t, a, uuid.MustParse(id)); n != 3 {
 		t.Fatalf("%d eventos antes de limpar, queria 3", n)
@@ -326,11 +326,11 @@ func TestClearEventsWritesAudit(t *testing.T) {
 	a.clk.Advance(time.Minute)
 	quando := a.clk.Now()
 
-	status, corpo := limpar(t, a, dono, id, nil)
+	status, corpo := limpar(t, a, a.userID, dono, id, nil)
 	if status != http.StatusNoContent || corpo != "" {
 		t.Fatalf("limpar: %d %q, queria 204 sem corpo", status, corpo)
 	}
-	status, corpo = lerCru(t, a, http.MethodGet, "/api/v1/heartbeats/"+id+"/events", dono, nil)
+	status, corpo = lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/heartbeats/")+id+"/events", dono, nil)
 	if status != http.StatusOK {
 		t.Fatalf("GET events: %d %s", status, corpo)
 	}
@@ -345,7 +345,7 @@ func TestClearEventsWritesAudit(t *testing.T) {
 func TestClearEventsKeepsTheSignalsAndTheDeadline(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
-	id, ping := criarHB(t, a, dono, corpoDePeriodo)
+	id, ping := criarHB(t, a, a.userID, dono, corpoDePeriodo)
 	hb := uuid.MustParse(id)
 	pingarOK(t, a, ping, "/start", "", "/fail")
 	avaliar(t, a)
@@ -353,18 +353,18 @@ func TestClearEventsKeepsTheSignalsAndTheDeadline(t *testing.T) {
 	ultimoSucesso := time.Date(2026, time.March, 4, 0, 59, 0, 0, time.UTC)
 	comoDonoSQL(t, a, `UPDATE heartbeats SET last_ping_at = $2, last_success_at = $3, last_runtime_ms = 4321, deadline_at = $4
 		WHERE id = $1`, hb, ultimoPing, ultimoSucesso, prazoGravado)
-	_, corpo := lerCru(t, a, http.MethodGet, "/api/v1/heartbeats/"+id, dono, nil)
+	_, corpo := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/heartbeats/")+id, dono, nil)
 	incidente, ok := decodificar(t, corpo)["open_incident_id"].(string)
 	if !ok {
 		t.Fatalf("a tarefa precisa de um incidente aberto: %s", corpo)
 	}
 	linhaAntes := linhaDoHeartbeat(t, a, hb)
 
-	if status, corpo := limpar(t, a, dono, id, nil); status != http.StatusNoContent {
+	if status, corpo := limpar(t, a, a.userID, dono, id, nil); status != http.StatusNoContent {
 		t.Fatalf("limpar: %d %s", status, corpo)
 	}
 
-	_, corpo = lerCru(t, a, http.MethodGet, "/api/v1/heartbeats/"+id, dono, nil)
+	_, corpo = lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/heartbeats/")+id, dono, nil)
 	depois := decodificar(t, corpo)
 	for campo, quer := range map[string]time.Time{"last_ping_at": ultimoPing, "last_success_at": ultimoSucesso, "deadline_at": prazoGravado} {
 		texto, _ := depois[campo].(string)
@@ -382,7 +382,7 @@ func TestClearEventsKeepsTheSignalsAndTheDeadline(t *testing.T) {
 	if linhaDepois := linhaDoHeartbeat(t, a, hb); !reflect.DeepEqual(linhaDepois, linhaAntes) {
 		t.Errorf("a linha da tarefa mudou:\nantes  %+v\ndepois %+v", linhaAntes, linhaDepois)
 	}
-	_, corpo = lerCru(t, a, http.MethodGet, "/api/v1/heartbeats/"+id+"/incidents?status=open", dono, nil)
+	_, corpo = lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/heartbeats/")+id+"/incidents?status=open", dono, nil)
 	abertos := decodificar(t, corpo)["items"].([]any)
 	if len(abertos) != 1 || abertos[0].(map[string]any)["id"] != incidente {
 		t.Errorf("incidentes abertos depois de limpar: %s", corpo)
@@ -396,12 +396,12 @@ func TestClearEventsKeepsTheSignalsAndTheDeadline(t *testing.T) {
 func TestClearEventsOnAnEmptyLogIsStillNoContent(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
-	id, _ := criarHB(t, a, dono, corpoDePeriodo)
+	id, _ := criarHB(t, a, a.userID, dono, corpoDePeriodo)
 	if n := contarEventos(t, a, uuid.MustParse(id)); n != 0 {
 		t.Fatalf("%d eventos numa tarefa nova", n)
 	}
 
-	status, corpo := limpar(t, a, dono, id, nil)
+	status, corpo := limpar(t, a, a.userID, dono, id, nil)
 	if status != http.StatusNoContent || corpo != "" {
 		t.Fatalf("limpar o log vazio: %d %q, queria 204 sem corpo", status, corpo)
 	}
@@ -412,9 +412,9 @@ func TestClearEventsOnAnEmptyLogIsStillNoContent(t *testing.T) {
 func TestPingAfterClearRecordsOneEvent(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
-	id, ping := criarHB(t, a, dono, corpoDePeriodo)
+	id, ping := criarHB(t, a, a.userID, dono, corpoDePeriodo)
 	pingarOK(t, a, ping, "/start", "")
-	if status, corpo := limpar(t, a, dono, id, nil); status != http.StatusNoContent {
+	if status, corpo := limpar(t, a, a.userID, dono, id, nil); status != http.StatusNoContent {
 		t.Fatalf("limpar: %d %s", status, corpo)
 	}
 	a.clk.Advance(time.Minute)
@@ -429,7 +429,7 @@ func TestPingAfterClearRecordsOneEvent(t *testing.T) {
 	if eventos[0].Kind != "success" || !eventos[0].At.Equal(instante) {
 		t.Errorf("evento %s em %s, queria success em %s", eventos[0].Kind, eventos[0].At, instante)
 	}
-	_, corpo := lerCru(t, a, http.MethodGet, "/api/v1/heartbeats/"+id, dono, nil)
+	_, corpo := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/heartbeats/")+id, dono, nil)
 	texto, _ := decodificar(t, corpo)["last_ping_at"].(string)
 	if got, err := time.Parse(time.RFC3339Nano, texto); err != nil || !got.Equal(instante) {
 		t.Errorf("last_ping_at = %q, queria %s", texto, instante)
@@ -441,11 +441,12 @@ func TestPingAfterClearRecordsOneEvent(t *testing.T) {
 func TestClearEventsOfAnotherUserIsNotFound(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
-	id, ping := criarHB(t, a, dono, corpoDePeriodo)
+	id, ping := criarHB(t, a, a.userID, dono, corpoDePeriodo)
 	pingarOK(t, a, ping, "/start", "")
-	intruso := tokenDe(t, a, outroUsuario(t, a))
+	idDoIntruso := outroUsuario(t, a)
+	intruso := tokenDe(t, a, idDoIntruso)
 
-	status, corpo := limpar(t, a, intruso, id, nil)
+	status, corpo := limpar(t, a, idDoIntruso, intruso, id, nil)
 	if status != http.StatusNotFound {
 		t.Errorf("limpar a tarefa alheia: %d %s, queria 404", status, corpo)
 	}
@@ -463,12 +464,12 @@ func TestClearEventsOfAnotherUserIsNotFound(t *testing.T) {
 func TestClearEventsIgnoresTheBody(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
-	id, ping := criarHB(t, a, dono, corpoDePeriodo)
-	outra, pingDaOutra := criarHB(t, a, dono, corpoDePeriodo)
+	id, ping := criarHB(t, a, a.userID, dono, corpoDePeriodo)
+	outra, pingDaOutra := criarHB(t, a, a.userID, dono, corpoDePeriodo)
 	pingarOK(t, a, ping, "/start", "", "/fail")
 	pingarOK(t, a, pingDaOutra, "/start", "")
 
-	status, corpo := limpar(t, a, dono, id, map[string]any{"heartbeat_id": outra, "keep": 2, "before": uuid.NewString()})
+	status, corpo := limpar(t, a, a.userID, dono, id, map[string]any{"heartbeat_id": outra, "keep": 2, "before": uuid.NewString()})
 	if status != http.StatusNoContent {
 		t.Fatalf("limpar com corpo: %d %s", status, corpo)
 	}
@@ -492,7 +493,7 @@ func TestClearEventsWorksOnUnknownSchedule(t *testing.T) {
 		t.Fatalf("%d eventos antes de limpar, queria 1", n)
 	}
 
-	if status, corpo := limpar(t, a, dono, id.String(), nil); status != http.StatusNoContent {
+	if status, corpo := limpar(t, a, a.userID, dono, id.String(), nil); status != http.StatusNoContent {
 		t.Fatalf("limpar agendamento desconhecido: %d %s", status, corpo)
 	}
 	if n := contarEventos(t, a, id); n != 0 {
@@ -509,11 +510,11 @@ func TestClearEventsWorksOnUnknownSchedule(t *testing.T) {
 func TestClearEventsKeepsTheLogWhenTheAuditFails(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
-	id, ping := criarHB(t, a, dono, corpoDePeriodo)
+	id, ping := criarHB(t, a, a.userID, dono, corpoDePeriodo)
 	pingarOK(t, a, ping, "/start", "")
 	recusarAuditoria(t, a)
 
-	if status, corpo := limpar(t, a, dono, id, nil); status != http.StatusInternalServerError {
+	if status, corpo := limpar(t, a, a.userID, dono, id, nil); status != http.StatusInternalServerError {
 		t.Errorf("limpar com a auditoria fora: %d %s, queria 500", status, corpo)
 	}
 	if n := contarEventos(t, a, uuid.MustParse(id)); n != 2 {
@@ -526,7 +527,7 @@ func TestClearEventsKeepsTheLogWhenTheAuditFails(t *testing.T) {
 // pingNow chama o "sinalizar agora" do painel e exige 200.
 func pingNow(t *testing.T, a *api, token, id string, corpo any) map[string]any {
 	t.Helper()
-	status, resp := lerCru(t, a, http.MethodPost, "/api/v1/heartbeats/"+id+"/ping-now", token, corpo)
+	status, resp := lerCru(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/heartbeats/")+id+"/ping-now", token, corpo)
 	if status != http.StatusOK {
 		t.Fatalf("ping-now deu %d: %s", status, resp)
 	}
@@ -536,7 +537,7 @@ func pingNow(t *testing.T, a *api, token, id string, corpo any) map[string]any {
 // eventosPelaAPI é o log que o painel lê, do mais novo ao mais velho.
 func eventosPelaAPI(t *testing.T, a *api, token, id string) []map[string]any {
 	t.Helper()
-	status, corpo := lerCru(t, a, http.MethodGet, "/api/v1/heartbeats/"+id+"/events", token, nil)
+	status, corpo := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/heartbeats/")+id+"/events", token, nil)
 	if status != http.StatusOK {
 		t.Fatalf("eventos: %d %s", status, corpo)
 	}
@@ -563,7 +564,7 @@ func instanteDe(t *testing.T, m map[string]any, campo string) time.Time {
 
 func incidentesDoHeartbeat(t *testing.T, a *api, token, id, status string) int {
 	t.Helper()
-	st, corpo := lerCru(t, a, http.MethodGet, "/api/v1/heartbeats/"+id+"/incidents?status="+status, token, nil)
+	st, corpo := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/heartbeats/")+id+"/incidents?status="+status, token, nil)
 	if st != http.StatusOK {
 		t.Fatalf("incidentes %s: %d %s", status, st, corpo)
 	}
@@ -575,7 +576,7 @@ func incidentesDoHeartbeat(t *testing.T, a *api, token, id, status string) int {
 // log o marca como do painel.
 func TestPingNowIsMarkedAsPanel(t *testing.T) {
 	a := newAPI(t)
-	id, _ := criarHB(t, a, tokenDe(t, a, a.userID), corpoDePeriodo)
+	id, _ := criarHB(t, a, a.userID, tokenDe(t, a, a.userID), corpoDePeriodo)
 	a.clk.Advance(66 * time.Minute) // passa do prazo: 3600 s de período + 300 s de tolerância
 	avaliar(t, a)
 	dono := tokenDe(t, a, a.userID) // o relógio avançou além da validade do token
@@ -621,7 +622,7 @@ func TestPingNowIsMarkedAsPanel(t *testing.T) {
 func TestPingNowTwiceInTheWindowRecordsOnce(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
-	id, _ := criarHB(t, a, dono, corpoDePeriodo)
+	id, _ := criarHB(t, a, a.userID, dono, corpoDePeriodo)
 
 	pingNow(t, a, dono, id, nil)
 	a.clk.Advance(5 * time.Second)
@@ -655,7 +656,7 @@ func TestPingNowOnUnknownScheduleKeepsTheDeadline(t *testing.T) {
 func TestPingNowIgnoresTheBody(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
-	id, _ := criarHB(t, a, dono, corpoDePeriodo)
+	id, _ := criarHB(t, a, a.userID, dono, corpoDePeriodo)
 
 	pingNow(t, a, dono, id, map[string]any{"source": "ping", "kind": "fail"})
 
@@ -675,8 +676,8 @@ func TestPingNowResumesWhenPingResumesIsOn(t *testing.T) {
 		t.Run(c.nome, func(t *testing.T) {
 			a := newAPI(t)
 			dono := tokenDe(t, a, a.userID)
-			id, _ := criarHB(t, a, dono, corpoDePeriodo)
-			caminho := "/api/v1/heartbeats/" + id
+			id, _ := criarHB(t, a, a.userID, dono, corpoDePeriodo)
+			caminho := rotaNoPadrao(t, a.userID, "/heartbeats/") + id
 			pausa := map[string]any{"enabled": false, "ping_resumes": c.pingResumes}
 			if status, corpo := lerCru(t, a, http.MethodPatch, caminho, dono, pausa); status != http.StatusOK {
 				t.Fatalf("pausar: %d %s", status, corpo)

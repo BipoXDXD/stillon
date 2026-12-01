@@ -9,14 +9,16 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/BipoXDXD/stillon/internal/storage/testdb"
 )
 
 // prefixoDoHeartbeat é o começo de toda rota que age sobre um heartbeat pelo id.
-const prefixoDoHeartbeat = "/api/v1/heartbeats/{id}"
+const prefixoDoHeartbeat = "/api/v1/projects/{projectID}/heartbeats/{id}"
 
 // Spec §5.5: heartbeat de outro usuário é 404, nunca 403, em toda rota que o
 // recebe pelo id. A tabela é conferida contra as rotas registradas nos fontes:
-// rota nova em /heartbeats/{id} sem linha aqui derruba o teste, em vez de
+// rota nova em /projects/{projectID}/heartbeats/{id} sem linha aqui derruba o teste, em vez de
 // ficar sem a conferência de dono.
 func TestAnotherUsersHeartbeatIs404OnEveryRoute(t *testing.T) {
 	a := newAPI(t)
@@ -29,7 +31,7 @@ func TestAnotherUsersHeartbeatIs404OnEveryRoute(t *testing.T) {
 		descricaoDeA = "CANARY-hb-descricao-5d21"
 		tagDeA       = "canary-hb-tag-5d21"
 	)
-	id, ping := criarHB(t, a, dono, map[string]any{
+	id, ping := criarHB(t, a, a.userID, dono, map[string]any{
 		"name": nomeDeA, "description": descricaoDeA, "tags": []string{tagDeA},
 		"schedule": map[string]any{"kind": "period", "period_sec": 31536000}, "grace_sec": 600,
 	})
@@ -37,7 +39,7 @@ func TestAnotherUsersHeartbeatIs404OnEveryRoute(t *testing.T) {
 	// eventos no log para a limpeza e o ping-now terem o que mudar.
 	pingarOK(t, a, ping, "/start", "/fail")
 	avaliar(t, a)
-	_, corpo := lerCru(t, a, http.MethodGet, "/api/v1/heartbeats/"+id, dono, nil)
+	_, corpo := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/heartbeats/")+id, dono, nil)
 	incidente, ok := decodificar(t, corpo)["open_incident_id"].(string)
 	if !ok {
 		t.Fatalf("a preparação precisa de um incidente aberto: %s", corpo)
@@ -61,9 +63,9 @@ func TestAnotherUsersHeartbeatIs404OnEveryRoute(t *testing.T) {
 	conferirTabelaCobreAsRotas(t, rotas, corpos)
 
 	leituras := []string{
-		"/api/v1/heartbeats/" + id,
-		"/api/v1/heartbeats/" + id + "/events",
-		"/api/v1/heartbeats/" + id + "/incidents",
+		rotaNoPadrao(t, a.userID, "/heartbeats/") + id,
+		rotaNoPadrao(t, a.userID, "/heartbeats/") + id + "/events",
+		rotaNoPadrao(t, a.userID, "/heartbeats/") + id + "/incidents",
 	}
 	antes := map[string]string{}
 	for _, caminho := range leituras {
@@ -78,7 +80,7 @@ func TestAnotherUsersHeartbeatIs404OnEveryRoute(t *testing.T) {
 	proibidos := []string{id, incidente, nomeDeA, descricaoDeA, tagDeA, ping}
 	for _, rota := range ordemComDeleteNoFim(rotas) {
 		metodo, molde, _ := strings.Cut(rota, " ")
-		caminho := strings.NewReplacer("{id}", id, "{incident_id}", incidente).Replace(molde)
+		caminho := strings.NewReplacer("{projectID}", testdb.ProjetoPadrao(t, idDoIntruso).String(), "{id}", id, "{incident_id}", incidente).Replace(molde)
 		status, cru := lerCru(t, a, metodo, caminho, intruso, corpos[rota])
 		var env envelopeComCampos
 		if err := json.Unmarshal([]byte(cru), &env); err != nil {
@@ -93,7 +95,7 @@ func TestAnotherUsersHeartbeatIs404OnEveryRoute(t *testing.T) {
 		conferirSemDadosDoDono(t, rota, cru, proibidos)
 	}
 
-	_, lista := lerCru(t, a, http.MethodGet, "/api/v1/heartbeats?limit=100", intruso, nil)
+	_, lista := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, idDoIntruso, "/heartbeats?limit=100"), intruso, nil)
 	conferirSemDadosDoDono(t, "GET /api/v1/heartbeats do intruso", lista, proibidos)
 	if n := contarHeartbeatsDe(t, idDoIntruso); n != 0 {
 		t.Errorf("o intruso ficou com %d heartbeats, queria 0", n)

@@ -26,7 +26,7 @@ import (
 func criarCanalDiscord(t *testing.T, a *api, tok string) string {
 	t.Helper()
 	var c canalJSON
-	resp := chamar(t, a, http.MethodPost, "/api/v1/channels", tok, map[string]string{"kind": "discord", "url": webhookDeTeste})
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tok, map[string]string{"kind": "discord", "url": webhookDeTeste})
 	cru := lerCorpo(t, resp, &c)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("POST /channels deu %d: %s", resp.StatusCode, cru)
@@ -34,9 +34,9 @@ func criarCanalDiscord(t *testing.T, a *api, tok string) string {
 	return c.ID
 }
 
-func pausar(t *testing.T, a *api, tok, id string, corpo any) (int, map[string]any, []byte) {
+func pausar(t *testing.T, a *api, userID uuid.UUID, tok, id string, corpo any) (int, map[string]any, []byte) {
 	t.Helper()
-	resp := chamar(t, a, http.MethodPatch, "/api/v1/channels/"+id, tok, corpo)
+	resp := chamar(t, a, http.MethodPatch, rotaNoPadrao(t, userID, "/channels/")+id, tok, corpo)
 	var m map[string]any
 	cru := lerCorpo(t, resp, nil)
 	_ = json.Unmarshal(cru, &m)
@@ -49,7 +49,7 @@ func itemDaLista(t *testing.T, a *api, tok, id string) map[string]any {
 	var l struct {
 		Items []map[string]any `json:"items"`
 	}
-	lerCorpo(t, chamar(t, a, http.MethodGet, "/api/v1/channels", tok, nil), &l)
+	lerCorpo(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/channels"), tok, nil), &l)
 	for _, it := range l.Items {
 		if it["id"] == id {
 			return it
@@ -75,7 +75,7 @@ func TestPatchChannelPausesAndResumes(t *testing.T) {
 	tok := tokenDe(t, a, a.userID)
 	id := criarCanalDiscord(t, a, tok)
 
-	st, corpo, cru := pausar(t, a, tok, id, map[string]bool{"enabled": false})
+	st, corpo, cru := pausar(t, a, a.userID, tok, id, map[string]bool{"enabled": false})
 	if st != http.StatusOK || corpo["enabled"] != false {
 		t.Fatalf("pausar deu %d: %s", st, cru)
 	}
@@ -92,10 +92,10 @@ func TestPatchChannelPausesAndResumes(t *testing.T) {
 		}
 	}
 
-	if st, corpo, _ := pausar(t, a, tok, id, map[string]bool{"enabled": false}); st != http.StatusOK || corpo["enabled"] != false {
+	if st, corpo, _ := pausar(t, a, a.userID, tok, id, map[string]bool{"enabled": false}); st != http.StatusOK || corpo["enabled"] != false {
 		t.Errorf("pausar o pausado deu %d %v, queria 200 sem efeito", st, corpo["enabled"])
 	}
-	if st, corpo, _ := pausar(t, a, tok, id, map[string]bool{"enabled": true}); st != http.StatusOK || corpo["enabled"] != true {
+	if st, corpo, _ := pausar(t, a, a.userID, tok, id, map[string]bool{"enabled": true}); st != http.StatusOK || corpo["enabled"] != true {
 		t.Errorf("retomar deu %d %v", st, corpo["enabled"])
 	}
 	if item := itemDaLista(t, a, tok, id); item["enabled"] != true {
@@ -109,14 +109,18 @@ func TestPatchAnotherUsersChannelIs404(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
 	id := criarCanalDiscord(t, a, tok)
-	intruso := tokenDe(t, a, outroUsuario(t, a))
+	idDoIntruso := outroUsuario(t, a)
+	intruso := tokenDe(t, a, idDoIntruso)
 
-	for nome, caso := range map[string]struct{ tok, id string }{
-		"canal alheio":      {intruso, id},
-		"canal inexistente": {tok, uuid.NewString()},
-		"id malformado":     {tok, "nao-e-uuid"},
+	for nome, caso := range map[string]struct {
+		userID  uuid.UUID
+		tok, id string
+	}{
+		"canal alheio":      {idDoIntruso, intruso, id},
+		"canal inexistente": {a.userID, tok, uuid.NewString()},
+		"id malformado":     {a.userID, tok, "nao-e-uuid"},
 	} {
-		st, _, cru := pausar(t, a, caso.tok, caso.id, map[string]bool{"enabled": false})
+		st, _, cru := pausar(t, a, caso.userID, caso.tok, caso.id, map[string]bool{"enabled": false})
 		if st != http.StatusNotFound {
 			t.Errorf("%s: %d %s, queria 404", nome, st, cru)
 		}
@@ -124,7 +128,7 @@ func TestPatchAnotherUsersChannelIs404(t *testing.T) {
 	if item := itemDaLista(t, a, tok, id); item["enabled"] != true {
 		t.Fatalf("o intruso pausou o canal do dono: %v", item)
 	}
-	if st, _, _ := pausar(t, a, tok, id, map[string]bool{"enabled": false}); st != http.StatusOK {
+	if st, _, _ := pausar(t, a, a.userID, tok, id, map[string]bool{"enabled": false}); st != http.StatusOK {
 		t.Errorf("o dono pausando o próprio canal deu %d", st)
 	}
 }
@@ -152,7 +156,7 @@ func TestPatchChannelRejectsBadBodies(t *testing.T) {
 		{"não é objeto", []bool{false}, nil},
 	}
 	for _, c := range casos {
-		resp := chamar(t, a, http.MethodPatch, "/api/v1/channels/"+id, tok, c.corpo)
+		resp := chamar(t, a, http.MethodPatch, rotaNoPadrao(t, a.userID, "/channels/")+id, tok, c.corpo)
 		var env struct {
 			Error struct {
 				Code   string `json:"code"`
@@ -178,7 +182,7 @@ func TestPatchChannelRejectsBadBodies(t *testing.T) {
 	if item := itemDaLista(t, a, tok, id); item["enabled"] != true {
 		t.Fatalf("um corpo recusado mudou o canal: %v", item)
 	}
-	if st, _, _ := pausar(t, a, tok, id, map[string]bool{"enabled": false}); st != http.StatusOK {
+	if st, _, _ := pausar(t, a, a.userID, tok, id, map[string]bool{"enabled": false}); st != http.StatusOK {
 		t.Errorf("o corpo certo deu %d", st)
 	}
 }
@@ -190,7 +194,7 @@ func TestPatchChannelIsNotASendRoute(t *testing.T) {
 	tok := tokenDe(t, a, a.userID)
 	id := criarCanalDiscord(t, a, tok) // gasta 1 do balde de envio
 	for i := range 6 {
-		if st, _, cru := pausar(t, a, tok, id, map[string]bool{"enabled": i%2 == 0}); st != http.StatusOK {
+		if st, _, cru := pausar(t, a, a.userID, tok, id, map[string]bool{"enabled": i%2 == 0}); st != http.StatusOK {
 			t.Fatalf("PATCH %d deu %d: %s", i+1, st, cru)
 		}
 	}
@@ -282,7 +286,7 @@ func TestPausedChannelDropsThroughTheRoute(t *testing.T) {
 	}
 
 	abertura := enfileirar(incident.EventOpened)
-	if st, _, cru := pausar(t, a, tok, canal.String(), map[string]bool{"enabled": false}); st != http.StatusOK {
+	if st, _, cru := pausar(t, a, a.userID, tok, canal.String(), map[string]bool{"enabled": false}); st != http.StatusOK {
 		t.Fatalf("pausar deu %d: %s", st, cru)
 	}
 	despachar()
@@ -290,7 +294,7 @@ func TestPausedChannelDropsThroughTheRoute(t *testing.T) {
 		t.Fatalf("pausado pela rota: %d envios, status %s; queria 0 e cancelled", entregador.quantos(), status(abertura))
 	}
 
-	if st, _, cru := pausar(t, a, tok, canal.String(), map[string]bool{"enabled": true}); st != http.StatusOK {
+	if st, _, cru := pausar(t, a, a.userID, tok, canal.String(), map[string]bool{"enabled": true}); st != http.StatusOK {
 		t.Fatalf("retomar deu %d: %s", st, cru)
 	}
 	fechamento := enfileirar(incident.EventResolved)

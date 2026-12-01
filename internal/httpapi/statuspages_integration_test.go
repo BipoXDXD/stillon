@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/BipoXDXD/stillon/internal/apierr"
 )
 
@@ -21,12 +23,12 @@ type paginaJSON struct {
 	PublicURL string `json:"public_url"`
 }
 
-func paginasDe(t *testing.T, a *api, tok string) []paginaJSON {
+func paginasDe(t *testing.T, a *api, userID uuid.UUID, tok string) []paginaJSON {
 	t.Helper()
 	var l struct {
 		Items []paginaJSON `json:"items"`
 	}
-	resp := chamar(t, a, http.MethodGet, "/api/v1/status-pages", tok, nil)
+	resp := chamar(t, a, http.MethodGet, rotaNoPadrao(t, userID, "/status-pages"), tok, nil)
 	cru := lerCorpo(t, resp, &l)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(cru), `"items":[`) {
 		t.Fatalf("GET /status-pages deu %d: %s", resp.StatusCode, cru)
@@ -37,13 +39,13 @@ func paginasDe(t *testing.T, a *api, tok string) []paginaJSON {
 func TestStatusPageFlow(t *testing.T) {
 	a := newAPIWith(t, nil)
 	tok := tokenDe(t, a, a.userID)
-	if ps := paginasDe(t, a, tok); len(ps) != 0 {
+	if ps := paginasDe(t, a, a.userID, tok); len(ps) != 0 {
 		t.Fatalf("antes de criar: %+v", ps)
 	}
 	var alvo alvoJSON
-	lerCorpo(t, chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido), &alvo)
+	lerCorpo(t, chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, alvoValido), &alvo)
 
-	resp := chamar(t, a, http.MethodPost, "/api/v1/status-pages", tok, map[string]any{
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/status-pages"), tok, map[string]any{
 		"slug": "empresa", "title": "Status da Empresa",
 		"items": []map[string]any{{"target_id": alvo.ID, "display_name": "API pública"}},
 	})
@@ -53,11 +55,11 @@ func TestStatusPageFlow(t *testing.T) {
 		len(criada.Items) != 1 || criada.Items[0].TargetID != alvo.ID || criada.PublicURL != "/p/empresa" {
 		t.Fatalf("POST deu %d: %s", resp.StatusCode, cru)
 	}
-	if ps := paginasDe(t, a, tok); len(ps) != 1 || ps[0].ID != criada.ID {
+	if ps := paginasDe(t, a, a.userID, tok); len(ps) != 1 || ps[0].ID != criada.ID {
 		t.Fatalf("lista = %+v", ps)
 	}
 
-	resp = chamar(t, a, http.MethodPatch, "/api/v1/status-pages/"+criada.ID, tok, map[string]any{"published": true})
+	resp = chamar(t, a, http.MethodPatch, rotaNoPadrao(t, a.userID, "/status-pages/")+criada.ID, tok, map[string]any{"published": true})
 	var mudada paginaJSON
 	cru = lerCorpo(t, resp, &mudada)
 	if resp.StatusCode != http.StatusOK || !mudada.Published || mudada.Title != "Status da Empresa" || len(mudada.Items) != 1 {
@@ -72,7 +74,7 @@ func TestStatusPageFlow(t *testing.T) {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	resp = chamar(t, a, http.MethodPost, "/api/v1/status-pages", tok, map[string]any{"slug": "outra", "title": "T"})
+	resp = chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/status-pages"), tok, map[string]any{"slug": "outra", "title": "T"})
 	lerCorpo(t, resp, &env)
 	if resp.StatusCode != http.StatusConflict || env.Error.Code != "status_page_exists" ||
 		env.Error.Message != "Este projeto já tem uma status page." {
@@ -81,18 +83,19 @@ func TestStatusPageFlow(t *testing.T) {
 	}
 
 	// Slug de outro usuário: 409 slug_taken.
-	tokB := tokenDe(t, a, outroUsuario(t, a))
-	resp = chamar(t, a, http.MethodPost, "/api/v1/status-pages", tokB, map[string]any{"slug": "empresa", "title": "T"})
+	idDeB := outroUsuario(t, a)
+	tokB := tokenDe(t, a, idDeB)
+	resp = chamar(t, a, http.MethodPost, rotaNoPadrao(t, idDeB, "/status-pages"), tokB, map[string]any{"slug": "empresa", "title": "T"})
 	lerCorpo(t, resp, &env)
 	if resp.StatusCode != http.StatusConflict || env.Error.Code != "slug_taken" {
 		t.Errorf("slug tomado deu %d/%s, queria 409 slug_taken", resp.StatusCode, env.Error.Code)
 	}
 
 	// Outro usuário não vê nem muda a página de A.
-	if ps := paginasDe(t, a, tokB); len(ps) != 0 {
+	if ps := paginasDe(t, a, idDeB, tokB); len(ps) != 0 {
 		t.Errorf("B vê a página de A: %+v", ps)
 	}
-	resp = chamar(t, a, http.MethodPatch, "/api/v1/status-pages/"+criada.ID, tokB, map[string]any{"title": "invadido"})
+	resp = chamar(t, a, http.MethodPatch, rotaNoPadrao(t, idDeB, "/status-pages/")+criada.ID, tokB, map[string]any{"title": "invadido"})
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("PATCH de B na página de A deu %d, queria 404", resp.StatusCode)
@@ -103,9 +106,9 @@ func TestStatusPageValidationPointsAtTheItem(t *testing.T) {
 	a := newAPIWith(t, nil)
 	tok := tokenDe(t, a, a.userID)
 	var alvo alvoJSON
-	lerCorpo(t, chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido), &alvo)
+	lerCorpo(t, chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, alvoValido), &alvo)
 
-	resp := chamar(t, a, http.MethodPost, "/api/v1/status-pages", tok, map[string]any{
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/status-pages"), tok, map[string]any{
 		"slug": "Empresa", "title": "",
 		"items": []map[string]any{
 			{"target_id": alvo.ID, "display_name": "ok"},
@@ -125,7 +128,7 @@ func TestStatusPageValidationPointsAtTheItem(t *testing.T) {
 	}
 
 	// Com os campos da página certos, o alvo alheio aparece pela posição.
-	resp = chamar(t, a, http.MethodPost, "/api/v1/status-pages", tok, map[string]any{
+	resp = chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/status-pages"), tok, map[string]any{
 		"slug": "empresa", "title": "T",
 		"items": []map[string]any{
 			{"target_id": alvo.ID, "display_name": "ok"},
@@ -140,7 +143,7 @@ func TestStatusPageValidationPointsAtTheItem(t *testing.T) {
 
 	// Campo desconhecido é 400: um "publised" ignorado em silêncio faria o
 	// dono achar que publicou.
-	resp = chamar(t, a, http.MethodPost, "/api/v1/status-pages", tok, map[string]any{"slug": "empresa", "title": "T", "publised": true})
+	resp = chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/status-pages"), tok, map[string]any{"slug": "empresa", "title": "T", "publised": true})
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("campo desconhecido deu %d, queria 400", resp.StatusCode)
@@ -153,9 +156,9 @@ func TestStatusPageValidationPointsAtTheItem(t *testing.T) {
 func TestStatusPageRoutesRequireAuthentication(t *testing.T) {
 	a := newAPIWith(t, nil)
 	for _, r := range []struct{ metodo, caminho string }{
-		{http.MethodGet, "/api/v1/status-pages"},
-		{http.MethodPost, "/api/v1/status-pages"},
-		{http.MethodPatch, "/api/v1/status-pages/01a0d30e-3f44-7bb1-a0f2-6d0430af7fd3"},
+		{http.MethodGet, rotaNoPadrao(t, a.userID, "/status-pages")},
+		{http.MethodPost, rotaNoPadrao(t, a.userID, "/status-pages")},
+		{http.MethodPatch, rotaNoPadrao(t, a.userID, "/status-pages/01a0d30e-3f44-7bb1-a0f2-6d0430af7fd3")},
 	} {
 		resp := chamar(t, a, r.metodo, r.caminho, "", map[string]any{})
 		resp.Body.Close()

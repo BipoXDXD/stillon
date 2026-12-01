@@ -76,12 +76,12 @@ type canalJSON struct {
 	Status string `json:"status"`
 }
 
-func canaisDe(t *testing.T, a *api, token string) []canalJSON {
+func canaisDe(t *testing.T, a *api, userID uuid.UUID, token string) []canalJSON {
 	t.Helper()
 	var l struct {
 		Items []canalJSON `json:"items"`
 	}
-	resp := chamar(t, a, http.MethodGet, "/api/v1/channels", token, nil)
+	resp := chamar(t, a, http.MethodGet, rotaNoPadrao(t, userID, "/channels"), token, nil)
 	lerCorpo(t, resp, &l)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /channels deu %d", resp.StatusCode)
@@ -93,7 +93,7 @@ func TestDiscordChannelFlow(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
 
-	resp := chamar(t, a, http.MethodPost, "/api/v1/channels", tok, map[string]string{"kind": "discord", "url": webhookDeTeste})
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tok, map[string]string{"kind": "discord", "url": webhookDeTeste})
 	var criado canalJSON
 	cru := lerCorpo(t, resp, &criado)
 	if resp.StatusCode != http.StatusCreated || criado.Status != "verified" || criado.Hint != "webhook …6789" {
@@ -102,16 +102,16 @@ func TestDiscordChannelFlow(t *testing.T) {
 	if strings.Contains(string(cru), "token-do-webhook") {
 		t.Fatal("a resposta contém o token do webhook")
 	}
-	if cs := canaisDe(t, a, tok); len(cs) != 1 || cs[0].ID != criado.ID {
+	if cs := canaisDe(t, a, a.userID, tok); len(cs) != 1 || cs[0].ID != criado.ID {
 		t.Fatalf("lista = %+v", cs)
 	}
 
-	resp = chamar(t, a, http.MethodDelete, "/api/v1/channels/"+criado.ID, tok, nil)
+	resp = chamar(t, a, http.MethodDelete, rotaNoPadrao(t, a.userID, "/channels/")+criado.ID, tok, nil)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("DELETE deu %d", resp.StatusCode)
 	}
-	if cs := canaisDe(t, a, tok); len(cs) != 0 {
+	if cs := canaisDe(t, a, a.userID, tok); len(cs) != 0 {
 		t.Errorf("depois do DELETE, %d canais", len(cs))
 	}
 }
@@ -123,7 +123,7 @@ func TestFailingChannelShowsTheLastError(t *testing.T) {
 	ctx := context.Background()
 	tok := tokenDe(t, a, a.userID)
 	var criado canalJSON
-	cru := lerCorpo(t, chamar(t, a, http.MethodPost, "/api/v1/channels", tok, map[string]string{"kind": "discord", "url": webhookDeTeste}), &criado)
+	cru := lerCorpo(t, chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tok, map[string]string{"kind": "discord", "url": webhookDeTeste}), &criado)
 	if !strings.Contains(string(cru), `"last_error":null`) || !strings.Contains(string(cru), `"last_failure_at":null`) {
 		t.Errorf("canal novo = %s; queria last_error e last_failure_at null", cru)
 	}
@@ -143,7 +143,7 @@ func TestFailingChannelShowsTheLastError(t *testing.T) {
 			LastFailureAt *time.Time `json:"last_failure_at"`
 		} `json:"items"`
 	}
-	lerCorpo(t, chamar(t, a, http.MethodGet, "/api/v1/channels", tok, nil), &l)
+	lerCorpo(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/channels"), tok, nil), &l)
 	if len(l.Items) != 1 || l.Items[0].Status != "failing" || l.Items[0].LastError == nil || *l.Items[0].LastError != "rejected" ||
 		l.Items[0].LastFailureAt == nil || !l.Items[0].LastFailureAt.Equal(em) {
 		t.Errorf("GET /channels = %+v; queria failing, rejected, %v", l.Items, em)
@@ -155,7 +155,7 @@ func TestFailingChannelShowsTheLastError(t *testing.T) {
 func TestEmailVerificationThroughTheBrowser(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
-	resp := chamar(t, a, http.MethodPost, "/api/v1/channels", tok, map[string]string{"kind": "email", "email": "pessoa@exemplo.com"})
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tok, map[string]string{"kind": "email", "email": "pessoa@exemplo.com"})
 	var criado canalJSON
 	lerCorpo(t, resp, &criado)
 	if resp.StatusCode != http.StatusCreated || criado.Status != "pending" {
@@ -182,7 +182,7 @@ func TestEmailVerificationThroughTheBrowser(t *testing.T) {
 			t.Errorf("%s = %q, queria %q", cabecalho, got, quer)
 		}
 	}
-	if cs := canaisDe(t, a, tok); cs[0].Status != "pending" {
+	if cs := canaisDe(t, a, a.userID, tok); cs[0].Status != "pending" {
 		t.Fatal("o GET verificou o canal: um leitor de links confirmaria endereços de terceiros")
 	}
 
@@ -194,7 +194,7 @@ func TestEmailVerificationThroughTheBrowser(t *testing.T) {
 	if post.StatusCode != http.StatusOK {
 		t.Fatalf("POST do formulário deu %d", post.StatusCode)
 	}
-	if cs := canaisDe(t, a, tok); cs[0].Status != "verified" {
+	if cs := canaisDe(t, a, a.userID, tok); cs[0].Status != "verified" {
 		t.Errorf("depois do POST, status = %s", cs[0].Status)
 	}
 }
@@ -207,7 +207,7 @@ const corpoAcimaDoTetoDeVerify = 1<<10 + 1
 func criarCanalPendente(t *testing.T, a *api) (sessao, tokenVerificacao string) {
 	t.Helper()
 	sessao = tokenDe(t, a, a.userID)
-	resp := chamar(t, a, http.MethodPost, "/api/v1/channels", sessao, map[string]string{"kind": "email", "email": "pessoa@exemplo.com"})
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), sessao, map[string]string{"kind": "email", "email": "pessoa@exemplo.com"})
 	var criado canalJSON
 	lerCorpo(t, resp, &criado)
 	if resp.StatusCode != http.StatusCreated || criado.Status != "pending" {
@@ -225,7 +225,7 @@ func confirmarComCorpo(a *api, tokenVerificacao string, corpo io.Reader) *httpte
 
 func exigirStatusDoCanal(t *testing.T, a *api, sessao, quer string) {
 	t.Helper()
-	if cs := canaisDe(t, a, sessao); len(cs) != 1 || cs[0].Status != quer {
+	if cs := canaisDe(t, a, a.userID, sessao); len(cs) != 1 || cs[0].Status != quer {
 		t.Errorf("canais = %+v, queria um só com status %s", cs, quer)
 	}
 }
@@ -286,7 +286,7 @@ func TestChannelErrorsMapToCodes(t *testing.T) {
 	tok := tokenDe(t, a, a.userID)
 
 	var env envelopeComCampos
-	resp := chamar(t, a, http.MethodPost, "/api/v1/channels", tok, map[string]string{"kind": "slack"})
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tok, map[string]string{"kind": "slack"})
 	lerCorpo(t, resp, &env)
 	if resp.StatusCode != http.StatusBadRequest || len(env.Error.Fields) != 1 || env.Error.Fields[0].Field != "kind" {
 		t.Errorf("kind inválido deu %d/%+v", resp.StatusCode, env.Error)
@@ -295,7 +295,7 @@ func TestChannelErrorsMapToCodes(t *testing.T) {
 	a.discord.mu.Lock()
 	a.discord.err = &notify.SendError{Reason: notify.ReasonRejected, Permanent: true}
 	a.discord.mu.Unlock()
-	resp = chamar(t, a, http.MethodPost, "/api/v1/channels", tok, map[string]string{"kind": "discord", "url": webhookDeTeste})
+	resp = chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tok, map[string]string{"kind": "discord", "url": webhookDeTeste})
 	if e := decodeEnvelope(t, resp); resp.StatusCode != http.StatusBadGateway || e.Error.Code != "delivery_failed" {
 		t.Errorf("envio falho deu %d/%s, queria 502/delivery_failed", resp.StatusCode, e.Error.Code)
 	}
@@ -305,8 +305,8 @@ func TestChannelErrorsMapToCodes(t *testing.T) {
 	a.discord.err = nil
 	a.discord.mu.Unlock()
 	var criado canalJSON
-	lerCorpo(t, chamar(t, a, http.MethodPost, "/api/v1/channels", tok, map[string]string{"kind": "discord", "url": webhookDeTeste}), &criado)
-	resp = chamar(t, a, http.MethodPost, "/api/v1/channels/"+criado.ID+"/verify/resend", tok, nil)
+	lerCorpo(t, chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tok, map[string]string{"kind": "discord", "url": webhookDeTeste}), &criado)
+	resp = chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels/")+criado.ID+"/verify/resend", tok, nil)
 	if e := decodeEnvelope(t, resp); resp.StatusCode != http.StatusConflict || e.Error.Code != "channel_not_pending" {
 		t.Errorf("reenviar Discord deu %d/%s, queria 409/channel_not_pending", resp.StatusCode, e.Error.Code)
 	}
@@ -333,7 +333,7 @@ func TestVerificacaoDeCanalSuprimidaPreservaEstado(t *testing.T) {
 	a := apiComTetoDeVerificacao(t, 1)
 	ctx := context.Background()
 	tok := tokenDe(t, a, a.userID)
-	legado := "/api/v1/channels"
+	legado := "/api/v1/channels" // rota antiga até o 7.3
 	projeto := "/api/v1/projects/" + testdb.ProjetoPadrao(t, a.userID).String() + "/channels"
 	criar := func(caminho, email string) canalJSON {
 		t.Helper()
@@ -408,7 +408,7 @@ func TestVerificacaoDeCanalSuprimidaPreservaEstado(t *testing.T) {
 func TestReenvioComFalhaDoProvedorPreservaLink(t *testing.T) {
 	a := apiComTetoDeVerificacao(t, 2)
 	tok := tokenDe(t, a, a.userID)
-	resp := chamar(t, a, http.MethodPost, "/api/v1/channels", tok,
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tok,
 		map[string]string{"kind": "email", "email": "pessoa@exemplo.com"})
 	var criado canalJSON
 	corpo := lerCorpo(t, resp, &criado)
@@ -420,7 +420,7 @@ func TestReenvioComFalhaDoProvedorPreservaLink(t *testing.T) {
 	a.email.err = &notify.SendError{Reason: notify.ReasonRateLimited}
 	a.email.mu.Unlock()
 
-	resp = chamar(t, a, http.MethodPost, "/api/v1/channels/"+criado.ID+"/verify/resend", tok, nil)
+	resp = chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels/")+criado.ID+"/verify/resend", tok, nil)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusBadGateway {
 		t.Errorf("reenvio: %d, queria 502", resp.StatusCode)
@@ -453,7 +453,7 @@ func TestResendWithUnreadableDestinationIsInternalError(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resp := chamar(t, a, http.MethodPost, "/api/v1/channels/"+id.String()+"/verify/resend", tokenDe(t, a, a.userID), nil)
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels/")+id.String()+"/verify/resend", tokenDe(t, a, a.userID), nil)
 	corpo := string(lerCorpo(t, resp, nil))
 	if resp.StatusCode != http.StatusInternalServerError || !strings.Contains(corpo, `"internal_error"`) {
 		t.Errorf("reenvio com destino ilegível deu %d: %s; queria 500 internal_error", resp.StatusCode, corpo)
@@ -489,7 +489,7 @@ func TestChannelLimitIs409(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp := chamar(t, a, http.MethodPost, "/api/v1/channels", tokenDe(t, a, a.userID), map[string]string{"kind": "discord", "url": webhookDeTeste})
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tokenDe(t, a, a.userID), map[string]string{"kind": "discord", "url": webhookDeTeste})
 	if e := decodeEnvelope(t, resp); resp.StatusCode != http.StatusConflict || e.Error.Code != "channel_limit_reached" {
 		t.Errorf("canal além do limite deu %d/%s", resp.StatusCode, e.Error.Code)
 	}
@@ -503,7 +503,7 @@ func TestEmailChannelIsUnavailableWithoutResend(t *testing.T) {
 		d.Channels = notify.NewChannelService(nil, nil, d.Clock, &discordFalso{}, nil, "")
 	})
 	var env envelopeComCampos
-	resp := chamar(t, a, http.MethodPost, "/api/v1/channels", tokenDe(t, a, a.userID), map[string]string{"kind": "email", "email": "p@x.com"})
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tokenDe(t, a, a.userID), map[string]string{"kind": "email", "email": "p@x.com"})
 	lerCorpo(t, resp, &env)
 	if resp.StatusCode != http.StatusBadRequest || len(env.Error.Fields) != 1 ||
 		env.Error.Fields[0].Field != "kind" || env.Error.Fields[0].Reason != "unavailable" {
@@ -514,13 +514,14 @@ func TestEmailChannelIsUnavailableWithoutResend(t *testing.T) {
 func TestAnotherUsersChannelIs404(t *testing.T) {
 	a := newAPI(t)
 	var criado canalJSON
-	lerCorpo(t, chamar(t, a, http.MethodPost, "/api/v1/channels", tokenDe(t, a, a.userID),
+	lerCorpo(t, chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tokenDe(t, a, a.userID),
 		map[string]string{"kind": "email", "email": "p@x.com"}), &criado)
-	intruso := tokenDe(t, a, outroUsuario(t, a))
+	idDoIntruso := outroUsuario(t, a)
+	intruso := tokenDe(t, a, idDoIntruso)
 
 	for _, r := range []struct{ metodo, caminho string }{
-		{http.MethodDelete, "/api/v1/channels/" + criado.ID},
-		{http.MethodPost, "/api/v1/channels/" + criado.ID + "/verify/resend"},
+		{http.MethodDelete, rotaNoPadrao(t, idDoIntruso, "/channels/") + criado.ID},
+		{http.MethodPost, rotaNoPadrao(t, idDoIntruso, "/channels/") + criado.ID + "/verify/resend"},
 	} {
 		resp := chamar(t, a, r.metodo, r.caminho, intruso, nil)
 		resp.Body.Close()
@@ -528,7 +529,7 @@ func TestAnotherUsersChannelIs404(t *testing.T) {
 			t.Errorf("%s %s pelo intruso deu %d, queria 404", r.metodo, r.caminho, resp.StatusCode)
 		}
 	}
-	if cs := canaisDe(t, a, intruso); len(cs) != 0 {
+	if cs := canaisDe(t, a, idDoIntruso, intruso); len(cs) != 0 {
 		t.Errorf("o intruso listou %d canais", len(cs))
 	}
 }
@@ -540,18 +541,18 @@ func TestChannelSendsHaveTheirOwnRateLimit(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
 	for i := 1; i <= 5; i++ {
-		resp := chamar(t, a, http.MethodPost, "/api/v1/channels", tok, map[string]string{"kind": "slack"})
+		resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tok, map[string]string{"kind": "slack"})
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("tentativa %d deu %d, queria 400", i, resp.StatusCode)
 		}
 	}
-	resp := chamar(t, a, http.MethodPost, "/api/v1/channels/"+uuid.NewString()+"/verify/resend", tok, nil)
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels/")+uuid.NewString()+"/verify/resend", tok, nil)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusTooManyRequests {
 		t.Errorf("sexto envio (reenvio) deu %d, queria 429: o balde é compartilhado pelas rotas de envio", resp.StatusCode)
 	}
-	canaisDe(t, a, tok) // falha se o GET também estiver no balde de envio
+	canaisDe(t, a, a.userID, tok) // falha se o GET também estiver no balde de envio
 }
 
 // As gêmeas de envio gastam o mesmo balde das rotas antigas: com o relógio
@@ -579,7 +580,7 @@ func TestProjectChannelSendsShareTheSendBucket(t *testing.T) {
 	if erro, _ := decodificar(t, corpo)["error"].(map[string]any); status != http.StatusTooManyRequests || erro["code"] != "rate_limited" {
 		t.Fatalf("sexto envio (reenvio pelo projeto) deu %d, queria 429 rate_limited: %s", status, corpo)
 	}
-	resp := chamar(t, a, http.MethodPost, "/api/v1/channels", tok, map[string]string{"kind": "discord", "url": webhookDeTeste})
+	resp := chamar(t, a, http.MethodPost, "/api/v1/channels", tok, map[string]string{"kind": "discord", "url": webhookDeTeste}) // rota antiga até o 7.3
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusTooManyRequests {
 		t.Errorf("criação pela rota antiga deu %d, queria 429: o balde de envio é um só", resp.StatusCode)
@@ -593,11 +594,11 @@ func TestChannelRoutesRequireAuthentication(t *testing.T) {
 	a := newAPI(t)
 	id := uuid.NewString()
 	for _, r := range []struct{ metodo, caminho string }{
-		{http.MethodGet, "/api/v1/channels"},
-		{http.MethodPost, "/api/v1/channels"},
-		{http.MethodDelete, "/api/v1/channels/" + id},
-		{http.MethodPatch, "/api/v1/channels/" + id},
-		{http.MethodPost, "/api/v1/channels/" + id + "/verify/resend"},
+		{http.MethodGet, rotaNoPadrao(t, a.userID, "/channels")},
+		{http.MethodPost, rotaNoPadrao(t, a.userID, "/channels")},
+		{http.MethodDelete, rotaNoPadrao(t, a.userID, "/channels/") + id},
+		{http.MethodPatch, rotaNoPadrao(t, a.userID, "/channels/") + id},
+		{http.MethodPost, rotaNoPadrao(t, a.userID, "/channels/") + id + "/verify/resend"},
 	} {
 		resp := chamar(t, a, r.metodo, r.caminho, "", nil)
 		resp.Body.Close()
@@ -610,7 +611,7 @@ func TestChannelRoutesRequireAuthentication(t *testing.T) {
 // O relógio da API é falso; o link vence pelo relógio dela.
 func TestExpiredVerifyLinkIs404(t *testing.T) {
 	a := newAPI(t)
-	chamar(t, a, http.MethodPost, "/api/v1/channels", tokenDe(t, a, a.userID),
+	chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tokenDe(t, a, a.userID),
 		map[string]string{"kind": "email", "email": "p@x.com"}).Body.Close()
 	link := a.srv.URL + "/verify/" + a.email.token(t)
 	a.clk.Advance(notify.VerifyTTL + time.Second)
