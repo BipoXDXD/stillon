@@ -4,6 +4,7 @@ import { cadenciarRecursos } from './cadencia'
 import { controlePositivo, expect, test } from './fixtures'
 import { ENVIOS_NO_LIMITE, enviarLogin, enviarNoLimite, esperarORetryAfter } from './limite'
 import { podeRedefinirSenha, redefinirSenha } from './pilha'
+import { projetoPadrao } from './projeto-padrao'
 
 // As jornadas críticas que o fluxo.spec.ts não percorre, contra a pilha real:
 // publicar a status page pelo painel, editar um alvo e reconhecer o incidente
@@ -70,15 +71,6 @@ async function entrarPelaApi(api: APIRequestContext, email: string, senha: strin
 async function entrarPeloPainel(page: Page, email: string, senha: string) {
   await page.goto('/login')
   await enviarLogin(page, email, senha, page.getByRole('heading', { name: 'Painel' }))
-}
-
-async function projetoPadrao(api: APIRequestContext, cabecalhos: Record<string, string>): Promise<string> {
-  const r = await api.get('/api/v1/projects', { headers: cabecalhos })
-  expect(r.status(), 'listar os projetos').toBe(200)
-  const { items } = (await r.json()) as { items: { id: string; is_default: boolean; role: string }[] }
-  const projeto = items.find((p) => p.is_default && p.role === 'owner')
-  if (!projeto) throw new Error('o usuário da jornada está sem Projeto padrão como owner')
-  return projeto.id
 }
 
 // O alvo .invalid (RFC 2606) passa pelo cadastro e nunca resolve: fica "fora

@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import type { APIRequestContext, APIResponse } from '@playwright/test'
 import { controlePositivo, expect, test } from './fixtures'
+import { projetoPadrao } from './projeto-padrao'
 
 // A página pública redesenhada (PR 7 do redesign) contra o binário de
 // verdade: o template Go, a CSP com font-src 'self' e as fontes de /fonts/,
@@ -100,12 +101,8 @@ test('página pública: faixa, legenda, fontes sob a CSP, título longo a 400 px
   const cabecalhos = await entrar(request, credenciais.email, credenciais.senha)
   const limpeza: Etapa[] = [{ nome: 'encerrar a sessão', fazer: (api) => api.post('/api/v1/auth/logout', { headers: MUTACAO }) }]
   try {
-    const projetos = await request.get('/api/v1/projects', { headers: cabecalhos })
-    expect(projetos.status(), 'listar os projetos').toBe(200)
-    const { items } = (await projetos.json()) as { items: { id: string; is_default: boolean; role: string }[] }
-    const projeto = items.find((p) => p.is_default && p.role === 'owner')
-    if (!projeto) throw new Error('o usuário da página pública está sem Projeto padrão como owner')
-    const prefixo = `/api/v1/projects/${projeto.id}`
+    const projeto = await projetoPadrao(request, cabecalhos)
+    const prefixo = `/api/v1/projects/${projeto}`
     const criado = await request.post(`${prefixo}/targets`, {
       headers: cabecalhos,
       data: {
