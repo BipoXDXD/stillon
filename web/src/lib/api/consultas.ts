@@ -11,6 +11,7 @@ const MS_DA_PREVIA = 60_000
 // As chaves e os intervalos de atualização (spec §11.4).
 export const chaves = {
   me: ['me'] as const,
+  discord: ['me', 'discord'] as const,
   // GET /auth/signup-config: pública, a mesma com e sem sessão.
   configDoCadastro: ['signup-config'] as const,
   sessoes: ['sessions'] as const,
@@ -85,6 +86,18 @@ export function useProjetos() {
 export function useMe() {
   const api = useApi()
   return useQuery({ queryKey: chaves.me, queryFn: ({ signal }) => api.me(signal), staleTime: Infinity })
+}
+
+export const INTERVALO_PENDENTE_MS = 4_000
+
+export function useDiscordAccount() {
+  const api = useApi()
+  return useQuery({
+    queryKey: chaves.discord,
+    queryFn: ({ signal }) => api.discordAccount(signal),
+    refetchInterval: (q) => q.state.data?.state === 'role_pending' || q.state.data?.state === 'removal_pending'
+      ? INTERVALO_PENDENTE_MS : false,
+  })
 }
 
 // Se o cadastro público está ligado, e a site key do Turnstile. Só depois do

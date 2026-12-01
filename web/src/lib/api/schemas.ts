@@ -54,6 +54,35 @@ export const Me = z.object({
 })
 export type Me = z.infer<typeof Me>
 
+// Contrato fechado da vinculação: nenhum token ou identificador privado
+// deve passar despercebido como campo extra destas respostas.
+export const DiscordStatus = z.strictObject({
+  enabled: z.boolean(),
+  state: z.enum(['unavailable', 'unlinked', 'awaiting_member', 'awaiting_screening', 'role_pending', 'confirmed', 'removal_pending', 'paused']),
+  display_name: z.string(),
+  last_result: z.enum(['', 'cancelled', 'expired', 'failed', 'linked']),
+  confirmed_at: instante.nullable(),
+  retry_at: instante.nullable(),
+  invite_url: z.string(),
+})
+export type DiscordStatus = z.infer<typeof DiscordStatus>
+
+const urlDeAutorizacaoDiscord = z.string().refine((valor) => {
+  try {
+    const url = new URL(valor)
+    // A autoridade literal também recusa porta explícita, inclusive :443
+    // (URL normaliza a porta padrão para uma string vazia).
+    return /^https:\/\/discord\.com\//i.test(valor) && url.protocol === 'https:' &&
+      url.host === 'discord.com' && url.pathname === '/oauth2/authorize' &&
+      url.username === '' && url.password === ''
+  } catch {
+    return false
+  }
+}, 'URL de autorização Discord inválida.')
+
+export const DiscordStart = z.strictObject({ authorization_url: urlDeAutorizacaoDiscord, expires_at: instante })
+export type DiscordStart = z.infer<typeof DiscordStart>
+
 // GET /auth/signup-config: a site key vem vazia com o cadastro desligado.
 // terms_version fica para detectar divergência entre o painel (versao.json) e
 // o servidor; o cadastro envia a versão do painel.

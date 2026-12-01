@@ -7,6 +7,7 @@ import {
   alvo,
   canal,
   convite,
+  discordStatus,
   eventoDeHeartbeat,
   heartbeat,
   incidente,
@@ -73,6 +74,7 @@ const heartbeats = [
 const respostas: Record<string, unknown> = {
   'POST /auth/refresh': { access_token: 'token-de-teste', expires_in: 900 },
   'GET /me': me({ created_at: agora }),
+  'GET /me/discord': discordStatus(),
   'GET /targets/summary': {
     items: [
       { ...item('a1', 'API', 'up'), tags: ['prod', 'api'] }, { ...item('a2', 'Site', 'degraded'), tags: ['prod'] },
