@@ -156,6 +156,31 @@ func TestNotificacaoNoProjetoCertoPassa(t *testing.T) {
 	})
 }
 
+// Na C+1, ambos os projetos lidos pela guarda são NULL quando a RLS esconde
+// o recurso e o canal. Sem a recusa explícita do recurso invisível, NULL IS
+// DISTINCT FROM NULL é falso e o INSERT chega à RLS, que aborta com 42501.
+// Sabotagem: retirar IF recurso_projeto IS NULL do corpo final da guarda.
+func TestNotificacaoDeRecursoInvisivelEDescartada(t *testing.T) {
+	pool := testdb.New(t)
+	a, x := novoUsuario(t, pool), novoUsuario(t, pool)
+	projetoA, projetoX := testdb.ProjetoPadrao(t, a), testdb.ProjetoPadrao(t, x)
+	incidente := novoIncidente(t, pool, alvoEmProjeto(t, a, &projetoA))
+	canal := canalEmProjeto(t, a, &projetoA)
+	ctx := context.Background()
+
+	err := emEscopoDeProjeto(t, pool, x, projetoX, func(tx pgx.Tx) error {
+		return db.New(tx).EnqueueNotification(ctx, db.EnqueueNotificationParams{
+			ID: novoID(), IncidentID: incidente, ChannelID: canal, Event: "opened", Now: agora,
+		})
+	})
+	if err != nil {
+		t.Fatalf("recurso invisível: %v (a guarda deve descartar sem abortar)", err)
+	}
+	if n := contarNotificacoes(t); n != 0 {
+		t.Errorf("notifications = %d, queria 0 (incidente e canal de A, escopo de X)", n)
+	}
+}
+
 // Fallback legado (sai no PR 7, com o NOT NULL), o mesmo de
 // ListDeliverableChannelsForIncident: recurso ou canal sem project_id casa
 // por user_id.
