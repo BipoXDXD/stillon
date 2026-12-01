@@ -3,6 +3,7 @@ import type {
   Alvo,
   Canal,
   Convite,
+  DiscordStatus,
   EventoDeHeartbeat,
   Heartbeat,
   Incidente,
@@ -195,5 +196,12 @@ export function convite(p: Partial<z.input<typeof Convite>> = {}): z.input<typeo
     created_at: '2026-09-20T10:00:00Z',
     expires_at: '2026-09-27T10:00:00Z',
     ...p,
+  }
+}
+
+export function discordStatus(p: Partial<z.input<typeof DiscordStatus>> = {}): z.input<typeof DiscordStatus> {
+  return {
+    enabled: true, state: 'unlinked', display_name: '', last_result: '',
+    confirmed_at: null, retry_at: null, invite_url: 'https://discord.gg/stillon', ...p,
   }
 }

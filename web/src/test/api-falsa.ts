@@ -19,7 +19,7 @@ import type {
 import { Agendamento, Papel } from '@/lib/api/schemas'
 import { pode, podeConvidarComo, type PapelConhecido, type Permissao } from '@/lib/permissoes'
 import versaoDosTermos from '@/features/legal/versao.json'
-import { SITE_KEY_DO_TURNSTILE, TOKEN_DO_TURNSTILE } from './fixtures'
+import { discordStatus, SITE_KEY_DO_TURNSTILE, TOKEN_DO_TURNSTILE } from './fixtures'
 
 // Uma API falsa, com estado, para o MSW. Ela imita as GUARDAS do servidor, e
 // não só as respostas felizes; sem isso, os testes de cliente passariam
@@ -275,6 +275,9 @@ export function criarApiFalsa() {
     seq: 0,
     acessos: new Map<string, string>(),
     atrasoRefresh: 0,
+    discord: discordStatus(),
+    discordAuthorizationURL: 'https://discord.com/oauth2/authorize?client_id=teste&state=teste',
+    esperaDiscordStart: null as Promise<void> | null,
     totpLigado: false,
     totpPendente: false,
     // Troca de autenticador em andamento: o segredo pendente do rotate
@@ -1161,6 +1164,21 @@ export function criarApiFalsa() {
       },
       false,
     ),
+    rota('get', '/me/discord', () => HttpResponse.json(st.discord)),
+    rota('post', '/me/discord/authorize', async () => {
+      if (!st.emailConfirmado) return erro(403, 'email_not_verified')
+      if (st.discord.state !== 'unlinked') return erro(409, 'discord_already_linked')
+      await st.esperaDiscordStart
+      return HttpResponse.json({ authorization_url: st.discordAuthorizationURL, expires_at: '2026-11-28T13:00:00Z' })
+    }),
+    rota('post', '/me/discord/check', () => {
+      st.discord = { ...st.discord, state: 'role_pending' }
+      return HttpResponse.json(st.discord, { status: 202 })
+    }),
+    rota('delete', '/me/discord', () => {
+      st.discord = { ...st.discord, state: 'removal_pending' }
+      return HttpResponse.json(st.discord, { status: 202 })
+    }),
     rota('get', '/me', () =>
       HttpResponse.json({
         id: USUARIO,
