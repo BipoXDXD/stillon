@@ -13,6 +13,18 @@ import { servidor } from './setup'
 
 type Pilha = typeof import('../../e2e/pilha')
 
+// Só a consulta ao index embutido aponta para a fixture desta rodada.
+// O restante do filesystem continua real, sem tocar no dist do workspace.
+const painelDaFixture = vi.hoisted(() => ({ real: '', arquivo: '' }))
+vi.mock('node:fs', async (importarOriginal) => {
+  const fs = await importarOriginal<typeof import('node:fs')>()
+  return {
+    ...fs,
+    existsSync: (arquivo: Parameters<typeof fs.existsSync>[0]) =>
+      fs.existsSync(arquivo === painelDaFixture.real ? painelDaFixture.arquivo : arquivo),
+  }
+})
+
 const sleepReal = execFileSync('sh', ['-c', 'command -v sleep'], { encoding: 'utf8' }).trim()
 
 let tmp: string
@@ -26,6 +38,8 @@ beforeEach(async () => {
   vi.stubEnv('PATH', `${path.join(tmp, 'bin')}:${process.env.PATH}`)
   vi.resetModules()
   pilha = await import('../../e2e/pilha')
+  painelDaFixture.real = path.join(pilha.RAIZ, 'internal/webui/dist/index.html')
+  painelDaFixture.arquivo = path.join(tmp, 'painel-index.html')
 })
 
 afterEach(() => {
@@ -172,7 +186,8 @@ const NOMES_DISCORD = [
   'DISCORD_ALLOW_INSECURE_LOOPBACK', 'STILLON_E2E_DISCORD_ORIGEM',
 ]
 
-function prepararSubida() {
+function prepararSubida(painelDisponivel = true) {
+  if (painelDisponivel) writeFileSync(painelDaFixture.arquivo, '<!doctype html><title>Painel fictício</title>')
   servidor.use(http.all(/^http:\/\/127\.0\.0\.1:\d+\//, () => passthrough()))
   dockerFalso('case "$1" in run) echo c-de-teste;; port) echo 127.0.0.1:5432;; esac')
   const executavel = path.join(tmp, 'servidor')
@@ -196,10 +211,17 @@ describe('a configuração Discord é exclusiva da pilha própria D3', () => {
   afterEach(() => pilha.derrubar())
 
   it('compila com a tag e entrega as oito variáveis fictícias ao binário', async () => {
-    prepararSubida()
+    prepararSubida(false)
     vi.stubEnv('E2E_DISCORD', '1')
     vi.stubEnv('E2E_DISCORD_FALSO_URL', 'http://127.0.0.1:32123')
 
+    // A fixture começa como um checkout limpo. A guarda real deve recusar
+    // antes de qualquer compilação/container, mesmo com o dist local pronto.
+    const resultado = await pilha.subir().then(() => 'subiu sem painel', (e: unknown) => String(e))
+    expect({ resultado, executouGo: existsSync(path.join(tmp, 'go.log')), executouDocker: existsSync(path.join(tmp, 'docker.log')) })
+      .toEqual({ resultado: expect.stringMatching(/rode "npm run build" antes/), executouGo: false, executouDocker: false })
+
+    writeFileSync(painelDaFixture.arquivo, '<!doctype html><title>Painel fictício</title>')
     await pilha.subir()
 
     const args = readFileSync(path.join(tmp, 'go.log'), 'utf8').trim().split('\n')
