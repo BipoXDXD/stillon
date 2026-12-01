@@ -168,6 +168,15 @@ func t4ConferirPreparo(t *testing.T, admin *pgxpool.Pool) {
 	}
 }
 
+// Colhe o catálogo real que o Down da C+1 deverá restaurar. Esta entrada
+// para na C e não depende de a migration final já existir.
+func TestContractCapturaDownNaC(t *testing.T) {
+	preparo := versaoDaMigration(t, t4SufixoPreparo)
+	_, admin, _ := bancoNaVersao(t, preparo)
+	t4ConferirPreparo(t, admin)
+	t.Logf("versao_c=%d catalogo_down_na_c=%s", preparo, t4CatalogoNaC(t, admin))
+}
+
 // O ciclo atravessa as duas migrations, sem refazer tokens usados fora do
 // banco, mover recursos entre projetos ou perder linhas.
 // Sabotagem: rehash de ping_token_hash no Up da C+1.
@@ -240,11 +249,14 @@ func t4CatalogoNaC(t *testing.T, admin *pgxpool.Pool) string {
 	var catalogo string
 	if err := admin.QueryRow(context.Background(), `SELECT jsonb_build_object(
 		'guarda', pg_get_functiondef('guardar_notificacao_no_projeto'::regproc),
+		'acl_guarda', (SELECT proacl::text FROM pg_proc WHERE oid = 'guardar_notificacao_no_projeto'::regproc),
+		'comentario_guarda', obj_description('guardar_notificacao_no_projeto'::regproc, 'pg_proc'),
 		'cota', pg_get_functiondef('cota_canais_do_titular(uuid)'::regprocedure),
 		'acl_cota', (SELECT proacl::text FROM pg_proc WHERE oid = 'cota_canais_do_titular(uuid)'::regprocedure),
+		'comentario_cota', obj_description('cota_canais_do_titular(uuid)'::regprocedure, 'pg_proc'),
 		'politica', (SELECT jsonb_build_object('comando', polcmd, 'permissiva', polpermissive,
 			'papeis', polroles::text, 'using', pg_get_expr(polqual, polrelid),
-			'check', pg_get_expr(polwithcheck, polrelid)) FROM pg_policy
+			'check', pg_get_expr(polwithcheck, polrelid), 'comentario', obj_description(oid, 'pg_policy')) FROM pg_policy
 			WHERE polrelid = 'notif_channels'::regclass AND polname = 'notif_channels_cota_select'),
 		'comentarios', (SELECT jsonb_object_agg(attrelid::regclass::text, col_description(attrelid, attnum))
 			FROM pg_attribute WHERE attrelid IN ('targets'::regclass, 'heartbeats'::regclass,

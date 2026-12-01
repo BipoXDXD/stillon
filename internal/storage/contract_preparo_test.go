@@ -16,6 +16,19 @@ import (
 
 const t3SufixoContractPreparo = "contract_preparar_projeto_obrigatorio"
 
+// A pré-condição precisa poder rodar antes de existir a C. Na base atual,
+// vinculacao_discord é a última migration aplicada (C−1), sem lookup da C.
+func TestContractPreflightNaMigrationAtual(t *testing.T) {
+	versao := versaoDaMigration(t, "vinculacao_discord")
+	pool, _, _ := bancoNaVersao(t, versao)
+	if atual := versaoDoBanco(t, pool); atual != versao {
+		t.Fatalf("pré-condição na versão %d, queria %d", atual, versao)
+	}
+	t.Logf("pré-condição na migration atual %d, antes de criar a C", versao)
+	t3ExigirRLSForcada(t, pool)
+	t3ExigirPapelDonoDosRecursos(t, pool)
+}
+
 // Apagar o legado ou contar sob FORCE RLS não prepara o contract: perde a
 // linha ou deixa a migration passar sem enxergá-la. As duas sabotagens
 // precisam falhar, pelo DSN do dono das tabelas, sem efeito parcial.
@@ -24,16 +37,7 @@ func TestContractRecusaLinhaSemProjeto(t *testing.T) {
 	versao := versaoDaMigration(t, t3SufixoContractPreparo)
 	pool, admin, dsn := bancoNaVersao(t, versao-1)
 	t3ExigirRLSForcada(t, pool)
-	var papelCorreto bool
-	if err := pool.QueryRow(ctx, `
-		SELECT NOT r.rolsuper AND NOT r.rolbypassrls AND c.relowner = r.oid
-		  FROM pg_roles r, pg_class c
-		 WHERE r.rolname = current_user AND c.oid = 'public.targets'::regclass`).Scan(&papelCorreto); err != nil {
-		t.Fatal(err)
-	}
-	if !papelCorreto {
-		t.Fatal("a migration precisa rodar como dono de targets, sem superusuário nem BYPASSRLS")
-	}
+	t3ExigirPapelDonoDosRecursos(t, pool)
 	dono, alvo := novoUsuario(t, pool), novoID()
 	if n := contar(t, admin, `SELECT count(*) FROM projects WHERE titular_id = $1`, dono); n != 0 {
 		t.Fatalf("o usuário novo tem %d projetos; a preparação exige nenhum", n)
@@ -157,6 +161,27 @@ func t3ExigirRLSForcada(t *testing.T, pool *pgxpool.Pool) {
 		if !ligada || !forcada {
 			t.Fatalf("%s: RLS ligada=%v forçada=%v; queria ambas true", tabela, ligada, forcada)
 		}
+		t.Logf("%s: RLS ligada=%v forçada=%v", tabela, ligada, forcada)
+	}
+}
+
+func t3ExigirPapelDonoDosRecursos(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	for _, tabela := range tabelasDeRecurso {
+		var papel, dono string
+		var super, bypass bool
+		if err := pool.QueryRow(context.Background(), `
+			SELECT r.rolname, r.rolsuper, r.rolbypassrls, pg_get_userbyid(c.relowner)
+			  FROM pg_roles r, pg_class c
+			 WHERE r.rolname = current_user
+			   AND c.relnamespace = 'public'::regnamespace AND c.relname = $1`, tabela).
+			Scan(&papel, &super, &bypass, &dono); err != nil {
+			t.Fatal(err)
+		}
+		if super || bypass || dono != papel {
+			t.Fatalf("%s: papel=%s super=%v BYPASSRLS=%v dono=%s; queria dono sem privilégios que atravessem RLS", tabela, papel, super, bypass, dono)
+		}
+		t.Logf("%s: papel=%s super=%v BYPASSRLS=%v dono=%s", tabela, papel, super, bypass, dono)
 	}
 }
 
@@ -190,7 +215,9 @@ func t3DefinicoesDoPreenchimento(t *testing.T, pool *pgxpool.Pool) map[string]st
 	ctx := context.Background()
 	definicoes := map[string]string{}
 	var funcao string
-	if err := pool.QueryRow(ctx, `SELECT pg_get_functiondef('public.preencher_project_id_padrao()'::regprocedure)`).Scan(&funcao); err != nil {
+	// O Down recria a função com outro OID. O parâmetro resolve o nome a
+	// cada chamada, sem reutilizar o OID de uma literal preparada antes da C.
+	if err := pool.QueryRow(ctx, `SELECT pg_get_functiondef(($1::text)::regprocedure)`, "public.preencher_project_id_padrao()").Scan(&funcao); err != nil {
 		t.Fatal(err)
 	}
 	definicoes["preencher_project_id_padrao"] = funcao
