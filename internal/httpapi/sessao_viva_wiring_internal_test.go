@@ -27,7 +27,7 @@ func TestLiveSessionGuardMissingAccountServiceFailsClosed(t *testing.T) {
 	handler := middleware.Authn(chave, clock.NewFake(agora))(h.exigirSessaoViva(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("wiring sem serviço de conta autorizou o handler")
 	})))
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/targets", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/0190a0b0-0000-7000-8000-000000000001/targets", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	func() {

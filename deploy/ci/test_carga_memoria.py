@@ -22,6 +22,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 CARGA = ROOT / "deploy/ci/memoria/carga.py"
 ALVOS = 3
+PROJETO = "e99c82e9-d55f-4eb2-bb17-d2ce8739b161"
 CONSTANTES_CURTAS = {"ALVOS": ALVOS, "ESPERA_INICIAL_S": 0, "DURACAO_S": 0.3,
                      "PAUSA_DA_API_S": 0.01, "PAUSA_ENTRE_RAJADAS_S": 0.05}
 
@@ -73,12 +74,18 @@ class AppFalso(http.server.BaseHTTPRequestHandler):
                 self.responder(200, json.dumps({"access_token": "t"}).encode())
             else:
                 self.responder(401)
-        elif self.path == "/api/v1/targets":
+        elif self.path == f"/api/v1/projects/{PROJETO}/targets":
             self.responder(self.server.status_cadastro)
         else:
             self.responder(404)
 
     def do_GET(self):
+        if self.path == "/api/v1/projects":
+            self.responder(200, json.dumps({"items": self.server.projetos}).encode())
+            return
+        if self.path != f"/api/v1/projects/{PROJETO}/targets/summary":
+            self.responder(404)
+            return
         if self.server.cair_no_resumo:
             # O app some: derruba a conexão sem resposta e para de aceitar novas.
             self.close_connection = True
@@ -97,6 +104,11 @@ class ServidorFalso(http.server.ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), AppFalso)
         self.status_cadastro = 201
         self.status_resumo = 200
+        self.projetos = [{"id": PROJETO, "name": "Projeto padrão", "is_default": True,
+                          "role": "owner", "created_at": "2026-11-28T00:00:00Z",
+                          "pending_titular": False, "limits": {"projects": 1,
+                          "members_per_project": 1, "targets": 100, "heartbeats": 100,
+                          "channels_per_project": 5, "min_interval_sec": 30}}]
         self.cair_no_resumo = False
         self._desligado = threading.Event()
 
@@ -150,6 +162,23 @@ class Carga(unittest.TestCase):
     def test_processo_feliz_sai_zero(self):
         resultado = self.rodar_processo()
         self.assertEqual(resultado.returncode, 0, resultado.stderr)
+
+    def test_processo_usa_o_padrao_mesmo_depois_de_outro_projeto(self):
+        self.servidor.projetos.insert(0, {"id": "9633cd1b-a6d5-4310-9552-0228a91f7d99",
+                                        "name": "Outro projeto", "is_default": False,
+                                        "role": "owner", "created_at": "2026-11-27T00:00:00Z",
+                                        "pending_titular": False, "limits": {"projects": 1,
+                                        "members_per_project": 1, "targets": 100, "heartbeats": 100,
+                                        "channels_per_project": 5, "min_interval_sec": 30}})
+        resultado = self.rodar_processo()
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+
+    def test_processo_sem_projeto_padrao_falha(self):
+        self.servidor.projetos[0]["is_default"] = False
+        resultado = self.rodar_processo()
+        self.assertEqual(resultado.returncode, 1, resultado.stderr)
+        self.assertIn("sem projeto padrão", resultado.stderr)
+        self.assertFalse(self.arquivo.exists())
 
     def test_processo_com_cadastro_sem_201_sai_um(self):
         self.servidor.status_cadastro = 400

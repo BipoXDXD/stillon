@@ -109,6 +109,14 @@ if [ -z "$token" ] || [ -z "$refresh" ]; then
     exit 1
 fi
 
+# O usuário acabou de nascer e só tem o Projeto padrão: há um único id.
+projeto=$(wget -q -O - --header "Authorization: Bearer $token" "http://$API/api/v1/projects" |
+    sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+if [ -z "$projeto" ]; then
+    echo "seed: o usuário de demonstração está sem projeto" >&2
+    exit 1
+fi
+
 n=0
 for url in https://example.com/ ${DEMO_TARGETS_EXTRA:-}; do
     # O nome é o host da URL: https://www.exemplo.org/x → www.exemplo.org.
@@ -116,7 +124,7 @@ for url in https://example.com/ ${DEMO_TARGETS_EXTRA:-}; do
     nome=${nome%%/*}
     corpo="{\"name\":\"$nome\",\"url\":\"$url\",\"method\":\"GET\",\"interval_sec\":60,\"timeout_ms\":10000,\"expected_status\":200}"
     if ! postar --header "Authorization: Bearer $token" --post-data "$corpo" \
-        "http://$API/api/v1/targets" >/dev/null; then
+        "http://$API/api/v1/projects/$projeto/targets" >/dev/null; then
         echo "seed: falhou ao cadastrar o alvo $url" >&2
         exit 1
     fi

@@ -15,7 +15,7 @@ import (
 func TestUnknownAPIRouteAndMethodAnswerWithTheEnvelope(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
-	alvo := "/api/v1/targets/" + uuid.NewString()
+	alvo := rotaNoPadrao(t, a.userID, "/targets/") + uuid.NewString()
 
 	cases := []struct {
 		nome            string
@@ -27,7 +27,7 @@ func TestUnknownAPIRouteAndMethodAnswerWithTheEnvelope(t *testing.T) {
 		{"versão inexistente", http.MethodGet, "/api/v2/targets", http.StatusNotFound, "not_found", ""},
 		{"rota inexistente com mutação", http.MethodPost, "/api/v1/nao-existe", http.StatusNotFound, "not_found", ""},
 		{"método não registrado", http.MethodPut, alvo, http.StatusMethodNotAllowed, "method_not_allowed", "PATCH"},
-		{"método não registrado numa coleção", http.MethodDelete, "/api/v1/targets", http.StatusMethodNotAllowed, "method_not_allowed", "POST"},
+		{"método não registrado numa coleção", http.MethodDelete, rotaNoPadrao(t, a.userID, "/targets"), http.StatusMethodNotAllowed, "method_not_allowed", "POST"},
 	}
 	for _, c := range cases {
 		t.Run(c.nome, func(t *testing.T) {

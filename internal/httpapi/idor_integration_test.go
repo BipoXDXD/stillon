@@ -80,17 +80,18 @@ func conferirSemDadosDoDono(t *testing.T, onde, corpo string, dados []string) {
 func TestAnotherUsersTargetIsIndistinguishableFromMissing(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
-	alvo, _ := incidentesDe(t, a, dono, 0)
+	alvo, _ := incidentesDe(t, a, a.userID, dono, 0)
+	idDoIntruso := outroUsuario(t, a)
 	conferirIDOR(t, a, cenarioIDOR{
-		dono: dono, intruso: tokenDe(t, a, outroUsuario(t, a)),
+		dono: dono, intruso: tokenDe(t, a, idDoIntruso),
 		rotas: []rotaAlheia{
-			{metodo: http.MethodGet, molde: "/api/v1/targets/%s", id: alvo},
-			{metodo: http.MethodPatch, molde: "/api/v1/targets/%s", id: alvo, corpo: map[string]any{"name": "roubado"}},
-			{metodo: http.MethodGet, molde: "/api/v1/targets/%s/checks", id: alvo},
-			{metodo: http.MethodDelete, molde: "/api/v1/targets/%s", id: alvo},
+			{metodo: http.MethodGet, molde: rotaNoPadrao(t, idDoIntruso, "/targets/%s"), id: alvo},
+			{metodo: http.MethodPatch, molde: rotaNoPadrao(t, idDoIntruso, "/targets/%s"), id: alvo, corpo: map[string]any{"name": "roubado"}},
+			{metodo: http.MethodGet, molde: rotaNoPadrao(t, idDoIntruso, "/targets/%s/checks"), id: alvo},
+			{metodo: http.MethodDelete, molde: rotaNoPadrao(t, idDoIntruso, "/targets/%s"), id: alvo},
 		},
-		leituras:        []string{"/api/v1/targets/" + alvo, "/api/v1/targets"},
-		listasDoIntruso: []string{"/api/v1/targets", "/api/v1/targets/summary"},
+		leituras:        []string{rotaNoPadrao(t, a.userID, "/targets/") + alvo, rotaNoPadrao(t, a.userID, "/targets")},
+		listasDoIntruso: []string{rotaNoPadrao(t, idDoIntruso, "/targets"), rotaNoPadrao(t, idDoIntruso, "/targets/summary")},
 		dadosDoDono:     []string{alvo},
 	})
 }
@@ -99,15 +100,16 @@ func TestAnotherUsersChannelIsIndistinguishableFromMissing(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
 	canal := criarCanalDiscord(t, a, dono)
+	idDoIntruso := outroUsuario(t, a)
 	conferirIDOR(t, a, cenarioIDOR{
-		dono: dono, intruso: tokenDe(t, a, outroUsuario(t, a)),
+		dono: dono, intruso: tokenDe(t, a, idDoIntruso),
 		rotas: []rotaAlheia{
-			{metodo: http.MethodPatch, molde: "/api/v1/channels/%s", id: canal, corpo: map[string]any{"enabled": false}},
-			{metodo: http.MethodPost, molde: "/api/v1/channels/%s/verify/resend", id: canal},
-			{metodo: http.MethodDelete, molde: "/api/v1/channels/%s", id: canal},
+			{metodo: http.MethodPatch, molde: rotaNoPadrao(t, idDoIntruso, "/channels/%s"), id: canal, corpo: map[string]any{"enabled": false}},
+			{metodo: http.MethodPost, molde: rotaNoPadrao(t, idDoIntruso, "/channels/%s/verify/resend"), id: canal},
+			{metodo: http.MethodDelete, molde: rotaNoPadrao(t, idDoIntruso, "/channels/%s"), id: canal},
 		},
-		leituras:        []string{"/api/v1/channels"},
-		listasDoIntruso: []string{"/api/v1/channels"},
+		leituras:        []string{rotaNoPadrao(t, a.userID, "/channels")},
+		listasDoIntruso: []string{rotaNoPadrao(t, idDoIntruso, "/channels")},
 		dadosDoDono:     []string{canal, "webhook …6789"},
 	})
 }
@@ -115,14 +117,15 @@ func TestAnotherUsersChannelIsIndistinguishableFromMissing(t *testing.T) {
 func TestAnotherUsersIncidentIsIndistinguishableFromMissing(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
-	alvo, incidentes := incidentesDe(t, a, dono, 1)
+	alvo, incidentes := incidentesDe(t, a, a.userID, dono, 1)
+	idDoIntruso := outroUsuario(t, a)
 	conferirIDOR(t, a, cenarioIDOR{
-		dono: dono, intruso: tokenDe(t, a, outroUsuario(t, a)),
+		dono: dono, intruso: tokenDe(t, a, idDoIntruso),
 		rotas: []rotaAlheia{
-			{metodo: http.MethodPost, molde: "/api/v1/incidents/%s/ack", id: incidentes[0]},
+			{metodo: http.MethodPost, molde: rotaNoPadrao(t, idDoIntruso, "/incidents/%s/ack"), id: incidentes[0]},
 		},
-		leituras:        []string{"/api/v1/incidents"},
-		listasDoIntruso: []string{"/api/v1/incidents", "/api/v1/incidents?target_id=" + alvo},
+		leituras:        []string{rotaNoPadrao(t, a.userID, "/incidents")},
+		listasDoIntruso: []string{rotaNoPadrao(t, idDoIntruso, "/incidents"), rotaNoPadrao(t, idDoIntruso, "/incidents?target_id=") + alvo},
 		dadosDoDono:     []string{alvo, incidentes[0]},
 	})
 }
@@ -130,8 +133,8 @@ func TestAnotherUsersIncidentIsIndistinguishableFromMissing(t *testing.T) {
 func TestAnotherUsersStatusPageIsIndistinguishableFromMissing(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
-	alvo, _ := incidentesDe(t, a, dono, 0)
-	status, corpo := lerCru(t, a, http.MethodPost, "/api/v1/status-pages", dono, map[string]any{
+	alvo, _ := incidentesDe(t, a, a.userID, dono, 0)
+	status, corpo := lerCru(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/status-pages"), dono, map[string]any{
 		"slug": "pagina-do-dono", "title": "Titulo-do-dono", "published": true,
 		"items": []map[string]string{{"target_id": alvo, "display_name": "Vitrine-do-dono"}},
 	})
@@ -144,12 +147,13 @@ func TestAnotherUsersStatusPageIsIndistinguishableFromMissing(t *testing.T) {
 	if err := json.Unmarshal([]byte(corpo), &pagina); err != nil {
 		t.Fatal(err)
 	}
+	idDoIntruso := outroUsuario(t, a)
 	conferirIDOR(t, a, cenarioIDOR{
-		dono: dono, intruso: tokenDe(t, a, outroUsuario(t, a)),
+		dono: dono, intruso: tokenDe(t, a, idDoIntruso),
 		rotas: []rotaAlheia{
-			{metodo: http.MethodPatch, molde: "/api/v1/status-pages/%s", id: pagina.ID, corpo: map[string]any{"title": "roubado"}},
+			{metodo: http.MethodPatch, molde: rotaNoPadrao(t, idDoIntruso, "/status-pages/%s"), id: pagina.ID, corpo: map[string]any{"title": "roubado"}},
 		},
-		leituras:    []string{"/api/v1/status-pages"},
+		leituras:    []string{rotaNoPadrao(t, a.userID, "/status-pages")},
 		dadosDoDono: []string{alvo, pagina.ID, "pagina-do-dono", "Titulo-do-dono", "Vitrine-do-dono"},
 	})
 }
@@ -159,11 +163,12 @@ func TestAnotherUsersStatusPageIsIndistinguishableFromMissing(t *testing.T) {
 // erro. Sem isso, a página pública vazaria o estado do alvo alheio.
 func TestStatusPageRefusesAnotherUsersTargetLikeAMissingOne(t *testing.T) {
 	a := newAPI(t)
-	alvoDoDono, _ := incidentesDe(t, a, tokenDe(t, a, a.userID), 0)
-	intruso := tokenDe(t, a, outroUsuario(t, a))
+	alvoDoDono, _ := incidentesDe(t, a, a.userID, tokenDe(t, a, a.userID), 0)
+	idDoIntruso := outroUsuario(t, a)
+	intruso := tokenDe(t, a, idDoIntruso)
 
 	criar := func(alvo string) (int, string) {
-		return lerCru(t, a, http.MethodPost, "/api/v1/status-pages", intruso, map[string]any{
+		return lerCru(t, a, http.MethodPost, rotaNoPadrao(t, idDoIntruso, "/status-pages"), intruso, map[string]any{
 			"slug": "pagina-do-intruso", "title": "T", "published": true,
 			"items": []map[string]string{{"target_id": alvo, "display_name": "x"}},
 		})

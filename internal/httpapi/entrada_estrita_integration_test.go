@@ -79,18 +79,18 @@ func TestBodyWithTrailingDataIsRejected(t *testing.T) {
 		valido + ` lixo`,
 		valido + `[]`,
 	} {
-		status, resposta := enviarCru(t, a, http.MethodPost, "/api/v1/targets", tok, corpo)
+		status, resposta := enviarCru(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, corpo)
 		if status != http.StatusBadRequest || codigoDoEnvelope(t, resposta) != "validation_failed" {
 			t.Errorf("corpo %q deu %d %s, queria 400 validation_failed", corpo, status, resposta)
 		}
 	}
-	status, lista := enviarCru(t, a, http.MethodGet, "/api/v1/targets", tok, "")
+	status, lista := enviarCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets"), tok, "")
 	if status != http.StatusOK || !strings.Contains(lista, `"items":[]`) {
 		t.Errorf("a lista depois das recusas deu %d %s, queria vazia", status, lista)
 	}
 
 	// Espaço em branco depois do objeto continua valendo (o \n do curl).
-	if status, resposta := enviarCru(t, a, http.MethodPost, "/api/v1/targets", tok, valido+"\n"); status != http.StatusCreated {
+	if status, resposta := enviarCru(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, valido+"\n"); status != http.StatusCreated {
 		t.Errorf("corpo com \\n no fim deu %d %s, queria 201", status, resposta)
 	}
 }

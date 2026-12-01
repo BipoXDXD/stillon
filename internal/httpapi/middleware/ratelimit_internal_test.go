@@ -70,7 +70,7 @@ func TestRateLimitUserRefusesRequestsWithoutUser(t *testing.T) {
 		func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/targets", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/projects/0190a0b0-0000-7000-8000-000000000001/targets", nil))
 	if rec.Code != http.StatusUnauthorized {
 		t.Errorf("sem usuário no contexto deu %d, queria 401", rec.Code)
 	}
@@ -84,7 +84,7 @@ func TestSweepKeepsABucketUntilItCouldHaveRefilled(t *testing.T) {
 	clk := clock.NewFake(instanteBase)
 	h := rateLimit(t.Context(), clk, rate.Every(6*time.Minute), 5, porUsuario, 1000)(http.HandlerFunc(proximo))
 
-	r := httptest.NewRequest(http.MethodPost, "/api/v1/channels", nil)
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/projects/0190a0b0-0000-7000-8000-000000000001/channels", nil)
 	r = r.WithContext(context.WithValue(r.Context(), userKey{}, uuid.New()))
 	pedir := func() int {
 		rec := httptest.NewRecorder()

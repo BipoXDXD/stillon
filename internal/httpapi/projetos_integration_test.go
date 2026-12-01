@@ -242,9 +242,9 @@ func rotasGemeas(t *testing.T) (leituras, escritas []string) {
 func prepararDono(t *testing.T, a *api, dono string) recursosDoDono {
 	t.Helper()
 	r := recursosDoDono{projeto: testdb.ProjetoPadrao(t, a.userID).String(), titular: a.userID.String()}
-	alvo, incidentes := incidentesDe(t, a, dono, 1)
+	alvo, incidentes := incidentesDe(t, a, a.userID, dono, 1)
 	r.alvo, r.incidente = alvo, incidentes[0]
-	r.hb, _ = criarHB(t, a, dono, corpoDePeriodo)
+	r.hb, _ = criarHB(t, a, a.userID, dono, corpoDePeriodo)
 	incidenteDoHB := uuid.Must(uuid.NewV7())
 	ctx := context.Background()
 	if err := storage.InProberTx(ctx, a.pool, func(q *db.Queries) error {
@@ -256,7 +256,7 @@ func prepararDono(t *testing.T, a *api, dono string) recursosDoDono {
 	}
 	r.incidenteDoHB = incidenteDoHB.String()
 	r.canal = criarCanalDiscord(t, a, dono)
-	status, corpo := lerCru(t, a, http.MethodPost, "/api/v1/status-pages", dono, map[string]any{
+	status, corpo := lerCru(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/status-pages"), dono, map[string]any{
 		"slug": "pagina-do-dono", "title": "Titulo-do-dono", "published": true,
 		"items": []map[string]string{{"target_id": alvo, "display_name": "Vitrine-do-dono"}},
 	})

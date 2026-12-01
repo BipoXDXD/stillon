@@ -13,7 +13,7 @@ import (
 func TestSuspendedTitularPublicPageIsNotFound(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
-	resp := chamar(t, a, http.MethodPost, "/api/v1/status-pages", tok, map[string]any{
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/status-pages"), tok, map[string]any{
 		"slug": "suspensa", "title": "Status", "published": true,
 	})
 	resp.Body.Close()

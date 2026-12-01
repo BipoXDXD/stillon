@@ -18,10 +18,11 @@ func naReplica(t *testing.T, a *api) *api {
 }
 
 type rotaPorUsuario struct {
-	nome    string
-	caminho string
-	corpo   func(i int) any
-	rajada  int
+	nome      string
+	caminho   string
+	corpo     func(i int) any
+	rajada    int
+	noProjeto bool
 	// antes prepara a conta (ex.: tira a confirmação do e-mail).
 	antes func(t *testing.T, a *api)
 }
@@ -42,7 +43,7 @@ var rotasComBaldeNoBanco = []rotaPorUsuario{
 		corpo: func(i int) any { return map[string]string{"name": fmt.Sprintf("Projeto %d", i)} },
 	},
 	{
-		nome: "envio de verificação de canal", caminho: "/api/v1/channels", rajada: 5,
+		nome: "envio de verificação de canal", caminho: "/channels", rajada: 5, noProjeto: true,
 		corpo: func(int) any { return map[string]string{"kind": "discord", "url": webhookDeTeste} },
 	},
 }
@@ -60,16 +61,20 @@ func TestResendBucketIsShared(t *testing.T) {
 			if r.antes != nil {
 				r.antes(t, a)
 			}
+			caminho := r.caminho
+			if r.noProjeto {
+				caminho = rotaNoPadrao(t, a.userID, caminho)
+			}
 			token := tokenDe(t, a, a.userID)
 			replicas := []*api{naReplica(t, a), naReplica(t, a)}
 
 			for i := range r.rajada {
-				status, corpo := lerCru(t, replicas[i%2], http.MethodPost, r.caminho, token, r.corpo(i))
+				status, corpo := lerCru(t, replicas[i%2], http.MethodPost, caminho, token, r.corpo(i))
 				if status == http.StatusTooManyRequests {
 					t.Fatalf("pedido %d da rajada na réplica %d: 429 %s", i+1, i%2, corpo)
 				}
 			}
-			status, corpo := lerCru(t, replicas[r.rajada%2], http.MethodPost, r.caminho, token, r.corpo(r.rajada))
+			status, corpo := lerCru(t, replicas[r.rajada%2], http.MethodPost, caminho, token, r.corpo(r.rajada))
 			exigirErro(t, "além da rajada somada", respostaCrua{status: status, corpo: corpo},
 				http.StatusTooManyRequests, apierr.CodeRateLimited)
 		})

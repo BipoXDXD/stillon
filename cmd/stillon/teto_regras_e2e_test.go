@@ -54,7 +54,7 @@ func TestAPIRoleAppliesTheConfiguredContentRulesPerHost(t *testing.T) {
 
 	criar := func(n int) (int, string) {
 		corpo := fmt.Sprintf(`{"name":"alvo %d","url":"https://example.com/%d","content_rule":{"mode":"contains","value":"ok"}}`, n, n)
-		req, err := http.NewRequest(http.MethodPost, "http://"+addr+"/api/v1/targets", strings.NewReader(corpo))
+		req, err := http.NewRequest(http.MethodPost, "http://"+addr+"/api/v1/projects/"+testdb.ProjetoPadrao(t, dono).String()+"/targets", strings.NewReader(corpo))
 		if err != nil {
 			t.Fatal(err)
 		}

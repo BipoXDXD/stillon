@@ -455,7 +455,7 @@ func TestPingLogRecordsWithoutMovingTheDeadline(t *testing.T) {
 		t.Errorf("o /log moveu o prazo: %s, antes %s", depois, antes)
 	}
 	dono := tokenDe(t, a, a.userID)
-	_, corpo = lerCru(t, a, http.MethodGet, "/api/v1/heartbeats/"+id.String()+"/events", dono, nil)
+	_, corpo = lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/heartbeats/")+id.String()+"/events", dono, nil)
 	ev := decodificar(t, corpo)["items"].([]any)
 	if len(ev) != 1 || ev[0].(map[string]any)["kind"] != "log" {
 		t.Errorf("eventos: %s", corpo)

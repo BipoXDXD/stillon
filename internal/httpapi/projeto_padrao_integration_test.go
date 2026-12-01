@@ -35,7 +35,7 @@ func TestLegacyRouteEnsuresDefaultProject(t *testing.T) {
 		t.Fatalf("antes da primeira chamada: %d projetos padrão e %d vínculos de owner, queria nenhum", p, d)
 	}
 	for i := 1; i <= 2; i++ {
-		resp := chamar(t, a, http.MethodGet, "/api/v1/targets", token, nil)
+		resp := chamar(t, a, http.MethodGet, "/api/v1/targets", token, nil) // rota antiga até o 7.3
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("chamada %d: GET /api/v1/targets deu %d, queria 200", i, resp.StatusCode)
