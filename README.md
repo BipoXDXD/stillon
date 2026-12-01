@@ -266,6 +266,11 @@ make e2e           # APAGA o banco do compose, sobe com --build, confere e roda 
   rodam em série. O fluxo principal espera ~21 s antes de começar, para os limitadores de
   requisição (login e por usuário) encherem de novo depois das specs anteriores, e a limpeza do
   fim, que roda com os baldes gastos, repete com recuo (até ~30 s) quando leva um 429.
+  A preparação em [`checar-compose.sh`](deploy/ci/checar-compose.sh) espera `GET /readyz` responder
+  200 pela porta pública depois de cada uma das três subidas, antes dos logins correspondentes,
+  dentro do teto de 90 s contado desde o início de cada `up`. Essa garantia é do script.
+  As sondagens dispensam sessão, mas usam o limitador compartilhado por IP; entre sondagens
+  malsucedidas, o intervalo é de 1 s, limitado pelo tempo restante.
 - O **backup** de produção tem workflow próprio que restaura o dump num banco descartável e o
   confere; ele roda todo dia, ligado em 2026-10-14 com `BACKUP_ENABLED=1`. Os artifacts são
   públicos (o repositório é público), mas cifrados com `age`: a decisão está no

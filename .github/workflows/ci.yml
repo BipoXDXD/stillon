@@ -145,6 +145,7 @@ jobs:
         run: |
           python3 -m unittest discover -s deploy/ci -p test_docker_build.py -v
           python3 -m unittest discover -s deploy/ci -p test_ensaiar_piso_env.py -v
+          python3 -m unittest discover -s deploy/ci -p test_checar_compose_prontidao.py -v
           # O go test -json vai para um arquivo, e o sem-pulados reprova teste
           # pulado (o que não roda no CI sai por configuração, nunca por
           # t.Skip) e mostra a saída de cada teste que falhou.
