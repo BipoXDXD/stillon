@@ -20,20 +20,26 @@ import (
 // rotas registradas que respondem sem access token. Rota nova entra aqui só
 // de propósito, com o porquê.
 var rotasPublicas = map[string]string{
-	"POST /api/v1/auth/login":        "é onde a sessão nasce",
-	"POST /api/v1/auth/refresh":      "a credencial é o cookie de refresh, não o access token",
-	"POST /api/v1/auth/logout":       "encerra pelo cookie de refresh; sem ele, não há o que encerrar",
-	"POST /api/v1/auth/totp/verify":  "a credencial é o desafio do login, antes de haver sessão",
-	"GET /healthz":                   "liveness do orquestrador",
-	"GET /readyz":                    "readiness do orquestrador",
-	"GET /verify/{token}":            "a credencial é o token no caminho, aberto pelo e-mail",
-	"POST /verify/{token}":           "a credencial é o token no caminho, aberto pelo e-mail",
-	"GET /p/{slug}":                  "a página de status é pública por definição",
-	"POST /ping/{token}":             "a credencial é o token no caminho, enviado por uma tarefa agendada",
-	"POST /ping/{token}/start":       "a credencial é o token no caminho, enviado por uma tarefa agendada",
-	"POST /ping/{token}/fail":        "a credencial é o token no caminho, enviado por uma tarefa agendada",
-	"POST /ping/{token}/log":         "a credencial é o token no caminho, enviado por uma tarefa agendada",
-	"POST /ping/{token}/{exit_code}": "a credencial é o token no caminho, enviado por uma tarefa agendada",
+	"POST /api/v1/auth/login":            "é onde a sessão nasce",
+	"POST /api/v1/auth/refresh":          "a credencial é o cookie de refresh, não o access token",
+	"POST /api/v1/auth/logout":           "encerra pelo cookie de refresh; sem ele, não há o que encerrar",
+	"POST /api/v1/auth/totp/verify":      "a credencial é o desafio do login, antes de haver sessão",
+	"POST /api/v1/auth/signup":           "é onde a conta nasce",
+	"POST /api/v1/auth/email/confirm":    "a credencial é o token do e-mail",
+	"POST /api/v1/auth/password/forgot":  "pedido anônimo protegido por Turnstile e limite por IP",
+	"POST /api/v1/auth/password/reset":   "a credencial é o token do e-mail",
+	"GET /api/v1/auth/signup-config":     "configuração pública do formulário",
+	"GET /healthz":                       "liveness do orquestrador",
+	"GET /readyz":                        "readiness do orquestrador",
+	"GET /verify/{token}":                "a credencial é o token no caminho, aberto pelo e-mail",
+	"POST /verify/{token}":               "a credencial é o token no caminho, aberto pelo e-mail",
+	"GET /p/{slug}":                      "a página de status é pública por definição",
+	"POST /ping/{token}":                 "a credencial é o token no caminho, enviado por uma tarefa agendada",
+	"POST /ping/{token}/start":           "a credencial é o token no caminho, enviado por uma tarefa agendada",
+	"POST /ping/{token}/fail":            "a credencial é o token no caminho, enviado por uma tarefa agendada",
+	"POST /ping/{token}/log":             "a credencial é o token no caminho, enviado por uma tarefa agendada",
+	"POST /ping/{token}/{exit_code}":     "a credencial é o token no caminho, enviado por uma tarefa agendada",
+	"GET /api/v1/oauth/discord/callback": "a credencial é a prova dupla de state e cookie",
 }
 
 // montagens são os registros sem método da raiz de Routes: cada um entrega o
@@ -176,7 +182,10 @@ func rotasRegistradas(t *testing.T) []string {
 	if len(rotas) < 30 {
 		t.Fatalf("achei só %d rotas nos fontes; o parser deixou de enxergar os registros", len(rotas))
 	}
-	return rotas
+	// A exportação aparece duas vezes: no mux da API e na raiz, que a desvia
+	// para a cadeia com o prazo dela. É uma rota só.
+	slices.Sort(rotas)
+	return slices.Compact(rotas)
 }
 
 // padraoDeRegistro diz se n é uma chamada .Handle ou .HandleFunc e devolve o

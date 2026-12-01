@@ -12,18 +12,17 @@ import (
 // 00039): o domínio recusa antes de o banco recusar.
 const MaxProjectNameRunes = 100
 
-// Teto de projetos de que uma conta pode ser titular: o operador tem folga
-// para administrar; os demais, uma cota pequena.
-const (
-	MaxProjectsPerTitular  = 3
-	MaxProjectsForOperator = 100
-)
-
 var (
 	ErrProjectNameRequired = errors.New("nome do projeto obrigatório")
 	ErrProjectNameTooLong  = errors.New("nome do projeto longo demais")
 	ErrProjectNameInvalid  = errors.New("nome do projeto com caractere invisível ou de controle")
 	ErrProjectLimit        = errors.New("limite de projetos atingido")
+	// ErrDefaultProjectProtected: o Projeto padrão não é excluído enquanto
+	// existirem as rotas antigas, que dependem dele.
+	ErrDefaultProjectProtected = errors.New("o Projeto padrão não pode ser excluído")
+	// ErrConfirmationMismatch: o nome confirmado na exclusão não é o nome
+	// gravado do projeto (caixa e acentos contam).
+	ErrConfirmationMismatch = errors.New("o nome confirmado não é o do projeto")
 )
 
 // ParseProjectName apara o espaço das pontas e devolve o nome normalizado, ou
@@ -40,12 +39,4 @@ func ParseProjectName(s string) (string, error) {
 		return "", ErrProjectNameInvalid
 	}
 	return name, nil
-}
-
-// ProjectLimit diz quantos projetos a conta pode ter como titular.
-func ProjectLimit(isOperator bool) int {
-	if isOperator {
-		return MaxProjectsForOperator
-	}
-	return MaxProjectsPerTitular
 }

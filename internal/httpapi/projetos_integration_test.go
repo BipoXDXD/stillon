@@ -25,6 +25,63 @@ type projetoJSON struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// limitesJSON é o campo limits de um item de GET /api/v1/projects.
+type limitesJSON struct {
+	Projects           int   `json:"projects"`
+	MembersPerProject  int   `json:"members_per_project"`
+	Targets            int64 `json:"targets"`
+	Heartbeats         int64 `json:"heartbeats"`
+	ChannelsPerProject int64 `json:"channels_per_project"`
+	MinIntervalSec     int32 `json:"min_interval_sec"`
+}
+
+// U (grátis) é owner do padrão dele e membro do padrão de O (operador): cada
+// item traz os limites do TITULAR daquele projeto, nunca os de quem pede.
+func TestProjectListCarriesTitularLimits(t *testing.T) {
+	a := newAPI(t)
+	u := tokenDe(t, a, a.userID)
+	padraoDeU := testdb.ProjetoPadrao(t, a.userID)
+	o := outroUsuario(t, a)
+	testdb.Operador(t, o)
+	padraoDeO := testdb.ProjetoPadrao(t, o)
+	testdb.Membro(t, padraoDeO, a.userID, "member")
+
+	status, corpo := lerCru(t, a, http.MethodGet, "/api/v1/projects", u, nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET /api/v1/projects deu %d, queria 200: %s", status, corpo)
+	}
+	var lista struct {
+		Items []struct {
+			ID     string       `json:"id"`
+			Limits *limitesJSON `json:"limits"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(corpo), &lista); err != nil {
+		t.Fatal(err)
+	}
+	queria := map[string]limitesJSON{
+		padraoDeU.String(): {Projects: 3, MembersPerProject: 3, Targets: 20, Heartbeats: 20, ChannelsPerProject: 5, MinIntervalSec: 300},
+		padraoDeO.String(): {Projects: 100, MembersPerProject: 100, Targets: 100, Heartbeats: 100, ChannelsPerProject: 10, MinIntervalSec: 30},
+	}
+	if len(lista.Items) != len(queria) {
+		t.Fatalf("a lista trouxe %d projetos, queria %d: %s", len(lista.Items), len(queria), corpo)
+	}
+	for _, item := range lista.Items {
+		q, ok := queria[item.ID]
+		if !ok {
+			t.Errorf("projeto inesperado %s na lista", item.ID)
+			continue
+		}
+		if item.Limits == nil {
+			t.Errorf("o projeto %s veio sem limits: %s", item.ID, corpo)
+			continue
+		}
+		if *item.Limits != q {
+			t.Errorf("limits do projeto %s = %+v, queria %+v", item.ID, *item.Limits, q)
+		}
+	}
+}
+
 // U é owner do Projeto padrão e viewer de B (de outro titular): a lista traz
 // os dois, o padrão primeiro, cada um com o papel de U. O projeto de V, de que
 // U não é membro, não aparece.
@@ -49,7 +106,7 @@ func TestListProjectsReturnsOwnProjectsWithRole(t *testing.T) {
 	crus, _ := envelope["items"].([]any)
 	for i, item := range crus {
 		m, _ := item.(map[string]any)
-		if chaves := chavesDe(m); !slices.Equal(chaves, []string{"created_at", "id", "is_default", "name", "role"}) {
+		if chaves := chavesDe(m); !slices.Equal(chaves, []string{"created_at", "id", "is_default", "limits", "name", "pending_titular", "role"}) {
 			t.Errorf("o item %d tem as chaves %v", i, chaves)
 		}
 	}
@@ -84,8 +141,9 @@ func TestListProjectsReturnsOwnProjectsWithRole(t *testing.T) {
 // recursos de verdade no Projeto padrão do dono: o caminho chega até o
 // serviço, e não para num id que não existe.
 type recursosDoDono struct {
-	projeto                                           string
+	projeto, titular                                  string
 	alvo, incidente, hb, incidenteDoHB, canal, pagina string
+	convite                                           string
 }
 
 // dados são o que a resposta a outro usuário não pode trazer.
@@ -95,7 +153,8 @@ func (r recursosDoDono) dados() []string {
 }
 
 // caminho preenche o molde de uma gêmea: {projectID} com projeto, {id} com o
-// recurso do primeiro segmento depois dele, e a consulta que a rota exige.
+// recurso do primeiro segmento depois dele, {userID} com o titular, e a
+// consulta que a rota exige.
 // Curinga desconhecido falha alto: rota nova precisa ensinar este teste.
 func (r recursosDoDono) caminho(t *testing.T, rota, projeto string) string {
 	t.Helper()
@@ -106,7 +165,10 @@ func (r recursosDoDono) caminho(t *testing.T, rota, projeto string) string {
 		"targets": r.alvo, "incidents": r.incidente, "heartbeats": r.hb,
 		"channels": r.canal, "status-pages": r.pagina,
 	}
-	trocas := map[string]string{"{projectID}": projeto, "{id}": ids[recurso], "{incident_id}": r.incidenteDoHB}
+	trocas := map[string]string{
+		"{projectID}": projeto, "{id}": ids[recurso], "{incident_id}": r.incidenteDoHB, "{userID}": r.titular,
+		"{invitationID}": r.convite,
+	}
 	caminho := curinga.ReplaceAllStringFunc(molde, func(c string) string {
 		valor := trocas[c]
 		if valor == "" {
@@ -144,6 +206,13 @@ var corpoDaGemea = map[string]any{
 	"POST /api/v1/projects/{projectID}/channels/{id}/verify/resend":                 nil,
 	"POST /api/v1/projects/{projectID}/status-pages":                                map[string]any{"slug": "pagina-nova", "title": "Nova"},
 	"PATCH /api/v1/projects/{projectID}/status-pages/{id}":                          map[string]any{"title": "alterado"},
+	"PATCH /api/v1/projects/{projectID}/members/{userID}":                           map[string]any{"role": "viewer"},
+	"DELETE /api/v1/projects/{projectID}/members/{userID}":                          nil,
+	"POST /api/v1/projects/{projectID}/invitations":                                 map[string]any{"email": "convidado@exemplo.com", "role": "viewer"},
+	"DELETE /api/v1/projects/{projectID}/invitations/{invitationID}":                nil,
+	"POST /api/v1/projects/{projectID}/titular-transfer":                            map[string]any{"user_id": "01900000-0000-7000-8000-000000000999"},
+	"POST /api/v1/projects/{projectID}/titular-transfer/accept":                     nil,
+	"DELETE /api/v1/projects/{projectID}/titular-transfer":                          nil,
 }
 
 // rotasGemeas separa, das rotas registradas, as gêmeas de leitura e as de
@@ -172,10 +241,10 @@ func rotasGemeas(t *testing.T) (leituras, escritas []string) {
 // e status page.
 func prepararDono(t *testing.T, a *api, dono string) recursosDoDono {
 	t.Helper()
-	r := recursosDoDono{projeto: testdb.ProjetoPadrao(t, a.userID).String()}
-	alvo, incidentes := incidentesDe(t, a, dono, 1)
+	r := recursosDoDono{projeto: testdb.ProjetoPadrao(t, a.userID).String(), titular: a.userID.String()}
+	alvo, incidentes := incidentesDe(t, a, a.userID, dono, 1)
 	r.alvo, r.incidente = alvo, incidentes[0]
-	r.hb, _ = criarHB(t, a, dono, corpoDePeriodo)
+	r.hb, _ = criarHB(t, a, a.userID, dono, corpoDePeriodo)
 	incidenteDoHB := uuid.Must(uuid.NewV7())
 	ctx := context.Background()
 	if err := storage.InProberTx(ctx, a.pool, func(q *db.Queries) error {
@@ -187,7 +256,7 @@ func prepararDono(t *testing.T, a *api, dono string) recursosDoDono {
 	}
 	r.incidenteDoHB = incidenteDoHB.String()
 	r.canal = criarCanalDiscord(t, a, dono)
-	status, corpo := lerCru(t, a, http.MethodPost, "/api/v1/status-pages", dono, map[string]any{
+	status, corpo := lerCru(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/status-pages"), dono, map[string]any{
 		"slug": "pagina-do-dono", "title": "Titulo-do-dono", "published": true,
 		"items": []map[string]string{{"target_id": alvo, "display_name": "Vitrine-do-dono"}},
 	})
@@ -195,6 +264,11 @@ func prepararDono(t *testing.T, a *api, dono string) recursosDoDono {
 		t.Fatalf("criar a status page do dono deu %d: %s", status, corpo)
 	}
 	r.pagina, _ = decodificar(t, corpo)["id"].(string)
+	testdb.Convite(t, uuid.MustParse(r.projeto), "convite-do-dono@exemplo.com", "member")
+	if err := testdb.Admin(t).QueryRow(ctx,
+		`SELECT id::text FROM project_invitations WHERE project_id = $1`, r.projeto).Scan(&r.convite); err != nil {
+		t.Fatal(err)
+	}
 	return r
 }
 
@@ -275,8 +349,9 @@ func TestNilProjectIDIsIndistinguishableFromMissing(t *testing.T) {
 
 // O viewer do projeto do dono lê, mas não escreve: toda gêmea de leitura,
 // de coleção ou por {id}, dá 200 com o mesmo corpo que o dono lê (a política
-// é por projeto, não por quem criou a linha); toda gêmea de escrita dá 403
-// forbidden, e nada do dono muda.
+// é por projeto, não por quem criou a linha), menos as leituras de gestão
+// (os convites), que dão 403; toda gêmea de escrita dá 403 forbidden, e nada
+// do dono muda.
 func TestViewerGetsForbiddenOnEveryMutatingProjectRoute(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
@@ -292,6 +367,12 @@ func TestViewerGetsForbiddenOnEveryMutatingProjectRoute(t *testing.T) {
 		esperarVagaNoLimite(a)
 		caminho := r.caminho(t, rota, r.projeto)
 		status, corpo := lerCru(t, a, http.MethodGet, caminho, viewer, nil)
+		if leituraDeGestao(rota) {
+			if codigo, _ := erroDe(t, corpo); status != http.StatusForbidden || codigo != "forbidden" {
+				t.Errorf("%s do viewer deu %d, queria 403 forbidden: %s", rota, status, corpo)
+			}
+			continue
+		}
 		if status != http.StatusOK {
 			t.Errorf("%s do viewer deu %d, queria 200: %s", rota, status, corpo)
 			continue

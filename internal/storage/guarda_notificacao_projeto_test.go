@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BipoXDXD/stillon/internal/storage"
@@ -199,6 +200,61 @@ func TestNotificacaoLegadaSemProjetoPassaPeloCriador(t *testing.T) {
 				t.Errorf("notifications = %d, queria %d", n, c.quer)
 			}
 		})
+	}
+}
+
+// R1 do plano do PR 7, resolvido na 00055: o recurso cujo criador excluiu a
+// conta continua avisando. "Recurso escondido" passou a ser "nenhum alvo ou
+// heartbeat casou", e não user_id NULL.
+func TestNotificacaoComCriadorApagadoPassa(t *testing.T) {
+	pool := testdb.New(t)
+	a, b := novoUsuario(t, pool), novoUsuario(t, pool)
+	p := testdb.NovoProjeto(t, a, "Equipe")
+	testdb.Membro(t, p, b, "member")
+	incidente := novoIncidente(t, pool, alvoEmProjeto(t, b, &p))
+	canal := canalEmProjeto(t, b, &p)
+	testdb.ApagarUsuario(t, b)
+
+	enfileirarComoSondador(t, pool, incidente, canal)
+
+	if n := contarNotificacoes(t); n != 1 {
+		t.Errorf("notifications = %d, queria 1 (alvo e canal do projeto, criador apagado)", n)
+	}
+}
+
+// No ramo legado (algum project_id NULL), recurso sem criador descarta: NULL
+// IS DISTINCT FROM NULL é falso e entregaria o aviso em qualquer canal sem
+// criador.
+func TestNotificacaoLegadaSemProjetoESemCriadorDescarta(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	alvo, canal := novoID(), novoID()
+	// app.project_id ligado: o gatilho da 00040 não tenta preencher o projeto.
+	err := pgx.BeginFunc(ctx, testdb.Admin(t), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.project_id', $1, true)`, novoID().String()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO targets (id, user_id, project_id, name, url, method, interval_sec, timeout_ms,
+			                     expected_status, enabled, next_run_at, created_at)
+			VALUES ($1, NULL, NULL, 'alvo', 'https://exemplo.com', 'GET', 60, 5000, 200, true, $2, $2)`,
+			alvo, agora); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO notif_channels (id, user_id, project_id, kind, config_enc, verified_at, enabled, created_at)
+			VALUES ($1, NULL, NULL, 'discord', '\x01', $2, true, $2)`, canal, agora)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("gravar alvo e canal sem projeto e sem criador: %v", err)
+	}
+	incidente := novoIncidente(t, pool, alvo)
+
+	enfileirarComoSondador(t, pool, incidente, canal)
+
+	if n := contarNotificacoes(t); n != 0 {
+		t.Errorf("notifications = %d, queria 0 (sem projeto e sem criador não casa)", n)
 	}
 }
 

@@ -15,9 +15,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/BipoXDXD/stillon/internal/account"
 	"github.com/BipoXDXD/stillon/internal/auth"
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/storage/testdb"
+	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
 // senhaMarcada é distinta o bastante para ser procurada na saída: ela nunca
@@ -145,26 +147,49 @@ func TestUserPasswordLineHandling(t *testing.T) {
 	}
 }
 
-// Usuário único (spec §2.1): com qualquer usuário no banco, create sai com 3
-// e não muda nada — nem cria outro, nem mexe na senha do existente.
-func TestUserCreateRefusesWhenAUserExists(t *testing.T) {
+// E-mail já cadastrado (também com outra caixa): create sai com 3 e não muda
+// nada, nem cria outro, nem mexe na senha do existente. O seed do compose
+// conta com esse 3 para ser idempotente.
+func TestUserCreateRefusesWhenEmailExists(t *testing.T) {
 	pool := testdb.New(t)
 	dsn := testdb.DSN(t)
 	if r := rodarUser(t, dsn, senhaMarcada, "create", "--email", "dono@exemplo.com"); r.codigo != saidaOK {
 		t.Fatalf("primeiro create: código %d; %s", r.codigo, r.stderr)
 	}
 
-	for _, email := range []string{"dono@exemplo.com", "outra@exemplo.com"} {
+	for _, email := range []string{"dono@exemplo.com", "Dono@Exemplo.com"} {
 		r := rodarUser(t, dsn, "uma-senha-nova-bem-longa", "create", "--email", email)
 		if r.codigo != saidaJaExiste {
 			t.Errorf("%s: código %d, queria 3", email, r.codigo)
 		}
+		if !strings.Contains(r.stderr, "já existe uma conta com esse e-mail") {
+			t.Errorf("%s: stderr %q não diz que o e-mail já tem conta", email, r.stderr)
+		}
+	}
+	// A conferência vem antes da senha: com o stdin vazio, sai 3, e não o 2
+	// de "senha muito curta".
+	if r := rodarUser(t, dsn, "", "create", "--email", "dono@exemplo.com"); r.codigo != saidaJaExiste {
+		t.Errorf("stdin vazio: código %d, queria 3 antes de ler a senha; %s", r.codigo, r.stderr)
 	}
 	if n := usuarios(t, pool); n != 1 {
 		t.Errorf("%d usuários depois das recusas, queria 1", n)
 	}
 	if !senhaGravadaConfere(t, pool, "dono@exemplo.com", senhaMarcada) {
 		t.Error("a recusa trocou a senha do usuário existente")
+	}
+}
+
+// Sem a trava de usuário único: outro e-mail cria outra conta.
+func TestUserCreateAcceptsSecondEmail(t *testing.T) {
+	pool := testdb.New(t)
+	dsn := testdb.DSN(t)
+	for _, email := range []string{"dono@exemplo.com", "outra@exemplo.com"} {
+		if r := rodarUser(t, dsn, senhaMarcada, "create", "--email", email); r.codigo != saidaOK {
+			t.Fatalf("%s: código %d, queria 0; %s", email, r.codigo, r.stderr)
+		}
+	}
+	if n := usuarios(t, pool); n != 2 {
+		t.Errorf("%d usuários, queria 2", n)
 	}
 }
 
@@ -613,6 +638,259 @@ func TestUserPipeWithATerminalOnStderrExplainsTheWait(t *testing.T) {
 		}
 		if got := strings.Contains(r.stderr, "lendo a senha do stdin"); got != c.avisar {
 			t.Errorf("avisarPipe = %v, mas o aviso apareceu = %v; stderr: %q", c.avisar, got, r.stderr)
+		}
+	}
+}
+
+// contaComum insere, por fora do CLI, uma conta que não é operadora (o create
+// do CLI só cria operador).
+func contaComum(t *testing.T, pool *pgxpool.Pool, email string) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO users (id, email, password_hash) VALUES ($1, $2, 'x')`, id, email); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func suspensa(t *testing.T, pool *pgxpool.Pool, email string) bool {
+	t.Helper()
+	var s bool
+	if err := pool.QueryRow(context.Background(),
+		`SELECT suspended_at IS NOT NULL FROM users WHERE email = $1`, email).Scan(&s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// leitorProibido falha o teste se alguém o ler.
+type leitorProibido struct{ t *testing.T }
+
+func (l leitorProibido) Read([]byte) (int, error) {
+	l.t.Error("o subcomando leu o stdin")
+	return 0, io.EOF
+}
+
+// stdinProibido é uma entrada cujas duas formas (pipe e terminal) falham o
+// teste se lidas: prova que o subcomando não lê senha.
+func stdinProibido(t *testing.T) entradaDaSenha {
+	return entradaDaSenha{
+		pipe: leitorProibido{t},
+		lerSemEco: func() ([]byte, error) {
+			t.Error("o subcomando leu a senha do terminal")
+			return nil, io.EOF
+		},
+	}
+}
+
+// suspend: conta comum suspende e conta as sessões; de novo, nada muda nem
+// audita; e-mail sem conta é 4; operador é 2 e não muda nada. Nenhum caso lê
+// o stdin.
+func TestUserSuspendCLI(t *testing.T) {
+	pool := testdb.New(t)
+	dsn := testdb.DSN(t)
+	if r := rodarUser(t, dsn, senhaMarcada, "create", "--email", "dono@exemplo.com"); r.codigo != saidaOK {
+		t.Fatalf("create: código %d; %s", r.codigo, r.stderr)
+	}
+	comum := contaComum(t, pool, "abuso@exemplo.com")
+	agora := time.Now()
+	testdb.FamiliaSintetica(t, comum, agora, agora.Add(time.Hour), []byte("token-1"), []byte("ip"))
+	testdb.FamiliaSintetica(t, comum, agora, agora.Add(time.Hour), []byte("token-2"), []byte("ip"))
+
+	casos := []struct {
+		nome           string
+		args           []string
+		codigo         int
+		stdout, stderr string
+	}{
+		{"conta comum", []string{"suspend", "--email", "abuso@exemplo.com"}, saidaOK,
+			"conta suspensa; 2 sessões encerradas\n", ""},
+		{"já suspensa", []string{"suspend", "--email", "abuso@exemplo.com"}, saidaOK,
+			"a conta já estava suspensa; nada mudou\n", ""},
+		{"sem conta", []string{"suspend", "--email", "ninguem@exemplo.com"}, saidaNaoCadastrado,
+			"", "stillon user: nenhum usuário com o e-mail ninguem@exemplo.com; nada foi alterado\n"},
+		{"operador", []string{"suspend", "--email", "dono@exemplo.com"}, saidaUso,
+			"", "stillon user: a conta do operador não pode ser suspensa; nada foi alterado\n"},
+		{"argumento sobrando", []string{"suspend", "--email", "abuso@exemplo.com", "x"}, saidaUso,
+			"", `stillon user: argumento inesperado: "x"` + "\n"},
+	}
+	for _, c := range casos {
+		t.Run(c.nome, func(t *testing.T) {
+			r := rodarUserCom(t, dsn, stdinProibido(t), nil, c.args...)
+			if r.codigo != c.codigo || r.stdout != c.stdout || r.stderr != c.stderr {
+				t.Errorf("código %d, stdout %q, stderr %q; queria %d, %q e %q",
+					r.codigo, r.stdout, r.stderr, c.codigo, c.stdout, c.stderr)
+			}
+		})
+	}
+	// Uma sessão viva numa conta já suspensa (plantada por fora) é encerrada
+	// mesmo assim, e a saída diz isso em vez de "nada mudou".
+	testdb.FamiliaSintetica(t, comum, agora, agora.Add(time.Hour), []byte("token-3"), []byte("ip"))
+	r := rodarUserCom(t, dsn, stdinProibido(t), nil, "suspend", "--email", "abuso@exemplo.com")
+	if quer := "a conta já estava suspensa; 1 sessão encerrada\n"; r.codigo != saidaOK || r.stdout != quer {
+		t.Errorf("suspend de conta suspensa com sessão viva: código %d, stdout %q; queria 0 e %q", r.codigo, r.stdout, quer)
+	}
+	if !suspensa(t, pool, "abuso@exemplo.com") {
+		t.Error("a conta comum não ficou suspensa")
+	}
+	if suspensa(t, pool, "dono@exemplo.com") {
+		t.Error("o operador ficou suspenso")
+	}
+	if n := auditorias(t, pool, "user.suspended"); n != 1 {
+		t.Errorf("%d auditorias user.suspended, queria 1 (a repetição e a recusa do operador não auditam)", n)
+	}
+}
+
+// unsuspend: conta suspensa volta; conta ativa (de novo, ou o operador) não
+// muda nem audita; e-mail sem conta é 4. Nenhum caso lê o stdin.
+func TestUserUnsuspendCLI(t *testing.T) {
+	pool := testdb.New(t)
+	dsn := testdb.DSN(t)
+	comum := contaComum(t, pool, "abuso@exemplo.com")
+	testdb.Suspender(t, comum)
+	testdb.Operador(t, contaComum(t, pool, "dono@exemplo.com"))
+
+	casos := []struct {
+		nome           string
+		args           []string
+		codigo         int
+		stdout, stderr string
+	}{
+		{"conta suspensa", []string{"unsuspend", "--email", "abuso@exemplo.com"}, saidaOK,
+			"conta reativada; as sessões encerradas não voltam: o dono entra de novo\n", ""},
+		{"não suspensa", []string{"unsuspend", "--email", "abuso@exemplo.com"}, saidaOK,
+			"a conta não estava suspensa; nada mudou\n", ""},
+		{"operador", []string{"unsuspend", "--email", "dono@exemplo.com"}, saidaOK,
+			"a conta não estava suspensa; nada mudou\n", ""},
+		{"sem conta", []string{"unsuspend", "--email", "ninguem@exemplo.com"}, saidaNaoCadastrado,
+			"", "stillon user: nenhum usuário com o e-mail ninguem@exemplo.com; nada foi alterado\n"},
+		{"argumento sobrando", []string{"unsuspend", "--email", "abuso@exemplo.com", "x"}, saidaUso,
+			"", `stillon user: argumento inesperado: "x"` + "\n"},
+	}
+	for _, c := range casos {
+		t.Run(c.nome, func(t *testing.T) {
+			r := rodarUserCom(t, dsn, stdinProibido(t), nil, c.args...)
+			if r.codigo != c.codigo || r.stdout != c.stdout || r.stderr != c.stderr {
+				t.Errorf("código %d, stdout %q, stderr %q; queria %d, %q e %q",
+					r.codigo, r.stdout, r.stderr, c.codigo, c.stdout, c.stderr)
+			}
+		})
+	}
+	if suspensa(t, pool, "abuso@exemplo.com") {
+		t.Error("a conta continua suspensa")
+	}
+	if n := auditorias(t, pool, "user.unsuspended"); n != 1 {
+		t.Errorf("%d auditorias user.unsuspended, queria 1 (conta ativa não audita)", n)
+	}
+}
+
+// usage: o cenário do plano (conta grátis acima do teto de alvos, a Loja
+// acima de canais e de membros com os convites) sai exatamente assim; no
+// limite exato (o padrão com 5/5 canais e 1 membro mais 2 convites) não há
+// ACIMA. E-mail sem conta é 4.
+// Nenhum caso lê o stdin.
+func TestUserUsageCLI(t *testing.T) {
+	pool := testdb.New(t)
+	dsn := testdb.DSN(t)
+	u := contaComum(t, pool, "x@y")
+	padrao := testdb.ProjetoPadrao(t, u)
+	loja := testdb.NovoProjeto(t, u, "Loja")
+	testdb.Recursos(t, u, padrao, 15, 2, 5)
+	testdb.Recursos(t, u, loja, 6, 1, 6)
+	testdb.Membro(t, padrao, contaComum(t, pool, "m1@exemplo.com"), "member")
+	testdb.Membro(t, loja, contaComum(t, pool, "m2@exemplo.com"), "member")
+	testdb.Membro(t, loja, contaComum(t, pool, "m3@exemplo.com"), "viewer")
+	testdb.Convite(t, loja, "c1@exemplo.com", "member")
+	testdb.Convite(t, loja, "c2@exemplo.com", "viewer")
+	testdb.Convite(t, padrao, "c3@exemplo.com", "member")
+	testdb.Convite(t, padrao, "c4@exemplo.com", "viewer")
+	ano, mes, dia := time.Now().UTC().Date()
+	hoje := time.Date(ano, mes, dia, 0, 0, 0, 0, time.UTC)
+	admin := testdb.Admin(t)
+	if _, err := admin.Exec(context.Background(),
+		`INSERT INTO account_email_daily (day, sent) VALUES ($1, 17)`, hoje); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(context.Background(),
+		`INSERT INTO account_email_daily_by_user (user_id, day, sent) VALUES ($1, $2, 4)`, u, hoje); err != nil {
+		t.Fatal(err)
+	}
+
+	casos := []struct {
+		nome           string
+		args           []string
+		codigo         int
+		stdout, stderr string
+	}{
+		{"conta acima", []string{"usage", "--email", "x@y"}, saidaOK,
+			"conta: x@y (grátis, ativa)\n" +
+				"projetos: 2/3\n" +
+				"alvos: 21/20 ACIMA\n" +
+				"heartbeats: 3/20\n" +
+				"e-mails de conta hoje: 4/10 (global 17/50)\n" +
+				`projeto "Projeto padrão" (padrão): 15 alvos, 2 heartbeats, 5/5 canais, 1/3 membros (+2 convites)` + "\n" +
+				`projeto "Loja": 6 alvos, 1 heartbeat, 6/5 canais ACIMA, 2/3 membros (+2 convites) ACIMA` + "\n", ""},
+		{"sem conta", []string{"usage", "--email", "ninguem@exemplo.com"}, saidaNaoCadastrado,
+			"", "stillon user: nenhum usuário com o e-mail ninguem@exemplo.com; nada foi alterado\n"},
+		{"argumento sobrando", []string{"usage", "--email", "x@y", "x"}, saidaUso,
+			"", `stillon user: argumento inesperado: "x"` + "\n"},
+	}
+	for _, c := range casos {
+		t.Run(c.nome, func(t *testing.T) {
+			r := rodarUserCom(t, dsn, stdinProibido(t), nil, c.args...)
+			if r.codigo != c.codigo || r.stdout != c.stdout || r.stderr != c.stderr {
+				t.Errorf("código %d, stdout %q, stderr %q; queria %d, %q e %q",
+					r.codigo, r.stdout, r.stderr, c.codigo, c.stdout, c.stderr)
+			}
+		})
+	}
+}
+
+// A primeira linha diz o plano e a suspensão, com o instante em UTC.
+func TestUserUsageCLIFirstLine(t *testing.T) {
+	pool := testdb.New(t)
+	dsn := testdb.DSN(t)
+	o := contaComum(t, pool, "operador@exemplo.com")
+	testdb.Operador(t, o)
+	testdb.ProjetoPadrao(t, o)
+	s := contaComum(t, pool, "suspensa@exemplo.com")
+	testdb.ProjetoPadrao(t, s)
+	em := time.Date(2026, 11, 28, 11, 3, 0, 0, time.FixedZone("BRT", -3*3600))
+	if _, err := testdb.Admin(t).Exec(context.Background(),
+		`UPDATE users SET suspended_at = $2 WHERE id = $1`, s, em); err != nil {
+		t.Fatal(err)
+	}
+
+	for email, quer := range map[string]string{
+		"operador@exemplo.com": "conta: operador@exemplo.com (operador, ativa)\n",
+		"suspensa@exemplo.com": "conta: suspensa@exemplo.com (grátis, suspensa desde 2026-11-28 14:03 UTC)\n",
+	} {
+		r := rodarUserCom(t, dsn, stdinProibido(t), nil, "usage", "--email", email)
+		if primeira, _, _ := strings.Cut(r.stdout, "\n"); r.codigo != saidaOK || primeira+"\n" != quer {
+			t.Errorf("usage de %s: código %d, stdout %q; queria 0 e a primeira linha %q", email, r.codigo, r.stdout, quer)
+		}
+	}
+}
+
+// Um de cada sai no singular: alvo, heartbeat e convite.
+func TestFormatarUsoSingular(t *testing.T) {
+	uso := account.Uso{
+		Email:    "x@y",
+		Limites:  tenancy.LimitesDe(false),
+		Projetos: []account.UsoDoProjeto{{Nome: "Um", Alvos: 1, Heartbeats: 1, Canais: 1, Convites: 1}},
+	}
+	quer := `projeto "Um": 1 alvo, 1 heartbeat, 1/5 canais, 0/3 membros (+1 convite)` + "\n"
+	if saida := formatarUso(uso); !strings.HasSuffix(saida, quer) {
+		t.Errorf("formatarUso deu %q; queria terminar em %q", saida, quer)
+	}
+}
+
+// O uso lista os subcomandos novos.
+func TestUserSubcommandsListedInUsage(t *testing.T) {
+	for _, sub := range []string{"stillon user suspend --email", "stillon user unsuspend --email", "stillon user usage --email"} {
+		if !strings.Contains(usoUser, sub) {
+			t.Errorf("usoUser não cita %q", sub)
 		}
 	}
 }

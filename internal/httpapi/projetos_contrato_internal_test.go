@@ -3,10 +3,12 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -20,8 +22,8 @@ import (
 // channels_contrato_internal_test.go: o JSON real, de toProjectResponse e
 // apierr.WriteJSON, tem de continuar igual a testdata/contrato-projetos.json.
 // Mudou o DTO de propósito? Regrave com STILLON_REGRAVAR_CONTRATO=1. O painel
-// ainda não lê este arquivo: o teste dele que o consome chega no 2b.4 (Task
-// 28), e só a partir daí regravar pede rodar também o vitest do painel.
+// lê este arquivo (schemas-contrato.test.ts): regravar pede rodar também o
+// vitest do painel.
 const arquivoDoContratoProjetos = "contrato-projetos.json"
 
 func TestProjectResponseKeepsThePanelContract(t *testing.T) {
@@ -38,7 +40,7 @@ func TestProjectResponseKeepsThePanelContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(gerado, gravado) {
-		t.Errorf("a resposta de projeto mudou; se foi de propósito, regrave com %s=1, confira o git diff de %s (o vitest do painel passa a ler o arquivo no 2b.4)",
+		t.Errorf("a resposta de projeto mudou; se foi de propósito, regrave com %s=1, confira o git diff de %s e rode o vitest do painel",
 			regravarContrato, caminho)
 	}
 }
@@ -66,6 +68,34 @@ func respostaRealDeProjeto(t *testing.T, p tenancy.ProjectSummary) json.RawMessa
 	return bytes.TrimSpace(rec.Body.Bytes())
 }
 
+// O item tem exatamente as chaves que o painel lê, e limits as seis cotas do
+// titular.
+func TestProjectContractListsLimits(t *testing.T) {
+	for _, c := range projetosDoContrato() {
+		var item map[string]json.RawMessage
+		if err := json.Unmarshal(respostaRealDeProjeto(t, c.projeto), &item); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := chavesOrdenadas(item), []string{"created_at", "id", "is_default", "limits", "name", "pending_titular", "role"}; !slices.Equal(got, want) {
+			t.Errorf("%s: chaves do item = %v, queria %v", c.nome, got, want)
+		}
+		var limites map[string]json.RawMessage
+		if err := json.Unmarshal(item["limits"], &limites); err != nil {
+			t.Fatalf("%s: limits não é objeto: %v", c.nome, err)
+		}
+		want := []string{"channels_per_project", "heartbeats", "members_per_project", "min_interval_sec", "projects", "targets"}
+		if got := chavesOrdenadas(limites); !slices.Equal(got, want) {
+			t.Errorf("%s: chaves de limits = %v, queria %v", c.nome, got, want)
+		}
+	}
+}
+
+func chavesOrdenadas(m map[string]json.RawMessage) []string {
+	chaves := slices.Collect(maps.Keys(m))
+	slices.Sort(chaves)
+	return chaves
+}
+
 type projetoDoContrato struct {
 	nome    string
 	projeto tenancy.ProjectSummary
@@ -81,12 +111,22 @@ func projetosDoContrato() []projetoDoContrato {
 			IsDefault: true,
 			Role:      tenancy.RoleOwner,
 			CreatedAt: time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC),
+			Limites:   tenancy.LimitesDe(false),
 		}},
-		{nome: "criado pela API, owner", projeto: tenancy.ProjectSummary{
+		{nome: "criado pela API, owner, titular operador", projeto: tenancy.ProjectSummary{
 			ID:        uuid.MustParse("01900000-0000-7000-8000-000000000102"),
 			Name:      "Clientes",
 			Role:      tenancy.RoleOwner,
 			CreatedAt: time.Date(2026, 11, 22, 9, 30, 15, 123000000, time.UTC),
+			Limites:   tenancy.LimitesDe(true),
+		}},
+		{nome: "proposto a quem pede", projeto: tenancy.ProjectSummary{
+			ID:             uuid.MustParse("01900000-0000-7000-8000-000000000103"),
+			Name:           "Loja",
+			Role:           tenancy.RoleOwner,
+			CreatedAt:      time.Date(2026, 11, 27, 18, 5, 0, 0, time.UTC),
+			Limites:        tenancy.LimitesDe(false),
+			PendingTitular: true,
 		}},
 	}
 }

@@ -44,11 +44,11 @@ func TestPublicPageRendersWithoutLeaking(t *testing.T) {
 		t.Fatal(err)
 	}
 	alvoSecreto := map[string]any{
-		"name": "db-primario-interno", "url": "https://interno.exemplo.com/saude-secreta", "interval_sec": 60,
+		"name": "db-primario-interno", "url": "https://interno.exemplo.com/saude-secreta", "interval_sec": 300,
 		"headers": map[string]string{"Authorization": "Bearer token-do-cliente"},
 	}
 	var alvo alvoJSON
-	lerCorpo(t, chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoSecreto), &alvo)
+	lerCorpo(t, chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, alvoSecreto), &alvo)
 	kind := "conn_refused"
 	err := storage.InProberTx(ctx, a.pool, func(q *db.Queries) error {
 		code := int32(503)
@@ -61,7 +61,7 @@ func TestPublicPageRendersWithoutLeaking(t *testing.T) {
 		t.Fatal(err)
 	}
 	var pagina paginaJSON
-	resp := chamar(t, a, http.MethodPost, "/api/v1/status-pages", tok, map[string]any{
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/status-pages"), tok, map[string]any{
 		"slug": "empresa", "title": "Status <da> Empresa", "published": true,
 		"items": []map[string]any{{"target_id": alvo.ID, "display_name": "Banco <script>alert(1)</script>"}},
 	})
@@ -111,7 +111,7 @@ func TestPublicPageRendersWithoutLeaking(t *testing.T) {
 func TestPublicPage404IsTheSameForDraftAndMissing(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
-	resp := chamar(t, a, http.MethodPost, "/api/v1/status-pages", tok, map[string]any{"slug": "rascunho", "title": "T"})
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/status-pages"), tok, map[string]any{"slug": "rascunho", "title": "T"})
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("criar página deu %d", resp.StatusCode)
@@ -149,7 +149,7 @@ func TestPublicPageIsGetOnly(t *testing.T) {
 func TestPublicPageIsCompressedWhenTheClientAccepts(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
-	resp := chamar(t, a, http.MethodPost, "/api/v1/status-pages", tok, map[string]any{"slug": "comprimida", "title": "T", "published": true})
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/status-pages"), tok, map[string]any{"slug": "comprimida", "title": "T", "published": true})
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("criar página deu %d", resp.StatusCode)

@@ -285,7 +285,7 @@ func TestNotificationClaimIsALease(t *testing.T) {
 		t.Fatalf("reivindicou %d, queria 1", len(rows))
 	}
 	r := rows[0]
-	if r.ID != n || r.Attempts != 1 || r.UserID != a || r.TargetName != "alvo" || r.Cause != "timeout" || r.Kind != "discord" {
+	if r.ID != n || r.Attempts != 1 || r.UserID == nil || *r.UserID != a || r.TargetName != "alvo" || r.Cause != "timeout" || r.Kind != "discord" {
 		t.Errorf("linha reivindicada = %+v", r)
 	}
 	if again := reivindicar(agora.Add(time.Minute)); len(again) != 0 {

@@ -19,7 +19,7 @@ func TestResourceHandlerWithoutProjectScopeFailsClosed(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(anterior) })
 
 	rec := httptest.NewRecorder()
-	sc, ok := escopo(rec, httptest.NewRequest(http.MethodGet, "/api/v1/targets", nil))
+	sc, ok := escopo(rec, httptest.NewRequest(http.MethodGet, "/api/v1/projects/0190a0b0-0000-7000-8000-000000000001/targets", nil))
 
 	if ok {
 		t.Fatalf("escopo() sem contexto devolveu ok com %+v", sc)

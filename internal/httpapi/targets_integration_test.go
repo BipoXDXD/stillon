@@ -20,7 +20,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/storage"
 	"github.com/BipoXDXD/stillon/internal/storage/db"
 	"github.com/BipoXDXD/stillon/internal/storage/testdb"
-	"github.com/BipoXDXD/stillon/internal/targets"
+	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
 func tokenDe(t *testing.T, a *api, userID uuid.UUID) string {
@@ -42,7 +42,7 @@ func outroUsuario(t *testing.T, a *api) uuid.UUID {
 	t.Helper()
 	id := uuid.Must(uuid.NewV7())
 	if _, err := a.pool.Exec(context.Background(),
-		`INSERT INTO users (id, email, password_hash) VALUES ($1, $2, 'x')`,
+		`INSERT INTO users (id, email, password_hash, email_verified_at) VALUES ($1, $2, 'x', now())`,
 		id, id.String()+"@exemplo.com"); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestTargetCRUDFlow(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
 
-	resp := chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido)
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, alvoValido)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("POST deu %d: %s", resp.StatusCode, lerCorpo(t, resp, nil))
 	}
@@ -136,25 +136,25 @@ func TestTargetCRUDFlow(t *testing.T) {
 		t.Errorf("header_names = %v", criado.HeaderNames)
 	}
 
-	resp = chamar(t, a, http.MethodGet, "/api/v1/targets/"+criado.ID, tok, nil)
+	resp = chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets/")+criado.ID, tok, nil)
 	cru = lerCorpo(t, resp, nil)
 	if resp.StatusCode != http.StatusOK || strings.Contains(string(cru), "segredo-do-cliente") {
 		t.Fatalf("GET deu %d ou vazou o header: %s", resp.StatusCode, cru)
 	}
 
-	resp = chamar(t, a, http.MethodPatch, "/api/v1/targets/"+criado.ID, tok, map[string]any{"name": "Novo"})
+	resp = chamar(t, a, http.MethodPatch, rotaNoPadrao(t, a.userID, "/targets/")+criado.ID, tok, map[string]any{"name": "Novo"})
 	var editado alvoJSON
 	lerCorpo(t, resp, &editado)
 	if resp.StatusCode != http.StatusOK || editado.Name != "Novo" {
 		t.Fatalf("PATCH deu %d, nome %q", resp.StatusCode, editado.Name)
 	}
 
-	resp = chamar(t, a, http.MethodDelete, "/api/v1/targets/"+criado.ID, tok, nil)
+	resp = chamar(t, a, http.MethodDelete, rotaNoPadrao(t, a.userID, "/targets/")+criado.ID, tok, nil)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("DELETE deu %d", resp.StatusCode)
 	}
-	resp = chamar(t, a, http.MethodGet, "/api/v1/targets/"+criado.ID, tok, nil)
+	resp = chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets/")+criado.ID, tok, nil)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("GET depois do DELETE deu %d, queria 404", resp.StatusCode)
@@ -186,7 +186,7 @@ func TestAnotherUsersTargetIs404OnEveryRoute(t *testing.T) {
 	const valorDeA = "CANARY-regra-de-a-7f3c"
 	alvoDeA := maps.Clone(alvoValido)
 	alvoDeA["content_rule"] = map[string]any{"mode": "contains", "value": valorDeA}
-	resp := chamar(t, a, http.MethodPost, "/api/v1/targets", dono, alvoDeA)
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), dono, alvoDeA)
 	var criado alvoJSON
 	if cru := lerCorpo(t, resp, &criado); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("POST do dono deu %d: %s", resp.StatusCode, cru)
@@ -234,18 +234,18 @@ func TestAnotherUsersTargetIs404OnEveryRoute(t *testing.T) {
 		metodo, caminho string
 		corpo           any
 	}{
-		{http.MethodGet, "/api/v1/targets/" + criado.ID, nil},
-		{http.MethodPatch, "/api/v1/targets/" + criado.ID, map[string]any{"name": "roubado"}},
-		{http.MethodPatch, "/api/v1/targets/" + criado.ID, map[string]any{"tls_warn": false}},
-		{http.MethodPatch, "/api/v1/targets/" + criado.ID, map[string]any{
+		{http.MethodGet, rotaNoPadrao(t, idDoIntruso, "/targets/") + criado.ID, nil},
+		{http.MethodPatch, rotaNoPadrao(t, idDoIntruso, "/targets/") + criado.ID, map[string]any{"name": "roubado"}},
+		{http.MethodPatch, rotaNoPadrao(t, idDoIntruso, "/targets/") + criado.ID, map[string]any{"tls_warn": false}},
+		{http.MethodPatch, rotaNoPadrao(t, idDoIntruso, "/targets/") + criado.ID, map[string]any{
 			"content_rule": map[string]any{"mode": "json_equals", "value": "roubado", "json_pointer": "/status"},
 		}},
-		{http.MethodPatch, "/api/v1/targets/" + criado.ID, map[string]any{"content_rule": nil}},
-		{http.MethodPatch, "/api/v1/targets/" + criado.ID, map[string]any{
+		{http.MethodPatch, rotaNoPadrao(t, idDoIntruso, "/targets/") + criado.ID, map[string]any{"content_rule": nil}},
+		{http.MethodPatch, rotaNoPadrao(t, idDoIntruso, "/targets/") + criado.ID, map[string]any{
 			"url": "https://example.com/b", "content_rule": map[string]any{"mode": "contains", "value": "ok"},
 		}},
-		{http.MethodDelete, "/api/v1/targets/" + criado.ID, nil},
-		{http.MethodGet, "/api/v1/targets/" + criado.ID + "/checks", nil},
+		{http.MethodDelete, rotaNoPadrao(t, idDoIntruso, "/targets/") + criado.ID, nil},
+		{http.MethodGet, rotaNoPadrao(t, idDoIntruso, "/targets/") + criado.ID + "/checks", nil},
 	} {
 		status, cru := lerCru(t, a, c.metodo, c.caminho, intruso, c.corpo)
 		var env envelopeComCampos
@@ -258,10 +258,10 @@ func TestAnotherUsersTargetIs404OnEveryRoute(t *testing.T) {
 		conferirSemDadosDoDono(t, c.metodo+" "+c.caminho, cru,
 			[]string{"API", "api.exemplo.com", "segredo-do-cliente", valorDeA, notAfterTLS, "not_after"})
 	}
-	_, lista := lerCru(t, a, http.MethodGet, "/api/v1/targets", intruso, nil)
+	_, lista := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, idDoIntruso, "/targets"), intruso, nil)
 	conferirSemDadosDoDono(t, "GET /api/v1/targets", lista, []string{criado.ID, valorDeA, notAfterTLS, "not_after"})
 
-	_, cru := lerCru(t, a, http.MethodGet, "/api/v1/targets/"+criado.ID, dono, nil)
+	_, cru := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets/")+criado.ID, dono, nil)
 	var intacto struct {
 		Name        string     `json:"name"`
 		TLSWarn     bool       `json:"tls_warn"`
@@ -313,21 +313,21 @@ func TestTargetShowsTheCertificateReading(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
 	var lido, semLeitura alvoJSON
-	lerCorpo(t, chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido), &lido)
-	lerCorpo(t, chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido), &semLeitura)
+	lerCorpo(t, chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, alvoValido), &lido)
+	lerCorpo(t, chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, alvoValido), &semLeitura)
 	gravarValidadeTLS(t, a, lido.ID)
 
 	queria := `"tls":{"not_after":"` + notAfterTLS + `","observed_at":"` + observedAtTLS + `"}`
-	_, cru := lerCru(t, a, http.MethodGet, "/api/v1/targets/"+lido.ID, tok, nil)
+	_, cru := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets/")+lido.ID, tok, nil)
 	if !strings.Contains(cru, queria) {
 		t.Errorf("GET: queria %s em %s", queria, cru)
 	}
-	_, cru = lerCru(t, a, http.MethodGet, "/api/v1/targets/"+semLeitura.ID, tok, nil)
+	_, cru = lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets/")+semLeitura.ID, tok, nil)
 	if !strings.Contains(cru, `"tls":null`) {
 		t.Errorf("GET sem leitura: queria \"tls\":null em %s", cru)
 	}
 
-	_, lista := lerCru(t, a, http.MethodGet, "/api/v1/targets", tok, nil)
+	_, lista := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets"), tok, nil)
 	var envelope struct {
 		Items []json.RawMessage `json:"items"`
 	}
@@ -356,7 +356,8 @@ func TestTargetShowsTheCertificateReading(t *testing.T) {
 // tls é só de saída: o DTO estrito o recusa na entrada como campo desconhecido.
 func TestTLSWarnDefaultsAndPatch(t *testing.T) {
 	a := newAPI(t)
-	tok := tokenDe(t, a, outroUsuario(t, a))
+	userID := outroUsuario(t, a)
+	tok := tokenDe(t, a, userID)
 	tlsWarn := func(onde, cru string) bool {
 		t.Helper()
 		var v struct {
@@ -369,7 +370,7 @@ func TestTLSWarnDefaultsAndPatch(t *testing.T) {
 	}
 	criar := func(corpo map[string]any) (int, string, string) {
 		t.Helper()
-		status, cru := lerCru(t, a, http.MethodPost, "/api/v1/targets", tok, corpo)
+		status, cru := lerCru(t, a, http.MethodPost, rotaNoPadrao(t, userID, "/targets"), tok, corpo)
 		var id struct {
 			ID string `json:"id"`
 		}
@@ -385,26 +386,26 @@ func TestTLSWarnDefaultsAndPatch(t *testing.T) {
 	if status != http.StatusCreated || tlsWarn("POST com false", cru) {
 		t.Errorf("POST com false: %d %s; queria 201 com false", status, cru)
 	}
-	_, cru = lerCru(t, a, http.MethodGet, "/api/v1/targets/"+desligado, tok, nil)
+	_, cru = lerCru(t, a, http.MethodGet, rotaNoPadrao(t, userID, "/targets/")+desligado, tok, nil)
 	if tlsWarn("GET depois do POST com false", cru) {
 		t.Errorf("tls_warn false não foi gravado: %s", cru)
 	}
 
-	status, cru = lerCru(t, a, http.MethodPatch, "/api/v1/targets/"+desligado, tok, map[string]any{"tls_warn": true})
+	status, cru = lerCru(t, a, http.MethodPatch, rotaNoPadrao(t, userID, "/targets/")+desligado, tok, map[string]any{"tls_warn": true})
 	if status != http.StatusOK || !tlsWarn("PATCH true", cru) {
 		t.Errorf("PATCH true: %d %s", status, cru)
 	}
-	status, cru = lerCru(t, a, http.MethodPatch, "/api/v1/targets/"+padrao, tok, map[string]any{"name": "outro nome"})
+	status, cru = lerCru(t, a, http.MethodPatch, rotaNoPadrao(t, userID, "/targets/")+padrao, tok, map[string]any{"name": "outro nome"})
 	if status != http.StatusOK || !tlsWarn("PATCH sem tls_warn", cru) {
 		t.Errorf("PATCH sem tls_warn mexeu no interruptor: %d %s", status, cru)
 	}
-	status, cru = lerCru(t, a, http.MethodPatch, "/api/v1/targets/"+padrao, tok, map[string]any{"tls_warn": false})
+	status, cru = lerCru(t, a, http.MethodPatch, rotaNoPadrao(t, userID, "/targets/")+padrao, tok, map[string]any{"tls_warn": false})
 	if status != http.StatusOK || tlsWarn("PATCH false", cru) {
 		t.Errorf("PATCH false: %d %s", status, cru)
 	}
 
 	var env envelopeComCampos
-	status, cru = lerCru(t, a, http.MethodPatch, "/api/v1/targets/"+desligado, tok, map[string]any{"tls_warn": nil})
+	status, cru = lerCru(t, a, http.MethodPatch, rotaNoPadrao(t, userID, "/targets/")+desligado, tok, map[string]any{"tls_warn": nil})
 	if err := json.Unmarshal([]byte(cru), &env); err != nil {
 		t.Fatal(err)
 	}
@@ -412,11 +413,11 @@ func TestTLSWarnDefaultsAndPatch(t *testing.T) {
 		t.Errorf("PATCH tls_warn null: %d %s; queria 400 em tls_warn", status, cru)
 	}
 	for _, corpo := range []map[string]any{{"tls_warn": "sim"}, {"tls_warn": 1}} {
-		if status, cru := lerCru(t, a, http.MethodPatch, "/api/v1/targets/"+desligado, tok, corpo); status != http.StatusBadRequest {
+		if status, cru := lerCru(t, a, http.MethodPatch, rotaNoPadrao(t, userID, "/targets/")+desligado, tok, corpo); status != http.StatusBadRequest {
 			t.Errorf("PATCH %v: %d %s; queria 400", corpo, status, cru)
 		}
 	}
-	_, cru = lerCru(t, a, http.MethodGet, "/api/v1/targets/"+desligado, tok, nil)
+	_, cru = lerCru(t, a, http.MethodGet, rotaNoPadrao(t, userID, "/targets/")+desligado, tok, nil)
 	if !tlsWarn("GET depois dos PATCH recusados", cru) {
 		t.Errorf("um PATCH recusado mudou tls_warn: %s", cru)
 	}
@@ -428,10 +429,10 @@ func TestTLSWarnDefaultsAndPatch(t *testing.T) {
 	if status, cru, _ := criar(map[string]any{"name": "forjado", "url": "https://exemplo.com/", "tls": tls}); status != http.StatusBadRequest {
 		t.Errorf("POST com tls: %d %s; queria 400", status, cru)
 	}
-	if status, cru := lerCru(t, a, http.MethodPatch, "/api/v1/targets/"+padrao, tok, map[string]any{"tls": tls}); status != http.StatusBadRequest {
+	if status, cru := lerCru(t, a, http.MethodPatch, rotaNoPadrao(t, userID, "/targets/")+padrao, tok, map[string]any{"tls": tls}); status != http.StatusBadRequest {
 		t.Errorf("PATCH com tls: %d %s; queria 400", status, cru)
 	}
-	_, lista := lerCru(t, a, http.MethodGet, "/api/v1/targets", tok, nil)
+	_, lista := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, userID, "/targets"), tok, nil)
 	if strings.Contains(lista, "forjado") || strings.Contains(lista, `"name":"sim"`) || strings.Contains(lista, notAfterTLS) {
 		t.Errorf("um POST recusado criou alvo ou gravou validade: %s", lista)
 	}
@@ -443,12 +444,12 @@ func TestTargetRoutesRequireAuthentication(t *testing.T) {
 	a := newAPI(t)
 	id := uuid.NewString()
 	for _, r := range []struct{ metodo, caminho string }{
-		{http.MethodGet, "/api/v1/targets"},
-		{http.MethodPost, "/api/v1/targets"},
-		{http.MethodGet, "/api/v1/targets/" + id},
-		{http.MethodPatch, "/api/v1/targets/" + id},
-		{http.MethodDelete, "/api/v1/targets/" + id},
-		{http.MethodGet, "/api/v1/targets/" + id + "/checks"},
+		{http.MethodGet, rotaNoPadrao(t, a.userID, "/targets")},
+		{http.MethodPost, rotaNoPadrao(t, a.userID, "/targets")},
+		{http.MethodGet, rotaNoPadrao(t, a.userID, "/targets/") + id},
+		{http.MethodPatch, rotaNoPadrao(t, a.userID, "/targets/") + id},
+		{http.MethodDelete, rotaNoPadrao(t, a.userID, "/targets/") + id},
+		{http.MethodGet, rotaNoPadrao(t, a.userID, "/targets/") + id + "/checks"},
 	} {
 		resp := chamar(t, a, r.metodo, r.caminho, "", nil)
 		resp.Body.Close()
@@ -464,17 +465,17 @@ func TestTargetQueriesRejectMalformedValues(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
 	var criado alvoJSON
-	lerCorpo(t, chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido), &criado)
-	checks := "/api/v1/targets/" + criado.ID + "/checks?"
+	lerCorpo(t, chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, alvoValido), &criado)
+	checks := rotaNoPadrao(t, a.userID, "/targets/") + criado.ID + "/checks?"
 	agora := a.clk.Now().UTC().Format(time.RFC3339)
 
 	for caminho, quer := range map[string]apierr.FieldError{
-		"/api/v1/targets?limit=0":                 {Field: "limit", Reason: "out_of_range"},
-		"/api/v1/targets?limit=abc":               {Field: "limit", Reason: "invalid"},
-		"/api/v1/targets?cursor=nao-e-uuid":       {Field: "cursor", Reason: "invalid"},
-		checks + "from=ontem":                     {Field: "from", Reason: "invalid"},
-		checks + "to=2026-13-01T00:00:00Z":        {Field: "to", Reason: "invalid"},
-		checks + "from=" + agora + "&to=" + agora: {Field: "from", Reason: "invalid"}, // janela vazia
+		rotaNoPadrao(t, a.userID, "/targets?limit=0"):           {Field: "limit", Reason: "out_of_range"},
+		rotaNoPadrao(t, a.userID, "/targets?limit=abc"):         {Field: "limit", Reason: "invalid"},
+		rotaNoPadrao(t, a.userID, "/targets?cursor=nao-e-uuid"): {Field: "cursor", Reason: "invalid"},
+		checks + "from=ontem":                                   {Field: "from", Reason: "invalid"},
+		checks + "to=2026-13-01T00:00:00Z":                      {Field: "to", Reason: "invalid"},
+		checks + "from=" + agora + "&to=" + agora:               {Field: "from", Reason: "invalid"}, // janela vazia
 	} {
 		var env envelopeComCampos
 		resp := chamar(t, a, http.MethodGet, caminho, tok, nil)
@@ -488,15 +489,20 @@ func TestTargetQueriesRejectMalformedValues(t *testing.T) {
 // A janela é [from, to): o check em from entra, o check em to não.
 func TestChecksWindowIsHalfOpen(t *testing.T) {
 	a := newAPI(t)
+	// A janela atravessa a meia-noite UTC entre setembro e outubro.
+	a.clk.Advance(time.Date(2026, time.October, 1, 0, 1, 0, 0, time.UTC).Sub(a.clk.Now()))
 	ctx := context.Background()
 	tok := tokenDe(t, a, a.userID)
 	if err := storage.EnsureChecksPartitions(ctx, a.pool, a.clk.Now()); err != nil {
 		t.Fatal(err)
 	}
 	var criado alvoJSON
-	lerCorpo(t, chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido), &criado)
+	lerCorpo(t, chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, alvoValido), &criado)
 	fim := a.clk.Now().UTC().Truncate(time.Minute)
 	for _, em := range []time.Time{fim.Add(-2 * time.Minute), fim.Add(-time.Minute), fim} {
+		if err := storage.EnsureChecksPartitions(ctx, a.pool, em); err != nil {
+			t.Fatal(err)
+		}
 		p := db.InsertCheckParams{ID: uuid.Must(uuid.NewV7()), TargetID: uuid.MustParse(criado.ID), CheckedAt: em, Status: "up", LatencyMS: 5}
 		if err := storage.InProberTx(ctx, a.pool, func(q *db.Queries) error { return q.InsertCheck(ctx, p) }); err != nil {
 			t.Fatal(err)
@@ -508,7 +514,7 @@ func TestChecksWindowIsHalfOpen(t *testing.T) {
 			CheckedAt time.Time `json:"checked_at"`
 		} `json:"items"`
 	}
-	caminho := fmt.Sprintf("/api/v1/targets/%s/checks?from=%s&to=%s", criado.ID,
+	caminho := fmt.Sprintf(rotaNoPadrao(t, a.userID, "/targets/%s/checks?from=%s&to=%s"), criado.ID,
 		fim.Add(-2*time.Minute).Format(time.RFC3339), fim.Format(time.RFC3339))
 	lerCorpo(t, chamar(t, a, http.MethodGet, caminho, tok, nil), &got)
 	if len(got.Items) != 2 || !got.Items[0].CheckedAt.Equal(fim.Add(-2*time.Minute)) || !got.Items[1].CheckedAt.Equal(fim.Add(-time.Minute)) {
@@ -518,7 +524,7 @@ func TestChecksWindowIsHalfOpen(t *testing.T) {
 
 func TestValidationErrorNamesTheFieldsWithoutEchoingInput(t *testing.T) {
 	a := newAPI(t)
-	resp := chamar(t, a, http.MethodPost, "/api/v1/targets", tokenDe(t, a, a.userID), map[string]any{
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tokenDe(t, a, a.userID), map[string]any{
 		"name": "x", "url": "http://127.0.0.1:6379/", "interval_sec": 10,
 	})
 	var env struct {
@@ -559,7 +565,7 @@ func TestDegradedThresholdAbsentNullAndValue(t *testing.T) {
 		for k, v := range extra {
 			corpo[k] = v
 		}
-		resp := chamar(t, a, http.MethodPost, "/api/v1/targets", tok, corpo)
+		resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, corpo)
 		var got alvoJSON
 		lerCorpo(t, resp, &got)
 		if resp.StatusCode != http.StatusCreated {
@@ -584,7 +590,7 @@ func TestDegradedThresholdAbsentNullAndValue(t *testing.T) {
 	// O status vem ANTES de olhar o limiar: um envelope de erro decodificado
 	// em alvoJSON deixa DegradedThresholdMS nil sem reclamar, e "null
 	// desativa" passaria com o PATCH falhando.
-	resp := chamar(t, a, http.MethodPatch, "/api/v1/targets/"+comValor.ID, tok, map[string]any{"name": "y"})
+	resp := chamar(t, a, http.MethodPatch, rotaNoPadrao(t, a.userID, "/targets/")+comValor.ID, tok, map[string]any{"name": "y"})
 	var semMexer alvoJSON
 	cru := lerCorpo(t, resp, &semMexer)
 	if resp.StatusCode != http.StatusOK {
@@ -593,7 +599,7 @@ func TestDegradedThresholdAbsentNullAndValue(t *testing.T) {
 	if semMexer.DegradedThresholdMS == nil || *semMexer.DegradedThresholdMS != 500 {
 		t.Errorf("PATCH sem o campo mexeu no limiar: %v", semMexer.DegradedThresholdMS)
 	}
-	resp = chamar(t, a, http.MethodPatch, "/api/v1/targets/"+comValor.ID, tok, map[string]any{"degraded_threshold_ms": nil})
+	resp = chamar(t, a, http.MethodPatch, rotaNoPadrao(t, a.userID, "/targets/")+comValor.ID, tok, map[string]any{"degraded_threshold_ms": nil})
 	var desativado alvoJSON
 	cru = lerCorpo(t, resp, &desativado)
 	if resp.StatusCode != http.StatusOK {
@@ -611,7 +617,7 @@ func TestPatchHeadersReplacesAndClears(t *testing.T) {
 	tok := tokenDe(t, a, a.userID)
 	valores := []string{"segredo-do-cliente", "outro-segredo", "valor-do-tenant"}
 
-	resp := chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido)
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, alvoValido)
 	var criado alvoJSON
 	lerCorpo(t, resp, &criado)
 	if resp.StatusCode != http.StatusCreated {
@@ -620,7 +626,7 @@ func TestPatchHeadersReplacesAndClears(t *testing.T) {
 
 	patch := func(corpo map[string]any) (alvoJSON, string) {
 		t.Helper()
-		resp := chamar(t, a, http.MethodPatch, "/api/v1/targets/"+criado.ID, tok, corpo)
+		resp := chamar(t, a, http.MethodPatch, rotaNoPadrao(t, a.userID, "/targets/")+criado.ID, tok, corpo)
 		var got alvoJSON
 		cru := string(lerCorpo(t, resp, &got))
 		if resp.StatusCode != http.StatusOK {
@@ -649,7 +655,7 @@ func TestPatchHeadersReplacesAndClears(t *testing.T) {
 
 func TestUnknownFieldIsRejected(t *testing.T) {
 	a := newAPI(t)
-	resp := chamar(t, a, http.MethodPost, "/api/v1/targets", tokenDe(t, a, a.userID), map[string]any{
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tokenDe(t, a, a.userID), map[string]any{
 		"name": "x", "url": "https://exemplo.com", "intervalsec": 30,
 	})
 	resp.Body.Close()
@@ -660,7 +666,7 @@ func TestUnknownFieldIsRejected(t *testing.T) {
 
 func TestMalformedIDIs404(t *testing.T) {
 	a := newAPI(t)
-	resp := chamar(t, a, http.MethodGet, "/api/v1/targets/nao-e-uuid", tokenDe(t, a, a.userID), nil)
+	resp := chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets/nao-e-uuid"), tokenDe(t, a, a.userID), nil)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("id malformado deu %d, queria 404", resp.StatusCode)
@@ -671,7 +677,7 @@ func TestListPaginatesWithNextCursor(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
 	for range 3 {
-		chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido).Body.Close()
+		chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, alvoValido).Body.Close()
 	}
 
 	type paginaJSON struct {
@@ -679,19 +685,19 @@ func TestListPaginatesWithNextCursor(t *testing.T) {
 		NextCursor string     `json:"next_cursor"`
 	}
 	var pagina paginaJSON
-	lerCorpo(t, chamar(t, a, http.MethodGet, "/api/v1/targets?limit=2", tok, nil), &pagina)
+	lerCorpo(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets?limit=2"), tok, nil), &pagina)
 	if len(pagina.Items) != 2 || pagina.NextCursor == "" {
 		t.Fatalf("primeira página: %d itens, cursor %q", len(pagina.Items), pagina.NextCursor)
 	}
 	// Variável nova para a segunda página: next_cursor é omitempty, e
 	// decodificar por cima da primeira deixaria o cursor velho no lugar.
 	var segunda paginaJSON
-	lerCorpo(t, chamar(t, a, http.MethodGet, "/api/v1/targets?limit=2&cursor="+pagina.NextCursor, tok, nil), &segunda)
+	lerCorpo(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets?limit=2&cursor=")+pagina.NextCursor, tok, nil), &segunda)
 	if len(segunda.Items) != 1 || segunda.NextCursor != "" {
 		t.Errorf("segunda página: %d itens, cursor %q; queria 1 e nenhum", len(segunda.Items), segunda.NextCursor)
 	}
 
-	resp := chamar(t, a, http.MethodGet, "/api/v1/targets?limit=101", tok, nil)
+	resp := chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets?limit=101"), tok, nil)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("limit=101 deu %d, queria 400", resp.StatusCode)
@@ -700,13 +706,15 @@ func TestListPaginatesWithNextCursor(t *testing.T) {
 
 func TestChecksEndpoint(t *testing.T) {
 	a := newAPI(t)
+	// Só o check de 30h atrás pertence ao mês anterior.
+	a.clk.Advance(time.Date(2026, time.October, 1, 12, 0, 0, 0, time.UTC).Sub(a.clk.Now()))
 	ctx := context.Background()
 	tok := tokenDe(t, a, a.userID)
 	if err := storage.EnsureChecksPartitions(ctx, a.pool, a.clk.Now()); err != nil {
 		t.Fatal(err)
 	}
 
-	resp := chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido)
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, alvoValido)
 	var criado alvoJSON
 	lerCorpo(t, resp, &criado)
 	alvoID := uuid.MustParse(criado.ID)
@@ -720,6 +728,9 @@ func TestChecksEndpoint(t *testing.T) {
 		if st == "down" {
 			p.ErrorKind = &kind
 		}
+		if err := storage.EnsureChecksPartitions(ctx, a.pool, p.CheckedAt); err != nil {
+			t.Fatal(err)
+		}
 		if err := storage.InProberTx(ctx, a.pool, func(q *db.Queries) error { return q.InsertCheck(ctx, p) }); err != nil {
 			t.Fatal(err)
 		}
@@ -732,7 +743,7 @@ func TestChecksEndpoint(t *testing.T) {
 			ErrorKind *string `json:"error_kind"`
 		} `json:"items"`
 	}
-	lerCorpo(t, chamar(t, a, http.MethodGet, "/api/v1/targets/"+criado.ID+"/checks", tok, nil), &got)
+	lerCorpo(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets/")+criado.ID+"/checks", tok, nil), &got)
 	if got.Resolution != "raw" || len(got.Items) != 2 || got.Items[0].Status != "up" || got.Items[1].ErrorKind == nil || *got.Items[1].ErrorKind != "timeout" {
 		t.Errorf("checks = %q %+v", got.Resolution, got.Items)
 	}
@@ -742,6 +753,9 @@ func TestChecksEndpoint(t *testing.T) {
 	velho := db.InsertCheckParams{
 		ID: uuid.Must(uuid.NewV7()), TargetID: alvoID, CheckedAt: fim.Add(-30*time.Hour + time.Minute),
 		Status: "down", LatencyMS: 10000, ErrorKind: &kind,
+	}
+	if err := storage.EnsureChecksPartitions(ctx, a.pool, velho.CheckedAt); err != nil {
+		t.Fatal(err)
 	}
 	if err := storage.InProberTx(ctx, a.pool, func(q *db.Queries) error { return q.InsertCheck(ctx, velho) }); err != nil {
 		t.Fatal(err)
@@ -758,7 +772,7 @@ func TestChecksEndpoint(t *testing.T) {
 			P50    *int32    `json:"p50_ms"`
 		} `json:"items"`
 	}
-	caminho := fmt.Sprintf("/api/v1/targets/%s/checks?from=%s&to=%s", criado.ID,
+	caminho := fmt.Sprintf(rotaNoPadrao(t, a.userID, "/targets/%s/checks?from=%s&to=%s"), criado.ID,
 		fim.Add(-49*time.Hour).Format(time.RFC3339), fim.Format(time.RFC3339))
 	cru := lerCorpo(t, chamar(t, a, http.MethodGet, caminho, tok, nil), &horaria)
 	// Duas horas: a do check velho e a dos dois checks recentes (11:00 UTC).
@@ -768,7 +782,7 @@ func TestChecksEndpoint(t *testing.T) {
 		t.Errorf("janela de 49h = %s, queria 1h com a hora sem sucesso (ok 0, p50_ms null)", cru)
 	}
 
-	caminho = fmt.Sprintf("/api/v1/targets/%s/checks?from=%s&to=%s", criado.ID,
+	caminho = fmt.Sprintf(rotaNoPadrao(t, a.userID, "/targets/%s/checks?from=%s&to=%s"), criado.ID,
 		fim.Add(-401*24*time.Hour).Format(time.RFC3339), fim.Format(time.RFC3339))
 	resp = chamar(t, a, http.MethodGet, caminho, tok, nil)
 	var env struct {
@@ -792,7 +806,8 @@ func TestChecksEndpoint(t *testing.T) {
 func TestPerUserRateLimit(t *testing.T) {
 	a := newAPI(t)
 	tokA := tokenDe(t, a, a.userID)
-	tokB := tokenDe(t, a, outroUsuario(t, a))
+	idDeB := outroUsuario(t, a)
+	tokB := tokenDe(t, a, idDeB)
 
 	// Dispara até o 429, em vez de contar exatamente 21: o balde reabastece
 	// 1 token por segundo, e sob -race num CI lento a 21ª poderia passar. O
@@ -800,7 +815,7 @@ func TestPerUserRateLimit(t *testing.T) {
 	// limite por usuário.
 	barrada := 0
 	for i := 1; i <= 25; i++ {
-		resp := chamar(t, a, http.MethodGet, "/api/v1/targets", tokA, nil)
+		resp := chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets"), tokA, nil)
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusTooManyRequests {
 			barrada = i
@@ -816,14 +831,14 @@ func TestPerUserRateLimit(t *testing.T) {
 	if barrada <= 20 {
 		t.Errorf("A foi barrada na requisição %d, antes do burst de 20", barrada)
 	}
-	resp := chamar(t, a, http.MethodGet, "/api/v1/targets", tokB, nil)
+	resp := chamar(t, a, http.MethodGet, rotaNoPadrao(t, idDeB, "/targets"), tokB, nil)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("B, no mesmo IP, deu %d depois de A esgotar o balde: o limite não é por usuário", resp.StatusCode)
 	}
 }
 
-// O 101º alvo é 409 target_limit_reached; o painel mapeia o código no formulário.
+// O 21º alvo do titular grátis é 409 target_limit_reached; o painel mapeia o código no formulário.
 func TestTargetLimitIs409(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
@@ -837,27 +852,27 @@ func TestTargetLimitIs409(t *testing.T) {
 	projeto := testdb.EscopoDoProjetoPadrao(t, tx, a.userID)
 	if _, err := tx.Exec(ctx, `INSERT INTO targets (id, user_id, project_id, name, url, method, interval_sec, timeout_ms, expected_status, next_run_at)
 		SELECT gen_random_uuid(), $1, $3, 'alvo ' || i, 'https://exemplo.com/' || i, 'GET', 60, 10000, 200, now()
-		  FROM generate_series(1, $2::int) i`, a.userID, targets.MaxTargetsPerUser, projeto); err != nil {
+		  FROM generate_series(1, $2::int) i`, a.userID, tenancy.LimitesDe(false).Alvos, projeto); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 
-	resp := chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido)
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, alvoValido)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusConflict || decodeEnvelope(t, resp).Error.Code != "target_limit_reached" {
 		t.Errorf("status %d, queria 409 target_limit_reached", resp.StatusCode)
 	}
-	// O 409 não basta: a recusa não pode ter gravado o 101º. A contagem é por
+	// O 409 não basta: a recusa não pode ter gravado o 21º. A contagem é por
 	// fora da RLS.
 	var n int64
 	if err := testdb.Admin(t).QueryRow(ctx,
 		`SELECT count(*) FROM targets WHERE user_id = $1`, a.userID).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if n != targets.MaxTargetsPerUser {
-		t.Errorf("%d alvos depois da recusa, queria %d", n, targets.MaxTargetsPerUser)
+	if n != tenancy.LimitesDe(false).Alvos {
+		t.Errorf("%d alvos depois da recusa, queria %d", n, tenancy.LimitesDe(false).Alvos)
 	}
 }
 
@@ -871,7 +886,7 @@ func TestContentRuleHostCapIs409(t *testing.T) {
 	semRegra := maps.Clone(alvoValido)
 	semRegra["url"] = "https://example.com/x"
 	var x alvoJSON
-	if resp := chamar(t, a, http.MethodPost, "/api/v1/targets", tok, semRegra); resp.StatusCode != http.StatusCreated {
+	if resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, semRegra); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("POST sem regra deu %d", resp.StatusCode)
 	} else {
 		lerCorpo(t, resp, &x)
@@ -901,8 +916,8 @@ func TestContentRuleHostCapIs409(t *testing.T) {
 		metodo, caminho string
 		corpo           any
 	}{
-		{http.MethodPost, "/api/v1/targets", comRegra},
-		{http.MethodPatch, "/api/v1/targets/" + x.ID, map[string]any{"content_rule": regra}},
+		{http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), comRegra},
+		{http.MethodPatch, rotaNoPadrao(t, a.userID, "/targets/") + x.ID, map[string]any{"content_rule": regra}},
 	} {
 		status, cru := lerCru(t, a, c.metodo, c.caminho, tok, c.corpo)
 		var env map[string]json.RawMessage
@@ -949,15 +964,20 @@ func TestContentRuleHostCapIs409(t *testing.T) {
 // as janelas do painel valem; window junto com from é ambíguo e recusado.
 func TestChecksWindowIsComputedByTheServer(t *testing.T) {
 	a := newAPI(t)
+	// O check de 90 min cai em setembro; o de 30 min, em outubro.
+	a.clk.Advance(time.Date(2026, time.October, 1, 1, 0, 0, 0, time.UTC).Sub(a.clk.Now()))
 	ctx := context.Background()
 	tok := tokenDe(t, a, a.userID)
 	if err := storage.EnsureChecksPartitions(ctx, a.pool, a.clk.Now()); err != nil {
 		t.Fatal(err)
 	}
 	var criado alvoJSON
-	lerCorpo(t, chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido), &criado)
+	lerCorpo(t, chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, alvoValido), &criado)
 	agora := a.clk.Now().UTC()
 	for _, em := range []time.Time{agora.Add(-90 * time.Minute), agora.Add(-30 * time.Minute)} {
+		if err := storage.EnsureChecksPartitions(ctx, a.pool, em); err != nil {
+			t.Fatal(err)
+		}
 		p := db.InsertCheckParams{ID: uuid.Must(uuid.NewV7()), TargetID: uuid.MustParse(criado.ID), CheckedAt: em, Status: "up", LatencyMS: 5}
 		if err := storage.InProberTx(ctx, a.pool, func(q *db.Queries) error { return q.InsertCheck(ctx, p) }); err != nil {
 			t.Fatal(err)
@@ -972,7 +992,7 @@ func TestChecksWindowIsComputedByTheServer(t *testing.T) {
 	}
 	pedir := func(consulta string) (int, serie, string) {
 		t.Helper()
-		resp := chamar(t, a, http.MethodGet, "/api/v1/targets/"+criado.ID+"/checks?"+consulta, tok, nil)
+		resp := chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets/")+criado.ID+"/checks?"+consulta, tok, nil)
 		var s serie
 		cru := string(lerCorpo(t, resp, &s))
 		return resp.StatusCode, s, cru
@@ -1002,7 +1022,7 @@ func TestChecksWindowIsComputedByTheServer(t *testing.T) {
 	}
 
 	for _, consulta := range []string{"window=2h", "window=1d", "window=", "window=1h&from=" + to} {
-		resp := chamar(t, a, http.MethodGet, "/api/v1/targets/"+criado.ID+"/checks?"+consulta, tok, nil)
+		resp := chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets/")+criado.ID+"/checks?"+consulta, tok, nil)
 		var env struct {
 			Error struct {
 				Code   string `json:"code"`
@@ -1026,9 +1046,9 @@ func TestPatchToAnotherOriginDropsTheHeaders(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
 	var criado alvoJSON
-	lerCorpo(t, chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido), &criado)
+	lerCorpo(t, chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, alvoValido), &criado)
 
-	resp := chamar(t, a, http.MethodPatch, "/api/v1/targets/"+criado.ID, tok, map[string]any{"url": "https://atacante.example/"})
+	resp := chamar(t, a, http.MethodPatch, rotaNoPadrao(t, a.userID, "/targets/")+criado.ID, tok, map[string]any{"url": "https://atacante.example/"})
 	var got alvoJSON
 	cru := lerCorpo(t, resp, &got)
 	if resp.StatusCode != http.StatusOK || got.HeaderNames == nil || len(got.HeaderNames) != 0 {
@@ -1041,7 +1061,7 @@ func TestExpectedStatusOutsideTheReachableRangesIs400(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
 	var criado alvoJSON
-	lerCorpo(t, chamar(t, a, http.MethodPost, "/api/v1/targets", tok, alvoValido), &criado)
+	lerCorpo(t, chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, alvoValido), &criado)
 
 	type campos struct {
 		Error struct {
@@ -1054,8 +1074,8 @@ func TestExpectedStatusOutsideTheReachableRangesIs400(t *testing.T) {
 	for _, status := range []int{101, 301, 302, 308} {
 		corpo := map[string]any{"name": "API", "url": "https://api.exemplo.com/", "expected_status": status}
 		for _, r := range []struct{ metodo, caminho string }{
-			{http.MethodPost, "/api/v1/targets"},
-			{http.MethodPatch, "/api/v1/targets/" + criado.ID},
+			{http.MethodPost, rotaNoPadrao(t, a.userID, "/targets")},
+			{http.MethodPatch, rotaNoPadrao(t, a.userID, "/targets/") + criado.ID},
 		} {
 			resp := chamar(t, a, r.metodo, r.caminho, tok, corpo)
 			var env campos
@@ -1074,7 +1094,7 @@ func TestContentRuleCreatePatchAndClear(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
 
-	resp := chamar(t, a, http.MethodPost, "/api/v1/targets", tok, map[string]any{
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, map[string]any{
 		"name": "x", "url": "https://exemplo.com/status",
 		"content_rule": map[string]any{"mode": "json_equals", "value": "ok", "json_pointer": "/status"},
 	})
@@ -1089,7 +1109,7 @@ func TestContentRuleCreatePatchAndClear(t *testing.T) {
 
 	patch := func(corpo map[string]any) alvoJSON {
 		t.Helper()
-		resp := chamar(t, a, http.MethodPatch, "/api/v1/targets/"+criado.ID, tok, corpo)
+		resp := chamar(t, a, http.MethodPatch, rotaNoPadrao(t, a.userID, "/targets/")+criado.ID, tok, corpo)
 		var got alvoJSON
 		if cru := lerCorpo(t, resp, &got); resp.StatusCode != http.StatusOK {
 			t.Fatalf("PATCH %v deu %d: %s", corpo, resp.StatusCode, cru)
@@ -1111,7 +1131,7 @@ func TestContentRuleCreatePatchAndClear(t *testing.T) {
 	if limpo.ContentRule != nil {
 		t.Errorf("PATCH com null devolveu a regra %+v, queria null", *limpo.ContentRule)
 	}
-	resp = chamar(t, a, http.MethodGet, "/api/v1/targets/"+criado.ID, tok, nil)
+	resp = chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets/")+criado.ID, tok, nil)
 	cru := string(lerCorpo(t, resp, nil))
 	if !strings.Contains(cru, `"content_rule":null`) {
 		t.Errorf("GET depois do null não traz content_rule null: %s", cru)
@@ -1131,7 +1151,7 @@ func TestContentRuleValidationNamesTheField(t *testing.T) {
 		for k, v := range extra {
 			corpo[k] = v
 		}
-		resp := chamar(t, a, http.MethodPost, "/api/v1/targets", tok, corpo)
+		resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, corpo)
 		cru := lerCorpo(t, resp, nil)
 		var env envelopeComCampos
 		if resp.StatusCode != http.StatusCreated {
@@ -1191,7 +1211,7 @@ func TestContentRuleRejectsUnknownNestedField(t *testing.T) {
 	tok := tokenDe(t, a, a.userID)
 	extra := map[string]any{"mode": "contains", "value": "a", "regex": true}
 
-	resp := chamar(t, a, http.MethodPost, "/api/v1/targets", tok, map[string]any{
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, map[string]any{
 		"name": "x", "url": "https://exemplo.com/", "content_rule": extra,
 	})
 	var env envelopeComCampos
@@ -1201,13 +1221,13 @@ func TestContentRuleRejectsUnknownNestedField(t *testing.T) {
 	var lista struct {
 		Items []alvoJSON `json:"items"`
 	}
-	lerCorpo(t, chamar(t, a, http.MethodGet, "/api/v1/targets", tok, nil), &lista)
+	lerCorpo(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets"), tok, nil), &lista)
 	if len(lista.Items) != 0 {
 		t.Fatalf("o POST recusado criou %d alvo(s)", len(lista.Items))
 	}
 
 	// No PATCH também, e a regra gravada fica como estava.
-	resp = chamar(t, a, http.MethodPost, "/api/v1/targets", tok, map[string]any{
+	resp = chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, map[string]any{
 		"name": "x", "url": "https://exemplo.com/",
 		"content_rule": map[string]any{"mode": "contains", "value": "b"},
 	})
@@ -1215,12 +1235,12 @@ func TestContentRuleRejectsUnknownNestedField(t *testing.T) {
 	if cru := lerCorpo(t, resp, &criado); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("POST deu %d: %s", resp.StatusCode, cru)
 	}
-	resp = chamar(t, a, http.MethodPatch, "/api/v1/targets/"+criado.ID, tok, map[string]any{"content_rule": extra})
+	resp = chamar(t, a, http.MethodPatch, rotaNoPadrao(t, a.userID, "/targets/")+criado.ID, tok, map[string]any{"content_rule": extra})
 	if cru := lerCorpo(t, resp, nil); resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("PATCH com campo desconhecido na regra deu %d, queria 400: %s", resp.StatusCode, cru)
 	}
 	var lido alvoJSON
-	lerCorpo(t, chamar(t, a, http.MethodGet, "/api/v1/targets/"+criado.ID, tok, nil), &lido)
+	lerCorpo(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets/")+criado.ID, tok, nil), &lido)
 	if r := lido.ContentRule; r == nil || r.Mode != "contains" || r.Value != "b" {
 		t.Errorf("o PATCH recusado mexeu na regra: %+v", r)
 	}

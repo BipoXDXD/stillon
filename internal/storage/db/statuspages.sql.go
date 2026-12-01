@@ -32,7 +32,8 @@ func (q *Queries) DeleteStatusPageItems(ctx context.Context, arg DeleteStatusPag
 
 const getPublicPage = `-- name: GetPublicPage :one
 
-SELECT id, title FROM status_pages WHERE slug = $1 AND published
+SELECT id, title FROM status_pages
+ WHERE slug = $1 AND published AND NOT projeto_suspenso(project_id)
 `
 
 type GetPublicPageRow struct {
@@ -78,7 +79,7 @@ func (q *Queries) GetStatusPage(ctx context.Context, projectID uuid.UUID) (Statu
 
 const insertStatusPage = `-- name: InsertStatusPage :exec
 INSERT INTO status_pages (id, user_id, slug, title, published, created_at, project_id)
-VALUES ($1, $2, $3, $4, $5,
+VALUES ($1, $2::uuid, $3, $4, $5,
         $6, $7::uuid)
 `
 

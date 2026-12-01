@@ -23,8 +23,12 @@ func TestProtectedRoutesRequireAuthentication(t *testing.T) {
 		{http.MethodPost, "/api/v1/auth/password"},
 		{http.MethodGet, "/api/v1/sessions"},
 		{http.MethodDelete, "/api/v1/sessions/" + uuid.NewString()},
-		{http.MethodGet, "/api/v1/targets/summary"},
+		{http.MethodGet, "/api/v1/projects/" + uuid.NewString() + "/targets/summary"},
 		{http.MethodPost, "/api/v1/projects"},
+		{http.MethodDelete, "/api/v1/projects/" + uuid.NewString()},
+		{http.MethodGet, "/api/v1/me/export"},
+		{http.MethodGet, "/api/v1/me/deletion-preview"},
+		{http.MethodDelete, "/api/v1/me"},
 	} {
 		resp := chamar(t, a, r.metodo, r.caminho, "", nil)
 		codigo := decodeEnvelope(t, resp).Error.Code
@@ -43,6 +47,7 @@ func TestProtectedMutationsPassThroughTheChain(t *testing.T) {
 	for _, r := range []struct{ metodo, caminho string }{
 		{http.MethodPost, "/api/v1/auth/password"},
 		{http.MethodDelete, "/api/v1/sessions/" + uuid.NewString()},
+		{http.MethodDelete, "/api/v1/me"},
 	} {
 		req, err := http.NewRequest(r.metodo, a.srv.URL+r.caminho, strings.NewReader("{}"))
 		if err != nil {

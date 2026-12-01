@@ -10,6 +10,27 @@ import (
 	"github.com/google/uuid"
 )
 
+type AccountEmailDaily struct {
+	Day  time.Time
+	Sent int32
+}
+
+type AccountEmailDailyByUser struct {
+	UserID uuid.UUID
+	Day    time.Time
+	Sent   int32
+}
+
+type AccountToken struct {
+	TokenHash []byte
+	UserID    uuid.UUID
+	Purpose   string
+	CreatedAt time.Time
+	ExpiresAt time.Time
+	UsedAt    *time.Time
+	Emissao   *int64
+}
+
 type AuditLog struct {
 	ID       uuid.UUID
 	UserID   *uuid.UUID
@@ -48,9 +69,39 @@ type CheckRollup1h struct {
 	Max      *int32
 }
 
+type DiscordLink struct {
+	ID            uuid.UUID
+	DiscordID     string
+	UserID        uuid.UUID
+	DisplayName   string
+	GuildID       string
+	RoleID        string
+	Desired       string
+	Observed      string
+	ConfirmedAt   *time.Time
+	NextAttemptAt *time.Time
+	LastFailure   *string
+	PausedAt      *time.Time
+	Attempts      int32
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+type DiscordOauthAttempt struct {
+	ID          uuid.UUID
+	UserID      uuid.UUID
+	FamilyID    uuid.UUID
+	StateHash   []byte
+	BrowserHash []byte
+	ExpiresAt   time.Time
+	CreatedAt   time.Time
+	ConsumedAt  *time.Time
+	Result      *string
+}
+
 type Heartbeat struct {
 	ID             uuid.UUID
-	UserID         uuid.UUID
+	UserID         *uuid.UUID
 	Name           string
 	PingTokenHash  []byte
 	PeriodSec      *int32
@@ -113,7 +164,7 @@ type IpRateLimit struct {
 
 type NotifChannel struct {
 	ID              uuid.UUID
-	UserID          uuid.UUID
+	UserID          *uuid.UUID
 	Kind            string
 	ConfigEnc       []byte
 	VerifiedAt      *time.Time
@@ -140,11 +191,26 @@ type Notification struct {
 }
 
 type Project struct {
-	ID        uuid.UUID
-	Name      string
-	TitularID uuid.UUID
-	IsDefault bool
-	CreatedAt time.Time
+	ID               uuid.UUID
+	Name             string
+	TitularID        uuid.UUID
+	IsDefault        bool
+	CreatedAt        time.Time
+	TitularRole      string
+	PendingTitularID *uuid.UUID
+}
+
+type ProjectInvitation struct {
+	ID         uuid.UUID
+	ProjectID  uuid.UUID
+	Email      string
+	Role       string
+	TokenHash  []byte
+	InvitedBy  *uuid.UUID
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	AcceptedAt *time.Time
+	AcceptedBy *uuid.UUID
 }
 
 type ProjectMember struct {
@@ -178,7 +244,7 @@ type SessionFamilyProof struct {
 
 type StatusPage struct {
 	ID        uuid.UUID
-	UserID    uuid.UUID
+	UserID    *uuid.UUID
 	Slug      string
 	Title     string
 	Published bool
@@ -195,7 +261,7 @@ type StatusPageItem struct {
 
 type Target struct {
 	ID                  uuid.UUID
-	UserID              uuid.UUID
+	UserID              *uuid.UUID
 	Name                string
 	URL                 string
 	Method              string
@@ -262,4 +328,6 @@ type User struct {
 	IsOperator               bool
 	EmailVerifiedAt          *time.Time
 	SuspendedAt              *time.Time
+	TermsVersion             *string
+	TermsAcceptedAt          *time.Time
 }

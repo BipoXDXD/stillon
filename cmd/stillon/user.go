@@ -16,6 +16,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/account"
 	"github.com/BipoXDXD/stillon/internal/auth"
 	"github.com/BipoXDXD/stillon/internal/clock"
+	"github.com/BipoXDXD/stillon/internal/contaemail"
 	"github.com/BipoXDXD/stillon/internal/storage"
 )
 
@@ -24,9 +25,9 @@ import (
 const (
 	saidaOK            = 0
 	saidaAmbiente      = 1 // banco, papel com rolsuper/rolbypassrls, migration
-	saidaUso           = 2 // flag, e-mail, DATABASE_URL, senha fora da política
-	saidaJaExiste      = 3 // create: já existe usuário; nada mudou
-	saidaNaoCadastrado = 4 // set-password, reset-2fa: e-mail não cadastrado; nada mudou
+	saidaUso           = 2 // flag, e-mail, DATABASE_URL, senha fora da política, suspend do operador
+	saidaJaExiste      = 3 // create: o e-mail já tem conta; nada mudou
+	saidaNaoCadastrado = 4 // set-password, reset-2fa, suspend, unsuspend, usage: e-mail não cadastrado; nada mudou
 	// saidaInterrompida é Ctrl-C ou SIGTERM, em qualquer fase: 128 + SIGINT,
 	// o que o shell mostra para um programa interrompido por Ctrl-C. Separado
 	// do 1 para um script distinguir "o operador desistiu" de "o ambiente está
@@ -109,13 +110,16 @@ func lerOuDesistir(ctx context.Context, ler func() ([]byte, error)) ([]byte, err
 }
 
 const usoUser = `uso:
-  stillon user create --email <e-mail>        cria o dono (só se não houver usuário)
+  stillon user create --email <e-mail>        cria um operador (recusa e-mail já cadastrado)
   stillon user set-password --email <e-mail>  redefine a senha e encerra todas as sessões
   stillon user reset-2fa --email <e-mail>     desliga o 2FA e encerra todas as sessões
+  stillon user suspend --email <e-mail>       suspende a conta e encerra todas as sessões
+  stillon user unsuspend --email <e-mail>     reativa a conta suspensa
+  stillon user usage --email <e-mail>         mostra o uso da conta diante das cotas
 
 A senha (create, set-password) vem do stdin: num terminal, é pedida duas
-vezes, sem eco; num pipe, é a única linha da entrada. O reset-2fa não pede
-senha. Só DATABASE_URL é lida do ambiente.`
+vezes, sem eco; num pipe, é a única linha da entrada. Os outros subcomandos
+não pedem senha. Só DATABASE_URL é lida do ambiente.`
 
 // cliUser carrega o que todo subcomando de `stillon user` usa: o contexto, a
 // origem da senha e os dois fluxos de saída.
@@ -139,9 +143,9 @@ func (c cliUser) falhar(codigo int, formato string, a ...any) int {
 	return codigo
 }
 
-// falharNaoCadastrado é a recusa de set-password e reset-2fa para um e-mail sem
-// usuário. O e-mail sai na mensagem para quem rodou contra o banco errado
-// perceber.
+// falharNaoCadastrado é a recusa dos subcomandos que pedem conta existente,
+// para um e-mail sem usuário. O e-mail sai na mensagem para quem rodou contra
+// o banco errado perceber.
 func (c cliUser) falharNaoCadastrado(email string) int {
 	return c.falhar(saidaNaoCadastrado, "nenhum usuário com o e-mail %s; nada foi alterado", email)
 }
@@ -158,7 +162,7 @@ func (c cliUser) falharDoServico(err error) int {
 // runUser é `stillon user ...`. Devolve o código de saída; quem chama sai do
 // processo com ele.
 func runUser(ctx context.Context, args []string, in entradaDaSenha, stdout, stderr io.Writer, getenv func(string) string) int {
-	if len(args) == 0 || (args[0] != "create" && args[0] != "set-password" && args[0] != "reset-2fa") {
+	if len(args) == 0 || !subcomandoConhecido(args[0]) {
 		fmt.Fprintln(stderr, usoUser)
 		return saidaUso
 	}
@@ -168,7 +172,7 @@ func runUser(ctx context.Context, args []string, in entradaDaSenha, stdout, stde
 	if codigo != saidaOK {
 		return codigo
 	}
-	svc, fechar, err := abrirServico(ctx, dsn)
+	svc, emails, fechar, err := abrirServico(ctx, dsn)
 	if err != nil {
 		return c.falhar(saidaAmbiente, "%v", err)
 	}
@@ -181,11 +185,32 @@ func runUser(ctx context.Context, args []string, in entradaDaSenha, stdout, stde
 		return c.runSetPassword(svc, e)
 	case "reset-2fa":
 		return c.runReset2FA(svc, e)
+	case "suspend":
+		return c.runSuspend(svc, e)
+	case "unsuspend":
+		return c.runUnsuspend(svc, e)
+	case "usage":
+		return c.runUsage(svc, emails, e)
 	default:
 		// Inalcançável: o subcomando foi validado no começo. Um subcomando
 		// novo que esqueça este switch falha em vez de cair no reset-2fa.
 		return c.falhar(saidaAmbiente, "subcomando sem despacho: %q", sub)
 	}
+}
+
+// subcomandoConhecido diz se sub tem despacho no switch de runUser.
+func subcomandoConhecido(sub string) bool {
+	switch sub {
+	case "create", "set-password", "reset-2fa", "suspend", "unsuspend", "usage":
+		return true
+	}
+	return false
+}
+
+// leSenha diz se o subcomando lê a senha do stdin; só esses citam o stdin na
+// recusa de argumento sobrando.
+func leSenha(sub string) bool {
+	return sub == "create" || sub == "set-password"
 }
 
 // lerArgumentos valida flag, e-mail e DATABASE_URL, nessa ordem. Com codigo
@@ -199,7 +224,7 @@ func (c cliUser) lerArgumentos(sub string, args []string, getenv func(string) st
 		return "", "", saidaUso
 	}
 	if fs.NArg() > 0 {
-		if sub == "reset-2fa" {
+		if !leSenha(sub) {
 			return "", "", c.falhar(saidaUso, "argumento inesperado: %q", fs.Arg(0))
 		}
 		return "", "", c.falhar(saidaUso, "argumento inesperado: %q (a senha vem do stdin)", fs.Arg(0))
@@ -215,25 +240,105 @@ func (c cliUser) lerArgumentos(sub string, args []string, getenv func(string) st
 	return email, dsn, saidaOK
 }
 
-// abrirServico abre o pool e monta o serviço de contas; fechar libera o pool.
-func abrirServico(ctx context.Context, dsn string) (svc *account.Service, fechar func(), err error) {
+// abrirServico abre o pool e monta o serviço de contas e o teto de e-mails de
+// conta (que só o usage lê); fechar libera o pool.
+func abrirServico(ctx context.Context, dsn string) (svc *account.Service, emails *storage.TetoDeEmailsDeConta, fechar func(), err error) {
 	// A mesma ordem do boot: o papel antes da migration. Num
 	// banco virgem, migrar como superusuário criaria as tabelas com o dono
 	// errado, e o papel comum depois não conseguiria usá-las.
 	pool, err := storage.NewPoolNamed(ctx, dsn, "stillon-user")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := storage.CheckRole(ctx, pool); err != nil {
 		pool.Close()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := storage.Migrate(ctx, dsn); err != nil {
 		pool.Close()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	// Sem segundo fator e sem chave de IP: o CLI não troca senha pela API.
-	return account.NewService(pool, nil, clock.Real{}, nil), pool.Close, nil
+	svc = account.NewService(pool, nil, clock.Real{}, nil)
+	emails = storage.NewTetoDeEmailsDeConta(pool, clock.Real{}, contaemail.TetoDiario, contaemail.TetoDiarioPorConta)
+	return svc, emails, pool.Close, nil
+}
+
+// runUsage mostra o uso da conta diante das cotas do plano dela. Só lê: não
+// muda nada nem audita, e não lê senha. ACIMA marca o que passa estritamente
+// do limite (no limite exato a conta está cheia, não acima). Membros comparam
+// vínculos mais convites pendentes, como o portão do convite.
+func (c cliUser) runUsage(svc *account.Service, emails *storage.TetoDeEmailsDeConta, e string) int {
+	uso, err := svc.Usage(c.ctx, e, emails)
+	if errors.Is(err, account.ErrUserNotFound) {
+		return c.falharNaoCadastrado(e)
+	}
+	if err != nil {
+		return c.falhar(saidaAmbiente, "%v", err)
+	}
+	fmt.Fprint(c.stdout, formatarUso(uso))
+	return saidaOK
+}
+
+// formatarUso monta a saída do usage. O nome do projeto é do usuário e sai
+// com %q: aspas e caracteres de controle chegam escapados ao terminal do
+// operador.
+func formatarUso(uso account.Uso) string {
+	var b strings.Builder
+	plano := "grátis"
+	if uso.Operador {
+		plano = "operador"
+	}
+	estado := "ativa"
+	if uso.SuspensaEm != nil {
+		estado = "suspensa desde " + uso.SuspensaEm.UTC().Format("2006-01-02 15:04") + " UTC"
+	}
+	fmt.Fprintf(&b, "conta: %s (%s, %s)\n", uso.Email, plano, estado)
+
+	l := uso.Limites
+	var alvos, heartbeats int64
+	for _, p := range uso.Projetos {
+		alvos += p.Alvos
+		heartbeats += p.Heartbeats
+	}
+	fmt.Fprintf(&b, "projetos: %d/%d%s\n", len(uso.Projetos), l.Projetos, acima(int64(len(uso.Projetos)), int64(l.Projetos)))
+	fmt.Fprintf(&b, "alvos: %d/%d%s\n", alvos, l.Alvos, acima(alvos, l.Alvos))
+	fmt.Fprintf(&b, "heartbeats: %d/%d%s\n", heartbeats, l.Heartbeats, acima(heartbeats, l.Heartbeats))
+	fmt.Fprintf(&b, "e-mails de conta hoje: %d/%d (global %d/%d)\n",
+		uso.EmailsHoje, contaemail.TetoDiarioPorConta, uso.EmailsHojeGlobal, contaemail.TetoDiario)
+
+	for _, p := range uso.Projetos {
+		padrao := ""
+		if p.Padrao {
+			padrao = " (padrão)"
+		}
+		convites := ""
+		if p.Convites > 0 {
+			convites = " (+" + quantos(p.Convites, "convite", "convites") + ")"
+		}
+		fmt.Fprintf(&b, "projeto %q%s: %s, %s, %d/%d canais%s, %d/%d membros%s%s\n",
+			p.Nome, padrao, quantos(p.Alvos, "alvo", "alvos"), quantos(p.Heartbeats, "heartbeat", "heartbeats"),
+			p.Canais, l.CanaisPorProjeto, acima(p.Canais, l.CanaisPorProjeto),
+			p.Membros, l.MembrosPorProjeto, convites, acima(p.Membros+p.Convites, int64(l.MembrosPorProjeto)))
+	}
+	return b.String()
+}
+
+// quantos concorda o número: "1 alvo", e "N alvos" para os outros (0
+// inclusive), como sessoesEncerradas.
+func quantos(n int64, singular, plural string) string {
+	if n == 1 {
+		return "1 " + singular
+	}
+	return fmt.Sprintf("%d %s", n, plural)
+}
+
+// acima marca o valor que passa estritamente do limite.
+func acima(valor, limite int64) string {
+	if valor > limite {
+		return " ACIMA"
+	}
+	return ""
 }
 
 // runReset2FA desliga o 2FA. Não lê senha: quem tem a DATABASE_URL já pode
@@ -254,15 +359,59 @@ func (c cliUser) runReset2FA(svc *account.Service, e string) int {
 	return saidaOK
 }
 
-// runCreate cria o dono. A pré-condição vem ANTES da senha: ninguém digita
-// duas vezes à toa.
-func (c cliUser) runCreate(svc *account.Service, e string) int {
-	existe, err := svc.HasUsers(c.ctx)
+// runSuspend suspende uma conta comum e encerra as sessões dela. O operador é
+// recusado como uso errado (2), sem mudar nada. Conta já suspensa sai com 0,
+// como o reset-2fa com o 2FA desligado. Não lê senha.
+func (c cliUser) runSuspend(svc *account.Service, e string) int {
+	mudou, n, err := svc.Suspend(c.ctx, e)
+	if errors.Is(err, account.ErrUserNotFound) {
+		return c.falharNaoCadastrado(e)
+	}
+	if errors.Is(err, account.ErrOperatorNotSuspendable) {
+		return c.falhar(saidaUso, "%v; nada foi alterado", err)
+	}
 	if err != nil {
 		return c.falhar(saidaAmbiente, "%v", err)
 	}
-	if existe {
-		return c.falhar(saidaJaExiste, "já existe um usuário; nada foi alterado (use `stillon user set-password` para trocar a senha)")
+	switch {
+	case mudou:
+		fmt.Fprintf(c.stdout, "conta suspensa; %s\n", sessoesEncerradas(n))
+	case n == 0:
+		fmt.Fprintln(c.stdout, "a conta já estava suspensa; nada mudou")
+	default:
+		fmt.Fprintf(c.stdout, "a conta já estava suspensa; %s\n", sessoesEncerradas(n))
+	}
+	return saidaOK
+}
+
+// runUnsuspend reativa a conta. As sessões encerradas pela suspensão não
+// voltam. Conta que não estava suspensa sai com 0. Não lê senha.
+func (c cliUser) runUnsuspend(svc *account.Service, e string) int {
+	mudou, err := svc.Unsuspend(c.ctx, e)
+	if errors.Is(err, account.ErrUserNotFound) {
+		return c.falharNaoCadastrado(e)
+	}
+	if err != nil {
+		return c.falhar(saidaAmbiente, "%v", err)
+	}
+	if !mudou {
+		fmt.Fprintln(c.stdout, "a conta não estava suspensa; nada mudou")
+		return saidaOK
+	}
+	fmt.Fprintln(c.stdout, "conta reativada; as sessões encerradas não voltam: o dono entra de novo")
+	return saidaOK
+}
+
+// msgJaExiste é a recusa de create com e-mail já cadastrado.
+const msgJaExiste = "já existe uma conta com esse e-mail; nada foi alterado (use `stillon user set-password` para trocar a senha)"
+
+// runCreate cria um operador. A pré-condição (o e-mail ainda não tem conta)
+// vem ANTES da senha: ninguém digita duas vezes à toa.
+func (c cliUser) runCreate(svc *account.Service, e string) int {
+	if _, err := svc.UserIDByEmail(c.ctx, e); err == nil {
+		return c.falhar(saidaJaExiste, msgJaExiste)
+	} else if !errors.Is(err, account.ErrUserNotFound) {
+		return c.falhar(saidaAmbiente, "%v", err)
 	}
 	senha, err := lerSenha(c.ctx, c.in, c.stderr)
 	if err != nil {
@@ -271,8 +420,9 @@ func (c cliUser) runCreate(svc *account.Service, e string) int {
 	// A política da senha é a do serviço, e só dele: uma segunda checagem aqui
 	// poderia divergir, e o PolicyError sairia como erro de ambiente (1).
 	id, err := svc.CreateUser(c.ctx, e, senha)
-	if errors.Is(err, account.ErrUserExists) {
-		return c.falhar(saidaJaExiste, "já existe um usuário; nada foi alterado")
+	if errors.Is(err, account.ErrEmailTaken) {
+		// Outro create com o mesmo e-mail venceu a corrida depois da conferência.
+		return c.falhar(saidaJaExiste, msgJaExiste)
 	}
 	if err != nil {
 		return c.falharDoServico(err)

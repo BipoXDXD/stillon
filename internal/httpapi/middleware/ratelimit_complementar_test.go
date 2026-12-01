@@ -95,7 +95,7 @@ func TestRateLimitUserEveryNonpositiveUsesInfinityComplementar(t *testing.T) {
 			})
 			handler := middleware.Authn(key, clk)(middleware.RateLimitUserEvery(ctx, clock.Real{}, tc.every, 0)(next))
 			send := func(bearer string) *httptest.ResponseRecorder {
-				request := httptest.NewRequest(http.MethodPost, "/api/v1/channels", nil)
+				request := httptest.NewRequest(http.MethodPost, "/api/v1/projects/0190a0b0-0000-7000-8000-000000000001/channels", nil)
 				request.RemoteAddr = "192.0.2.10:1234"
 				if bearer != "" {
 					request.Header.Set("Authorization", "Bearer "+bearer)

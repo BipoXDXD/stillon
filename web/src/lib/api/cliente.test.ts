@@ -8,10 +8,13 @@ import {
   rotacao,
   SEGREDO_NOVO,
   SENHA,
+  SITE_KEY_DO_TURNSTILE,
+  TOKEN_DO_TURNSTILE,
   TOTP_NOVO,
   TOTP_OK,
 } from '@/test/api-falsa'
-import { alvo, canal } from '@/test/fixtures'
+import versaoDosTermos from '@/features/legal/versao.json'
+import { alvo, canal, convite, membro, projeto } from '@/test/fixtures'
 import { buscarDoTeste, novaSessao, usarApiFalsa } from '@/test/ambiente'
 import { servidor } from '@/test/setup'
 import { ApiError, type Buscar } from './http'
@@ -878,6 +881,10 @@ describe('o id hostil vai codificado em toda rota com id', () => {
     ['reenviarVerificacao', (a) => a.doProjeto('p').reenviarVerificacao(ID), `POST /api/v1/projects/p/channels/${SEG}/verify/resend`],
     ['pausarCanal', (a) => a.doProjeto('p').pausarCanal(ID, true), `PATCH /api/v1/projects/p/channels/${SEG}`],
     ['alterarPagina', (a) => a.doProjeto('p').alterarPagina(ID, {}), `PATCH /api/v1/projects/p/status-pages/${SEG}`],
+    ['mudarPapel', (a) => a.doProjeto('p').mudarPapel(ID, 'viewer'), `PATCH /api/v1/projects/p/members/${SEG}`],
+    ['removerMembro', (a) => a.doProjeto('p').removerMembro(ID), `DELETE /api/v1/projects/p/members/${SEG}`],
+    ['revogarConvite', (a) => a.doProjeto('p').revogarConvite(ID), `DELETE /api/v1/projects/p/invitations/${SEG}`],
+    ['renomear', (a) => a.doProjeto(ID).renomear('Loja'), `PATCH /api/v1/projects/${SEG}`],
     ['encerrarSessao', (a) => a.encerrarSessao(ID), `DELETE /api/v1/sessions/${SEG}`],
   ]
 
@@ -894,6 +901,82 @@ describe('o id hostil vai codificado em toda rota com id', () => {
     const { api } = novaSessao({ buscar })
     await chamar(api).catch(() => undefined)
     expect(pedidos).toEqual([esperada])
+  })
+})
+
+// As rotas públicas do cadastro dispensam as credenciais da sessão.
+// Se a API responder 401, o cliente devolve o erro sem renovar a sessão.
+describe('o cadastro público', () => {
+  it('cadastrar envia o corpo exato sem credenciais da sessão', async () => {
+    const falsa = usarApiFalsa()
+    const cabecalhos: Headers[] = []
+    const buscar = vi.fn<Buscar>((entrada, init) => {
+      cabecalhos.push(new Headers(init.headers))
+      return buscarDoTeste(entrada, init)
+    })
+    const { sessao, api } = novaSessao({ buscar })
+    // Com uma sessão aberta: o token existe, e mesmo assim não vai.
+    await sessao.entrar(EMAIL, SENHA)
+    const entrada = {
+      email: 'nova@exemplo.com',
+      password: SENHA,
+      turnstile_token: TOKEN_DO_TURNSTILE,
+      accepted_terms_version: versaoDosTermos.versao,
+    }
+
+    await expect(api.cadastrar(entrada)).resolves.toBeUndefined()
+
+    expect(falsa.corpos('POST /auth/signup')).toEqual([entrada])
+    const doCadastro = cabecalhos.at(-1)!
+    expect(doCadastro.has('Authorization')).toBe(false)
+    expect(buscar.mock.lastCall?.[1].credentials).toBe('omit')
+    expect(doCadastro.get('X-Requested-With')).toBe('stillon')
+  })
+
+  it('confirmarEmail com token_invalid rejeita com ApiError code token_invalid', async () => {
+    const falsa = usarApiFalsa()
+    const { api } = novaSessao()
+
+    const e = await api.confirmarEmail('token-que-nao-existe', SENHA).catch((x: unknown) => x)
+
+    expect(e).toBeInstanceOf(ApiError)
+    expect(e).toMatchObject({ status: 400, code: 'token_invalid' })
+    expect(falsa.corpos('POST /auth/email/confirm')).toEqual([{ token: 'token-que-nao-existe', password: SENHA }])
+    expect(falsa.chamadas('POST /auth/refresh')).toBe(0)
+  })
+
+  it('confirmarEmail com senha errada rejeita com invalid_credentials sem tentar o refresh', async () => {
+    const falsa = usarApiFalsa()
+    falsa.estado.cadastro.tokens.set('token-1', 'confirm_email')
+    const { api } = novaSessao()
+
+    const e = await api.confirmarEmail('token-1', 'outra senha qualquer').catch((x: unknown) => x)
+
+    expect(e).toBeInstanceOf(ApiError)
+    expect(e).toMatchObject({ status: 401, code: 'invalid_credentials' })
+    expect(falsa.chamadas('POST /auth/refresh')).toBe(0)
+  })
+
+  it('me aceita email_verified', async () => {
+    const { falsa, api } = await logado()
+    falsa.estado.emailConfirmado = false
+    await expect(api.me()).resolves.toMatchObject({ email_verified: false })
+    falsa.estado.emailConfirmado = true
+    await expect(api.me()).resolves.toMatchObject({ email_verified: true })
+  })
+
+  it('configDoCadastro lê enabled, a site key e a versão dos termos', async () => {
+    const falsa = usarApiFalsa()
+    const { api } = novaSessao()
+    const terms_version = versaoDosTermos.versao
+
+    await expect(api.configDoCadastro()).resolves.toEqual({
+      enabled: true,
+      turnstile_site_key: SITE_KEY_DO_TURNSTILE,
+      terms_version,
+    })
+    falsa.estado.cadastro.habilitado = false
+    await expect(api.configDoCadastro()).resolves.toEqual({ enabled: false, turnstile_site_key: '', terms_version })
   })
 })
 
@@ -954,4 +1037,140 @@ describe('recursos vão para o projeto', () => {
     const { api } = await logado()
     await expect(api.doProjeto('nao-existe').alvos()).rejects.toMatchObject({ code: 'not_found' })
   })
+})
+
+// A equipe (PR 4): método, caminho, corpo exato e o esquema da resposta.
+// Sabotagem: mudarPapel mandando { papel } → o corpo não bate.
+describe('a equipe e a titularidade', () => {
+  type Api = ReturnType<typeof novaSessao>['api']
+  const M = membro({ user_id: 'u2', role: 'manager' })
+  const C = convite({ id: 'c1' })
+  const P = projeto({ id: 'p1', is_default: false })
+
+  const casos: {
+    nome: string
+    chamar: (api: Api) => Promise<unknown>
+    rota: string
+    corpo?: unknown
+    resposta: { status: number; json?: unknown }
+    devolve: unknown
+  }[] = [
+    {
+      nome: 'membros',
+      chamar: (a) => a.doProjeto('p1').membros(),
+      rota: 'GET /api/v1/projects/p1/members',
+      resposta: { status: 200, json: { items: [M] } },
+      devolve: { items: [M] },
+    },
+    {
+      nome: 'mudarPapel',
+      chamar: (a) => a.doProjeto('p1').mudarPapel('u2', 'manager'),
+      rota: 'PATCH /api/v1/projects/p1/members/u2',
+      corpo: { role: 'manager' },
+      resposta: { status: 200, json: M },
+      devolve: M,
+    },
+    {
+      nome: 'removerMembro',
+      chamar: (a) => a.doProjeto('p1').removerMembro('u2'),
+      rota: 'DELETE /api/v1/projects/p1/members/u2',
+      resposta: { status: 204 },
+      devolve: undefined,
+    },
+    {
+      nome: 'renomear',
+      chamar: (a) => a.doProjeto('p1').renomear('Loja'),
+      rota: 'PATCH /api/v1/projects/p1',
+      corpo: { name: 'Loja' },
+      resposta: { status: 200, json: P },
+      devolve: P,
+    },
+    {
+      nome: 'convites',
+      chamar: (a) => a.doProjeto('p1').convites(),
+      rota: 'GET /api/v1/projects/p1/invitations',
+      resposta: { status: 200, json: { items: [C] } },
+      devolve: { items: [C] },
+    },
+    {
+      nome: 'convidar',
+      chamar: (a) => a.doProjeto('p1').convidar({ email: 'x@exemplo.com', role: 'viewer' }),
+      rota: 'POST /api/v1/projects/p1/invitations',
+      corpo: { email: 'x@exemplo.com', role: 'viewer' },
+      resposta: { status: 201, json: C },
+      devolve: C,
+    },
+    {
+      nome: 'revogarConvite',
+      chamar: (a) => a.doProjeto('p1').revogarConvite('c1'),
+      rota: 'DELETE /api/v1/projects/p1/invitations/c1',
+      resposta: { status: 204 },
+      devolve: undefined,
+    },
+    {
+      nome: 'proporTransferencia',
+      chamar: (a) => a.doProjeto('p1').proporTransferencia('u2'),
+      rota: 'POST /api/v1/projects/p1/titular-transfer',
+      corpo: { user_id: 'u2' },
+      resposta: { status: 202 },
+      devolve: undefined,
+    },
+    {
+      nome: 'aceitarTransferencia',
+      chamar: (a) => a.doProjeto('p1').aceitarTransferencia(),
+      rota: 'POST /api/v1/projects/p1/titular-transfer/accept',
+      resposta: { status: 200, json: P },
+      devolve: P,
+    },
+    {
+      nome: 'cancelarTransferencia',
+      chamar: (a) => a.doProjeto('p1').cancelarTransferencia(),
+      rota: 'DELETE /api/v1/projects/p1/titular-transfer',
+      resposta: { status: 204 },
+      devolve: undefined,
+    },
+    {
+      nome: 'aceitarConvite',
+      chamar: (a) => a.aceitarConvite('tok'),
+      rota: 'POST /api/v1/invitations/accept',
+      corpo: { token: 'tok' },
+      resposta: { status: 200, json: P },
+      devolve: P,
+    },
+  ]
+
+  function capturar(resposta: { status: number; json?: unknown }) {
+    const pedidos: { rota: string; init: RequestInit }[] = []
+    const buscar = (entrada: string, init: RequestInit) => {
+      pedidos.push({ rota: `${init.method ?? 'GET'} ${entrada}`, init })
+      return Promise.resolve(
+        resposta.json === undefined ? new Response(null, { status: resposta.status }) : Response.json(resposta.json, { status: resposta.status }),
+      )
+    }
+    return { pedidos, ...novaSessao({ buscar }) }
+  }
+
+  it.each(casos)('$nome: método, caminho, corpo e cabeçalho', async ({ chamar, rota, corpo, resposta }) => {
+    const { pedidos, api } = capturar(resposta)
+    await chamar(api)
+    expect(pedidos.map((p) => p.rota)).toEqual([rota])
+    const init = pedidos[0]!.init
+    expect(init.body === undefined ? undefined : JSON.parse(String(init.body))).toEqual(corpo)
+    const xrw = new Headers(init.headers).get('X-Requested-With')
+    expect(xrw).toBe(rota.startsWith('GET ') ? null : 'stillon')
+  })
+
+  it.each(casos)('$nome: devolve a resposta lida pelo esquema', async ({ chamar, resposta, devolve }) => {
+    const { api } = capturar(resposta)
+    await expect(chamar(api)).resolves.toEqual(devolve)
+  })
+
+  // A resposta fora do esquema falha alto; o 202 e os 204 não leem corpo.
+  it.each(casos.filter((c) => c.resposta.json !== undefined))(
+    '$nome: resposta fora do esquema é unexpected',
+    async ({ chamar, resposta }) => {
+      const { api } = capturar({ status: resposta.status, json: { outra: 'coisa' } })
+      await expect(chamar(api)).rejects.toMatchObject({ code: 'unexpected' })
+    },
+  )
 })

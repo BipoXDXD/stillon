@@ -2,13 +2,17 @@ import type { z } from 'zod'
 import type {
   Alvo,
   Canal,
+  Convite,
+  DiscordStatus,
   EventoDeHeartbeat,
   Heartbeat,
   Incidente,
   IncidenteDeHeartbeat,
   ItemDoResumo,
   Me,
+  Membro,
   PaginaDeStatus,
+  PreviaDaExclusao,
   Projeto,
   Sessao,
 } from '@/lib/api/schemas'
@@ -132,8 +136,20 @@ export function sessao(p: Partial<z.input<typeof Sessao>> = {}): z.input<typeof 
   }
 }
 
+// As chaves de teste públicas do Turnstile (docs da Cloudflare): a site key
+// que sempre passa e o token fixo que o widget dela entrega.
+export const SITE_KEY_DO_TURNSTILE = '1x00000000000000000000AA'
+export const TOKEN_DO_TURNSTILE = 'XXXX.DUMMY.TOKEN.XXXX'
+
 export function me(p: Partial<z.input<typeof Me>> = {}): z.input<typeof Me> {
-  return { id: 'u1', email: 'dono@exemplo.com', totp_enabled: false, created_at: '2026-09-01T10:00:00Z', ...p }
+  return {
+    id: 'u1',
+    email: 'dono@exemplo.com',
+    totp_enabled: false,
+    email_verified: true,
+    created_at: '2026-09-01T10:00:00Z',
+    ...p,
+  }
 }
 
 export function pagina(p: Partial<z.input<typeof PaginaDeStatus>> = {}): z.input<typeof PaginaDeStatus> {
@@ -150,5 +166,47 @@ export function pagina(p: Partial<z.input<typeof PaginaDeStatus>> = {}): z.input
 }
 
 export function projeto(p: Partial<z.input<typeof Projeto>> = {}): z.input<typeof Projeto> {
-  return { id: 'proj-padrao', name: 'Padrão', is_default: true, role: 'owner', created_at: '2026-09-01T10:00:00Z', ...p }
+  return {
+    id: 'proj-padrao',
+    name: 'Padrão',
+    is_default: true,
+    role: 'owner',
+    created_at: '2026-09-01T10:00:00Z',
+    pending_titular: false,
+    ...p,
+  }
+}
+
+export function membro(p: Partial<z.input<typeof Membro>> = {}): z.input<typeof Membro> {
+  return {
+    user_id: 'usr-1',
+    email: 'pessoa@exemplo.com',
+    role: 'viewer',
+    is_titular: false,
+    pending_titular: false,
+    joined_at: '2026-09-10T10:00:00Z',
+    ...p,
+  }
+}
+
+export function convite(p: Partial<z.input<typeof Convite>> = {}): z.input<typeof Convite> {
+  return {
+    id: 'conv-1',
+    email: 'convidada@exemplo.com',
+    role: 'member',
+    created_at: '2026-09-20T10:00:00Z',
+    expires_at: '2026-09-27T10:00:00Z',
+    ...p,
+  }
+}
+
+export function previaDaExclusao(p: Partial<z.input<typeof PreviaDaExclusao>> = {}): z.input<typeof PreviaDaExclusao> {
+  return { operator: false, blocking_projects: [], projects_to_delete: [], ...p }
+}
+
+export function discordStatus(p: Partial<z.input<typeof DiscordStatus>> = {}): z.input<typeof DiscordStatus> {
+  return {
+    enabled: true, state: 'unlinked', display_name: '', last_result: '',
+    confirmed_at: null, retry_at: null, invite_url: 'https://discord.gg/stillon', ...p,
+  }
 }

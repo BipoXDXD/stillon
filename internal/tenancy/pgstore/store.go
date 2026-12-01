@@ -14,6 +14,7 @@ import (
 
 	"github.com/BipoXDXD/stillon/internal/storage"
 	"github.com/BipoXDXD/stillon/internal/storage/db"
+	"github.com/BipoXDXD/stillon/internal/targets"
 	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
@@ -21,12 +22,30 @@ import (
 // RLS: toda leitura e escrita passa por um escopo de storage.
 type Store struct {
 	pool *pgxpool.Pool
+	// tetoPorHost é o teto de alvos com regra de conteúdo por host, o mesmo
+	// de targets.Service: o aceite da transferência o confere para quem
+	// recebe.
+	tetoPorHost int
 }
 
 var _ tenancy.ProjectRepository = (*Store)(nil)
 
-func New(pool *pgxpool.Pool) *Store {
-	return &Store{pool: pool}
+// Opcao configura o Store.
+type Opcao func(*Store)
+
+// ComTetoDeRegrasPorHost troca o teto de regras de conteúdo por host
+// (CONTENT_RULES_PER_HOST), como targets.ComTetoDeRegrasPorHost; sem ela,
+// vale targets.DefaultContentRulesPerHost.
+func ComTetoDeRegrasPorHost(n int) Opcao {
+	return func(s *Store) { s.tetoPorHost = n }
+}
+
+func New(pool *pgxpool.Pool, opcoes ...Opcao) *Store {
+	s := &Store{pool: pool, tetoPorHost: targets.DefaultContentRulesPerHost}
+	for _, o := range opcoes {
+		o(s)
+	}
+	return s
 }
 
 // Membership confere a pertença com storage.InProjectTx, que aplica as regras
@@ -46,12 +65,11 @@ func (s *Store) Membership(ctx context.Context, userID, projectID uuid.UUID) (te
 // EnsureDefault devolve o escopo no Projeto padrão de userID, criando-o se
 // preciso. As rotas antigas chamam isto a cada requisição, então o caminho
 // rápido só lê: achou o padrão, o escopo sai de Membership, que aplica as
-// regras de suspensão. Um padrão sem owner não se repara aqui (Membership o
-// recusaria), mas isso é inalcançável: o padrão nasce com o owner na mesma
-// transação, e o app não tem UPDATE nem DELETE em projects e
-// project_members. Sem padrão, o caminho lento cria o projeto e o vínculo
-// de owner na mesma transação (o banco não garante que todo projeto tenha
-// owner). O índice único parcial faz a chamada concorrente não criar outro: o
+// regras de suspensão. Um padrão sem o titular como owner é inalcançável: a
+// FK adiável projects_titular_e_owner (00048) recusa no commit o projeto sem
+// esse vínculo, e também rebaixar o titular ou apagar o vínculo dele. Sem
+// padrão, o caminho lento cria o projeto e o vínculo de owner na mesma
+// transação. O índice único parcial faz a chamada concorrente não criar outro: o
 // ON CONFLICT espera a primeira transação e, em READ COMMITTED, o SELECT
 // seguinte já enxerga o projeto dela.
 func (s *Store) EnsureDefault(ctx context.Context, userID uuid.UUID, now time.Time) (tenancy.ProjectScope, error) {
@@ -70,30 +88,15 @@ func (s *Store) EnsureDefault(ctx context.Context, userID uuid.UUID, now time.Ti
 	return s.criarPadrao(ctx, userID, now)
 }
 
-// criarPadrao é o caminho lento de EnsureDefault: INSERT ON CONFLICT do
-// projeto, leitura do id e vínculo de owner, numa transação só.
+// criarPadrao é o caminho lento de EnsureDefault: storage.CriarProjetoPadraoNaTx
+// (INSERT ON CONFLICT do projeto, leitura do id e vínculo de owner) numa
+// transação só, no escopo do usuário.
 func (s *Store) criarPadrao(ctx context.Context, userID uuid.UUID, now time.Time) (tenancy.ProjectScope, error) {
-	novo, err := uuid.NewV7()
-	if err != nil {
-		return tenancy.ProjectScope{}, fmt.Errorf("gerar id do projeto: %w", err)
-	}
 	var projeto uuid.UUID
-	err = storage.InUserTx(ctx, s.pool, userID, func(q *db.Queries) error {
-		if err := q.EnsureDefaultProject(ctx, db.EnsureDefaultProjectParams{
-			ID: novo, Name: tenancy.DefaultProjectName, TitularID: userID, Now: now,
-		}); err != nil {
-			return fmt.Errorf("criar Projeto padrão: %w", err)
-		}
-		projeto, err = q.GetDefaultProjectID(ctx, userID)
-		if err != nil {
-			return fmt.Errorf("ler Projeto padrão: %w", err)
-		}
-		if err := q.EnsureProjectOwner(ctx, db.EnsureProjectOwnerParams{
-			ProjectID: projeto, UserID: userID, Now: now,
-		}); err != nil {
-			return fmt.Errorf("vincular owner ao Projeto padrão: %w", err)
-		}
-		return nil
+	err := storage.InUserTx(ctx, s.pool, userID, func(q *db.Queries) error {
+		var err error
+		projeto, err = storage.CriarProjetoPadraoNaTx(ctx, q, userID, now)
+		return err
 	})
 	if err != nil {
 		return tenancy.ProjectScope{}, err
@@ -121,6 +124,8 @@ func (s *Store) ListForUser(ctx context.Context, userID uuid.UUID) ([]tenancy.Pr
 		}
 		out = append(out, tenancy.ProjectSummary{
 			ID: l.ID, Name: l.Name, IsDefault: l.IsDefault, Role: papel, CreatedAt: l.CreatedAt,
+			Limites:        tenancy.LimitesDe(l.TitularIsOperator),
+			PendingTitular: l.PendingTitular,
 		})
 	}
 	return out, nil
@@ -129,15 +134,19 @@ func (s *Store) ListForUser(ctx context.Context, userID uuid.UUID) ([]tenancy.Pr
 // Create grava o projeto e o vínculo owner do titular numa só transação, no
 // escopo dele. A trava stillon.projects:<titular> vem antes da contagem: sem
 // ela, duas criações simultâneas contariam o mesmo total e passariam do teto.
-// O vínculo vai na mesma transação porque o banco não garante que todo
-// projeto tenha owner (Membership recusaria um projeto órfão).
+// O vínculo vai na mesma transação: a FK adiável projects_titular_e_owner
+// (00048) confere no commit que o titular é owner.
 func (s *Store) Create(ctx context.Context, p tenancy.NewProject) (tenancy.ProjectSummary, error) {
-	var linha db.InsertProjectRow
+	var (
+		linha    db.InsertProjectRow
+		operador bool
+	)
 	err := storage.InUserTx(ctx, s.pool, p.TitularID, func(q *db.Queries) error {
 		if err := q.LockTitularProjects(ctx, p.TitularID); err != nil {
 			return fmt.Errorf("travar projetos do titular: %w", err)
 		}
-		operador, err := q.UserIsOperator(ctx, p.TitularID)
+		var err error
+		operador, err = q.UserIsOperator(ctx, p.TitularID)
 		if err != nil {
 			return fmt.Errorf("ler se o titular é operador: %w", err)
 		}
@@ -145,7 +154,7 @@ func (s *Store) Create(ctx context.Context, p tenancy.NewProject) (tenancy.Proje
 		if err != nil {
 			return fmt.Errorf("contar projetos do titular: %w", err)
 		}
-		if total >= int64(tenancy.ProjectLimit(operador)) {
+		if total >= int64(tenancy.LimitesDe(operador).Projetos) {
 			return tenancy.ErrProjectLimit
 		}
 		linha, err = q.InsertProject(ctx, db.InsertProjectParams{
@@ -167,5 +176,6 @@ func (s *Store) Create(ctx context.Context, p tenancy.NewProject) (tenancy.Proje
 	return tenancy.ProjectSummary{
 		ID: linha.ID, Name: linha.Name, IsDefault: linha.IsDefault,
 		Role: tenancy.RoleOwner, CreatedAt: linha.CreatedAt,
+		Limites: tenancy.LimitesDe(operador),
 	}, nil
 }

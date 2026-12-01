@@ -60,7 +60,7 @@ func (q *Queries) AckHeartbeatIncident(ctx context.Context, arg AckHeartbeatInci
 }
 
 const claimHeartbeatsToClose = `-- name: ClaimHeartbeatsToClose :many
-SELECT h.id, h.user_id, h.last_success_at, x.id AS incident_id, x.started_at
+SELECT h.id, h.project_id, h.last_success_at, x.id AS incident_id, x.started_at
   FROM incidents x
   JOIN heartbeats h ON h.id = x.heartbeat_id
  WHERE x.resolved_at IS NULL
@@ -68,6 +68,7 @@ SELECT h.id, h.user_id, h.last_success_at, x.id AS incident_id, x.started_at
    AND h.failing_since IS NULL
    AND (h.deadline_at > $1::timestamptz OR (h.period_sec IS NULL AND h.cron_expr IS NULL))
    AND (h.last_success_at >= x.started_at OR h.resumed_at >= x.started_at)
+   AND NOT projeto_suspenso(h.project_id)
  ORDER BY x.id
  LIMIT $2::int
    FOR UPDATE OF h SKIP LOCKED
@@ -80,7 +81,7 @@ type ClaimHeartbeatsToCloseParams struct {
 
 type ClaimHeartbeatsToCloseRow struct {
 	ID            uuid.UUID
-	UserID        uuid.UUID
+	ProjectID     *uuid.UUID
 	LastSuccessAt *time.Time
 	IncidentID    uuid.UUID
 	StartedAt     time.Time
@@ -102,7 +103,7 @@ func (q *Queries) ClaimHeartbeatsToClose(ctx context.Context, arg ClaimHeartbeat
 		var i ClaimHeartbeatsToCloseRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.UserID,
+			&i.ProjectID,
 			&i.LastSuccessAt,
 			&i.IncidentID,
 			&i.StartedAt,
@@ -118,7 +119,7 @@ func (q *Queries) ClaimHeartbeatsToClose(ctx context.Context, arg ClaimHeartbeat
 }
 
 const claimHeartbeatsToOpen = `-- name: ClaimHeartbeatsToOpen :many
-SELECT h.id, h.user_id, h.deadline_at, h.failing_since
+SELECT h.id, h.project_id, h.deadline_at, h.failing_since
   FROM heartbeats h
  WHERE h.enabled
    AND (h.failing_since IS NOT NULL
@@ -126,6 +127,7 @@ SELECT h.id, h.user_id, h.deadline_at, h.failing_since
             AND (h.period_sec IS NOT NULL OR h.cron_expr IS NOT NULL)))
    AND (h.last_incident_at IS NULL OR h.last_incident_at <= $2::timestamptz)
    AND NOT EXISTS (SELECT 1 FROM incidents x WHERE x.heartbeat_id = h.id AND x.resolved_at IS NULL)
+   AND NOT projeto_suspenso(h.project_id)
  ORDER BY h.deadline_at
  LIMIT $3::int
    FOR UPDATE OF h SKIP LOCKED
@@ -139,7 +141,7 @@ type ClaimHeartbeatsToOpenParams struct {
 
 type ClaimHeartbeatsToOpenRow struct {
 	ID           uuid.UUID
-	UserID       uuid.UUID
+	ProjectID    *uuid.UUID
 	DeadlineAt   time.Time
 	FailingSince *time.Time
 }
@@ -165,7 +167,7 @@ func (q *Queries) ClaimHeartbeatsToOpen(ctx context.Context, arg ClaimHeartbeats
 		var i ClaimHeartbeatsToOpenRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.UserID,
+			&i.ProjectID,
 			&i.DeadlineAt,
 			&i.FailingSince,
 		); err != nil {
@@ -425,7 +427,7 @@ const insertHeartbeat = `-- name: InsertHeartbeat :exec
 INSERT INTO heartbeats (id, user_id, name, ping_token_hash, period_sec, cron_expr, timezone,
                         grace_sec, enabled, created_at, deadline_at, description, ping_resumes,
                         project_id)
-VALUES ($1, $2, $3, $4,
+VALUES ($1, $2::uuid, $3, $4,
         $5, $6, $7, $8,
         $9, $10, $11, $12,
         $13, $14::uuid)

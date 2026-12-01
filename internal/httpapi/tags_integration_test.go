@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 )
 
 type alvoComTags struct {
@@ -15,9 +17,9 @@ type alvoComTags struct {
 	Tags []string `json:"tags"`
 }
 
-func criarAlvoComTags(t *testing.T, a *api, token, nome string, tags ...string) alvoComTags {
+func criarAlvoComTags(t *testing.T, a *api, userID uuid.UUID, token, nome string, tags ...string) alvoComTags {
 	t.Helper()
-	status, cru := lerCru(t, a, http.MethodPost, "/api/v1/targets", token, map[string]any{
+	status, cru := lerCru(t, a, http.MethodPost, rotaNoPadrao(t, userID, "/targets"), token, map[string]any{
 		"name": nome, "url": "https://exemplo.com/" + nome, "tags": tags,
 	})
 	if status != http.StatusCreated {
@@ -30,9 +32,9 @@ func criarAlvoComTags(t *testing.T, a *api, token, nome string, tags ...string) 
 	return alvo
 }
 
-func nomesDoResumo(t *testing.T, a *api, token, consulta string) []string {
+func nomesDoResumo(t *testing.T, a *api, userID uuid.UUID, token, consulta string) []string {
 	t.Helper()
-	status, cru := lerCru(t, a, http.MethodGet, "/api/v1/targets/summary"+consulta, token, nil)
+	status, cru := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, userID, "/targets/summary")+consulta, token, nil)
 	if status != http.StatusOK {
 		t.Fatalf("resumo %s: %d %s", consulta, status, cru)
 	}
@@ -52,14 +54,15 @@ func nomesDoResumo(t *testing.T, a *api, token, consulta string) []string {
 
 func TestTagsSaemNormalizadasEmTodaLeitura(t *testing.T) {
 	a := newAPI(t)
-	token := tokenDe(t, a, outroUsuario(t, a))
-	alvo := criarAlvoComTags(t, a, token, "api", "Prod", " prod ", "Backend")
+	userID := outroUsuario(t, a)
+	token := tokenDe(t, a, userID)
+	alvo := criarAlvoComTags(t, a, userID, token, "api", "Prod", " prod ", "Backend")
 	queria := []string{"backend", "prod"}
 	if !slices.Equal(alvo.Tags, queria) {
 		t.Errorf("POST devolveu %v, queria %v", alvo.Tags, queria)
 	}
 
-	_, cru := lerCru(t, a, http.MethodGet, "/api/v1/targets/"+alvo.ID, token, nil)
+	_, cru := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, userID, "/targets/")+alvo.ID, token, nil)
 	var lido alvoComTags
 	if err := json.Unmarshal([]byte(cru), &lido); err != nil {
 		t.Fatal(err)
@@ -68,11 +71,11 @@ func TestTagsSaemNormalizadasEmTodaLeitura(t *testing.T) {
 		t.Errorf("GET devolveu %v", lido.Tags)
 	}
 
-	_, cru = lerCru(t, a, http.MethodGet, "/api/v1/targets", token, nil)
+	_, cru = lerCru(t, a, http.MethodGet, rotaNoPadrao(t, userID, "/targets"), token, nil)
 	if !strings.Contains(cru, `"tags":["backend","prod"]`) {
 		t.Errorf("a lista não trouxe as tags: %s", cru)
 	}
-	_, cru = lerCru(t, a, http.MethodGet, "/api/v1/targets/summary", token, nil)
+	_, cru = lerCru(t, a, http.MethodGet, rotaNoPadrao(t, userID, "/targets/summary"), token, nil)
 	if !strings.Contains(cru, `"tags":["backend","prod"]`) {
 		t.Errorf("o resumo não trouxe as tags: %s", cru)
 	}
@@ -81,14 +84,15 @@ func TestTagsSaemNormalizadasEmTodaLeitura(t *testing.T) {
 // Sem tags é [], nunca null: o painel valida o campo como lista.
 func TestAlvoSemTagsSaiComListaVazia(t *testing.T) {
 	a := newAPI(t)
-	token := tokenDe(t, a, outroUsuario(t, a))
-	status, cru := lerCru(t, a, http.MethodPost, "/api/v1/targets", token, map[string]any{
+	userID := outroUsuario(t, a)
+	token := tokenDe(t, a, userID)
+	status, cru := lerCru(t, a, http.MethodPost, rotaNoPadrao(t, userID, "/targets"), token, map[string]any{
 		"name": "api", "url": "https://exemplo.com/",
 	})
 	if status != http.StatusCreated || !strings.Contains(cru, `"tags":[]`) {
 		t.Fatalf("POST sem tags: %d %s", status, cru)
 	}
-	_, cru = lerCru(t, a, http.MethodGet, "/api/v1/targets/summary", token, nil)
+	_, cru = lerCru(t, a, http.MethodGet, rotaNoPadrao(t, userID, "/targets/summary"), token, nil)
 	if !strings.Contains(cru, `"tags":[]`) {
 		t.Errorf("resumo sem tags: %s", cru)
 	}
@@ -97,9 +101,10 @@ func TestAlvoSemTagsSaiComListaVazia(t *testing.T) {
 // PATCH distingue ausente de null: ausente não mexe; null e [] limpam.
 func TestPatchDeTags(t *testing.T) {
 	a := newAPI(t)
-	token := tokenDe(t, a, outroUsuario(t, a))
-	alvo := criarAlvoComTags(t, a, token, "api", "prod")
-	caminho := "/api/v1/targets/" + alvo.ID
+	userID := outroUsuario(t, a)
+	token := tokenDe(t, a, userID)
+	alvo := criarAlvoComTags(t, a, userID, token, "api", "prod")
+	caminho := rotaNoPadrao(t, userID, "/targets/") + alvo.ID
 	passos := []struct {
 		nome   string
 		corpo  string
@@ -126,8 +131,9 @@ func TestPatchDeTags(t *testing.T) {
 // Tag inválida é 400, nunca 500, e não muda nada.
 func TestTagsInvalidasNaEscrita(t *testing.T) {
 	a := newAPI(t)
-	token := tokenDe(t, a, outroUsuario(t, a))
-	alvo := criarAlvoComTags(t, a, token, "api", "prod")
+	userID := outroUsuario(t, a)
+	token := tokenDe(t, a, userID)
+	alvo := criarAlvoComTags(t, a, userID, token, "api", "prod")
 	cases := []struct{ nome, tags, motivo string }{
 		{"NUL", `["a\u0000b"]`, "invalid"},
 		{"espaço", `["a b"]`, "invalid"},
@@ -137,11 +143,11 @@ func TestTagsInvalidasNaEscrita(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.nome, func(t *testing.T) {
-			status, cru := enviarCru(t, a, http.MethodPatch, "/api/v1/targets/"+alvo.ID, token, `{"tags":`+c.tags+`}`)
+			status, cru := enviarCru(t, a, http.MethodPatch, rotaNoPadrao(t, userID, "/targets/")+alvo.ID, token, `{"tags":`+c.tags+`}`)
 			if status != http.StatusBadRequest || !strings.Contains(cru, `"tags"`) || !strings.Contains(cru, c.motivo) {
 				t.Errorf("%d %s", status, cru)
 			}
-			_, lido := lerCru(t, a, http.MethodGet, "/api/v1/targets/"+alvo.ID, token, nil)
+			_, lido := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, userID, "/targets/")+alvo.ID, token, nil)
 			if !strings.Contains(lido, `"tags":["prod"]`) {
 				t.Errorf("a recusa mudou as tags: %s", lido)
 			}
@@ -151,11 +157,12 @@ func TestTagsInvalidasNaEscrita(t *testing.T) {
 
 func TestFiltroDoResumoPorTagEEstado(t *testing.T) {
 	a := newAPI(t)
-	token := tokenDe(t, a, outroUsuario(t, a))
-	criarAlvoComTags(t, a, token, "a", "prod", "api")
-	criarAlvoComTags(t, a, token, "b", "prod")
-	pausado := criarAlvoComTags(t, a, token, "c", "dev")
-	if status, cru := enviarCru(t, a, http.MethodPatch, "/api/v1/targets/"+pausado.ID, token, `{"enabled":false}`); status != http.StatusOK {
+	userID := outroUsuario(t, a)
+	token := tokenDe(t, a, userID)
+	criarAlvoComTags(t, a, userID, token, "a", "prod", "api")
+	criarAlvoComTags(t, a, userID, token, "b", "prod")
+	pausado := criarAlvoComTags(t, a, userID, token, "c", "dev")
+	if status, cru := enviarCru(t, a, http.MethodPatch, rotaNoPadrao(t, userID, "/targets/")+pausado.ID, token, `{"enabled":false}`); status != http.StatusOK {
 		t.Fatalf("pausar: %d %s", status, cru)
 	}
 
@@ -176,7 +183,7 @@ func TestFiltroDoResumoPorTagEEstado(t *testing.T) {
 		{"?state=down", []string{}},
 	}
 	for _, c := range cases {
-		if got := nomesDoResumo(t, a, token, c.consulta); !slices.Equal(got, c.queria) {
+		if got := nomesDoResumo(t, a, userID, token, c.consulta); !slices.Equal(got, c.queria) {
 			t.Errorf("%q: %v; queria %v", c.consulta, got, c.queria)
 		}
 	}
@@ -184,7 +191,8 @@ func TestFiltroDoResumoPorTagEEstado(t *testing.T) {
 
 func TestFiltroDoResumoRecusaPorAllowlist(t *testing.T) {
 	a := newAPI(t)
-	token := tokenDe(t, a, outroUsuario(t, a))
+	userID := outroUsuario(t, a)
+	token := tokenDe(t, a, userID)
 	cases := []struct{ nome, consulta, campo, motivo string }{
 		{"parâmetro desconhecido", "?sort=name", "query", "invalid"},
 		// url.Query() descarta o par que não sabe ler, e estes dois devolveriam
@@ -202,7 +210,7 @@ func TestFiltroDoResumoRecusaPorAllowlist(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.nome, func(t *testing.T) {
-			status, cru := lerCru(t, a, http.MethodGet, "/api/v1/targets/summary"+c.consulta, token, nil)
+			status, cru := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, userID, "/targets/summary")+c.consulta, token, nil)
 			if status != http.StatusBadRequest || !strings.Contains(cru, `"`+c.campo+`"`) || !strings.Contains(cru, c.motivo) {
 				t.Errorf("%d %s", status, cru)
 			}
@@ -214,9 +222,10 @@ func TestFiltroDoResumoRecusaPorAllowlist(t *testing.T) {
 // corpo, ou uma chave de 8 KiB viraria um eco de 8 KiB.
 func TestParametroDesconhecidoNaoVoltaNaResposta(t *testing.T) {
 	a := newAPI(t)
-	token := tokenDe(t, a, outroUsuario(t, a))
+	userID := outroUsuario(t, a)
+	token := tokenDe(t, a, userID)
 	chave := "CANARIO" + strings.Repeat("x", 2000)
-	status, cru := lerCru(t, a, http.MethodGet, "/api/v1/targets/summary?"+chave+"=1", token, nil)
+	status, cru := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, userID, "/targets/summary?")+chave+"=1", token, nil)
 	if status != http.StatusBadRequest {
 		t.Fatalf("%d %s", status, cru)
 	}
@@ -229,7 +238,8 @@ func TestParametroDesconhecidoNaoVoltaNaResposta(t *testing.T) {
 // estas, no POST, no GET e na lista. Um campo novo no DTO tem de passar por aqui.
 func TestAlvoTemExatamenteAsChavesDoContrato(t *testing.T) {
 	a := newAPI(t)
-	token := tokenDe(t, a, outroUsuario(t, a))
+	userID := outroUsuario(t, a)
+	token := tokenDe(t, a, userID)
 	queria := []string{
 		"content_rule", "created_at", "degraded_threshold_ms", "enabled", "expected_status", "header_names", "id",
 		"interval_sec", "method", "name", "tags", "timeout_ms", "tls", "tls_warn", "url",
@@ -252,7 +262,7 @@ func TestAlvoTemExatamenteAsChavesDoContrato(t *testing.T) {
 			t.Errorf("%s: chaves da regra %v; queria %v", onde, got, queriaNaRegra)
 		}
 	}
-	status, criado := lerCru(t, a, http.MethodPost, "/api/v1/targets", token, map[string]any{
+	status, criado := lerCru(t, a, http.MethodPost, rotaNoPadrao(t, userID, "/targets"), token, map[string]any{
 		"name": "api", "url": "https://exemplo.com/", "tags": []string{"prod"},
 		// contains, e não json_equals: o json_pointer tem de sair mesmo null.
 		"content_rule": map[string]any{"mode": "contains", "value": "ok"},
@@ -265,9 +275,9 @@ func TestAlvoTemExatamenteAsChavesDoContrato(t *testing.T) {
 	if err := json.Unmarshal([]byte(criado), &alvo); err != nil {
 		t.Fatal(err)
 	}
-	_, lido := lerCru(t, a, http.MethodGet, "/api/v1/targets/"+alvo.ID, token, nil)
+	_, lido := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, userID, "/targets/")+alvo.ID, token, nil)
 	chaves("GET", lido)
-	_, lista := lerCru(t, a, http.MethodGet, "/api/v1/targets", token, nil)
+	_, lista := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, userID, "/targets"), token, nil)
 	var envelope struct {
 		Items []json.RawMessage `json:"items"`
 	}
@@ -281,7 +291,7 @@ func TestAlvoTemExatamenteAsChavesDoContrato(t *testing.T) {
 
 	// Com leitura do sondador, tls é um objeto com exatamente duas chaves.
 	gravarValidadeTLS(t, a, alvo.ID)
-	_, lido = lerCru(t, a, http.MethodGet, "/api/v1/targets/"+alvo.ID, token, nil)
+	_, lido = lerCru(t, a, http.MethodGet, rotaNoPadrao(t, userID, "/targets/")+alvo.ID, token, nil)
 	chaves("GET com leitura", lido)
 	var comLeitura struct {
 		TLS map[string]json.RawMessage `json:"tls"`
@@ -299,21 +309,23 @@ func TestAlvoTemExatamenteAsChavesDoContrato(t *testing.T) {
 // resposta diria que a tag existe em outra conta.
 func TestUsuarioBNaoVeTagsDeA(t *testing.T) {
 	a := newAPI(t)
-	tokenA := tokenDe(t, a, outroUsuario(t, a))
-	tokenB := tokenDe(t, a, outroUsuario(t, a))
-	alvoA := criarAlvoComTags(t, a, tokenA, "cofre-de-a", "segredo-de-a")
-	criarAlvoComTags(t, a, tokenB, "alvo-de-b", "tag-de-b")
+	idDeA := outroUsuario(t, a)
+	tokenA := tokenDe(t, a, idDeA)
+	idDeB := outroUsuario(t, a)
+	tokenB := tokenDe(t, a, idDeB)
+	alvoA := criarAlvoComTags(t, a, idDeA, tokenA, "cofre-de-a", "segredo-de-a")
+	criarAlvoComTags(t, a, idDeB, tokenB, "alvo-de-b", "tag-de-b")
 
-	for _, caminho := range []string{"/api/v1/targets", "/api/v1/targets/summary"} {
+	for _, caminho := range []string{rotaNoPadrao(t, idDeB, "/targets"), rotaNoPadrao(t, idDeB, "/targets/summary")} {
 		_, cru := lerCru(t, a, http.MethodGet, caminho, tokenB, nil)
 		conferirSemDadosDoDono(t, "GET "+caminho, cru, []string{"segredo-de-a", "cofre-de-a", alvoA.ID})
 	}
-	_, comTagAlheia := lerCru(t, a, http.MethodGet, "/api/v1/targets/summary?tag=segredo-de-a", tokenB, nil)
-	_, comTagNenhuma := lerCru(t, a, http.MethodGet, "/api/v1/targets/summary?tag=ninguem-usa", tokenB, nil)
+	_, comTagAlheia := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, idDeB, "/targets/summary?tag=segredo-de-a"), tokenB, nil)
+	_, comTagNenhuma := lerCru(t, a, http.MethodGet, rotaNoPadrao(t, idDeB, "/targets/summary?tag=ninguem-usa"), tokenB, nil)
 	if comTagAlheia != comTagNenhuma || !strings.Contains(comTagAlheia, `"items":[]`) {
 		t.Errorf("o filtro pela tag de A difere de uma tag inexistente:\n%s\n%s", comTagAlheia, comTagNenhuma)
 	}
-	if got := nomesDoResumo(t, a, tokenB, "?tag=tag-de-b"); !slices.Equal(got, []string{"alvo-de-b"}) {
+	if got := nomesDoResumo(t, a, idDeB, tokenB, "?tag=tag-de-b"); !slices.Equal(got, []string{"alvo-de-b"}) {
 		t.Errorf("B não achou a própria tag: %v", got)
 	}
 }
@@ -322,17 +334,19 @@ func TestUsuarioBNaoVeTagsDeA(t *testing.T) {
 // dono ficam como estavam.
 func TestPatchDeTagsEmAlvoAlheioE404(t *testing.T) {
 	a := newAPI(t)
-	tokenA := tokenDe(t, a, outroUsuario(t, a))
-	tokenB := tokenDe(t, a, outroUsuario(t, a))
-	alvoA := criarAlvoComTags(t, a, tokenA, "cofre-de-a", "segredo-de-a")
+	idDeA := outroUsuario(t, a)
+	tokenA := tokenDe(t, a, idDeA)
+	idDeB := outroUsuario(t, a)
+	tokenB := tokenDe(t, a, idDeB)
+	alvoA := criarAlvoComTags(t, a, idDeA, tokenA, "cofre-de-a", "segredo-de-a")
 	conferirIDOR(t, a, cenarioIDOR{
 		dono: tokenA, intruso: tokenB,
 		rotas: []rotaAlheia{{
-			metodo: http.MethodPatch, molde: "/api/v1/targets/%s", id: alvoA.ID,
+			metodo: http.MethodPatch, molde: rotaNoPadrao(t, idDeB, "/targets/%s"), id: alvoA.ID,
 			corpo: map[string]any{"tags": []string{"invadida"}},
 		}},
-		leituras:        []string{"/api/v1/targets/" + alvoA.ID},
-		listasDoIntruso: []string{"/api/v1/targets", "/api/v1/targets/summary"},
+		leituras:        []string{rotaNoPadrao(t, idDeA, "/targets/") + alvoA.ID},
+		listasDoIntruso: []string{rotaNoPadrao(t, idDeB, "/targets"), rotaNoPadrao(t, idDeB, "/targets/summary")},
 		dadosDoDono:     []string{"segredo-de-a", "cofre-de-a"},
 	})
 }

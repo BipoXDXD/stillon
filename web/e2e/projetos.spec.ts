@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { Page } from '@playwright/test'
+import { imitarApi, NO_PROJETO, PROJETO_DO_CONVITE, TOKENS_DE_CONVITE } from './api-imitada'
 import { cadenciarRecursos } from './cadencia'
-import { controlePositivo, expect, test } from './fixtures'
+import { controlePositivo, expect, registrarCsp, test } from './fixtures'
 import { ENVIOS_NO_LIMITE, enviarLogin, esperarORetryAfter } from './limite'
 
 // Projetos no painel, contra o binário real: criar um projeto pelo seletor,
@@ -157,5 +158,51 @@ test('criar, trocar e isolar: o alvo de um projeto não aparece no outro', async
     expect(r.status(), 'alvos de um projeto que não existe').toBe(404)
   } finally {
     await encerrar()
+  }
+})
+
+// O convite de ponta a ponta no painel (PR 4.4b), com a API imitada: o link
+// do e-mail leva um token que só o e-mail tem, e a pilha do E2E não tem caixa
+// de correio para lê-lo. O servidor fica nos testes de integração Go. O
+// titular convida; a convidada, noutro navegador e sem sessão, abre o link,
+// entra, aceita e cai no projeto. O token nunca aparece numa URL.
+test('convite: o titular convida, a convidada abre o link, entra, aceita e vê o projeto', async ({ page, browser }) => {
+  await imitarApi(page)
+  await page.goto(`${NO_PROJETO}/members`)
+  await page.getByRole('button', { name: 'Convidar' }).click()
+  const dialogo = page.getByRole('dialog', { name: /^Convidar para/ })
+  await dialogo.getByLabel('E-mail').fill('convidada@exemplo.com')
+  await dialogo.getByRole('button', { name: 'Enviar convite' }).click()
+  await expect(page.getByText('Convite enviado para convidada@exemplo.com.', { exact: true })).toBeVisible()
+
+  const contexto = await browser.newContext()
+  try {
+    const convidada = await contexto.newPage()
+    await registrarCsp(convidada)
+    await imitarApi(convidada)
+    // Sem sessão até o login: o refresh do boot volta 401.
+    await convidada.route('**/api/v1/auth/refresh', (route) =>
+      route.fulfill({ status: 401, json: { error: { code: 'invalid_session', message: '' }, trace_id: 't' } }),
+    )
+    const urls: string[] = []
+    convidada.on('request', (r) => urls.push(r.url()))
+    await convidada.goto(`/invite#token=${TOKENS_DE_CONVITE.valido}`)
+    await expect(convidada.getByRole('heading', { name: 'Entrar no StillOn' })).toBeVisible()
+    expect(new URL(convidada.url()).search).toBe('?next=%2Finvite%2Faccept')
+    await convidada.getByLabel('E-mail').fill('convidada@exemplo.com')
+    await convidada.getByLabel('Senha').fill('uma senha bem comprida')
+    await convidada.getByRole('button', { name: 'Entrar' }).click()
+    await expect(convidada.getByRole('heading', { name: 'Aceitar convite', level: 1 })).toBeVisible()
+    const aceite = convidada.waitForRequest('**/api/v1/invitations/accept')
+    await convidada.getByRole('button', { name: 'Aceitar convite' }).click()
+    expect((await aceite).postDataJSON()).toEqual({ token: TOKENS_DE_CONVITE.valido })
+    await expect(convidada.getByRole('heading', { name: 'Painel', level: 1 })).toBeVisible()
+    await expect(convidada).toHaveURL(new RegExp(`/projects/${PROJETO_DO_CONVITE.id}/$`))
+    await expect(seletor(convidada)).toHaveAccessibleName(`Projeto: ${PROJETO_DO_CONVITE.name}`)
+    await expect(convidada.getByText(`Você entrou em ${PROJETO_DO_CONVITE.name}.`, { exact: true })).toBeVisible()
+    expect(urls.filter((u) => u.includes(TOKENS_DE_CONVITE.valido))).toEqual([])
+    await controlePositivo(convidada, 'aceite do convite')
+  } finally {
+    await contexto.close()
   }
 })

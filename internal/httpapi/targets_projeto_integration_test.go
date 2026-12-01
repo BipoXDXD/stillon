@@ -35,10 +35,10 @@ func TestProjectTargetRoutesMirrorLegacy(t *testing.T) {
 			t.Errorf("GET %s e GET %s divergem:\n%s\n%s", antiga, gemea, ca, cg)
 		}
 	}
-	mesmoJSON("/api/v1/targets/"+criado.ID, noProjeto+"/targets/"+criado.ID)
-	mesmoJSON("/api/v1/targets", noProjeto+"/targets")
-	mesmoJSON("/api/v1/targets/summary", noProjeto+"/targets/summary")
-	mesmoJSON("/api/v1/targets/"+criado.ID+"/checks", noProjeto+"/targets/"+criado.ID+"/checks")
+	mesmoJSON("/api/v1/targets/"+criado.ID, noProjeto+"/targets/"+criado.ID)                     // rota antiga até o 7.3
+	mesmoJSON("/api/v1/targets", noProjeto+"/targets")                                           // rota antiga até o 7.3
+	mesmoJSON("/api/v1/targets/summary", noProjeto+"/targets/summary")                           // rota antiga até o 7.3
+	mesmoJSON("/api/v1/targets/"+criado.ID+"/checks", noProjeto+"/targets/"+criado.ID+"/checks") // rota antiga até o 7.3
 
 	resp = chamar(t, a, http.MethodPatch, noProjeto+"/targets/"+criado.ID, token, map[string]any{"name": "Pela gêmea"})
 	if resp.StatusCode != http.StatusOK {
@@ -46,7 +46,7 @@ func TestProjectTargetRoutesMirrorLegacy(t *testing.T) {
 	}
 	resp.Body.Close()
 	var lido alvoJSON
-	lerCorpo(t, chamar(t, a, http.MethodGet, "/api/v1/targets/"+criado.ID, token, nil), &lido)
+	lerCorpo(t, chamar(t, a, http.MethodGet, "/api/v1/targets/"+criado.ID, token, nil), &lido) // rota antiga até o 7.3
 	if lido.Name != "Pela gêmea" {
 		t.Errorf("a rota antiga leu o nome %q depois do PATCH pela gêmea, queria \"Pela gêmea\"", lido.Name)
 	}
@@ -56,7 +56,7 @@ func TestProjectTargetRoutesMirrorLegacy(t *testing.T) {
 	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("DELETE pela gêmea deu %d, queria 204", resp.StatusCode)
 	}
-	if status, _ := lerCru(t, a, http.MethodGet, "/api/v1/targets/"+criado.ID, token, nil); status != http.StatusNotFound {
+	if status, _ := lerCru(t, a, http.MethodGet, "/api/v1/targets/"+criado.ID, token, nil); status != http.StatusNotFound { // rota antiga até o 7.3
 		t.Errorf("a rota antiga achou o alvo apagado pela gêmea: %d, queria 404", status)
 	}
 }

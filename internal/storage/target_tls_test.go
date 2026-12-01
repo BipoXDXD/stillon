@@ -242,9 +242,7 @@ func TestTargetTLSGoesWithTheTargetAndTheUser(t *testing.T) {
 	if n := contarEmEscopo(t, pool, "app.scope", "prober", "target_tls"); n != 2 {
 		t.Errorf("depois de apagar o alvo, target_tls ficou com %d linhas, queria 2", n)
 	}
-	if _, err := pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, outro); err != nil {
-		t.Fatal(err)
-	}
+	testdb.ApagarUsuario(t, outro)
 	var restante uuid.UUID
 	err := emEscopo(t, pool, "app.scope", "prober", func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT target_id FROM target_tls`).Scan(&restante)

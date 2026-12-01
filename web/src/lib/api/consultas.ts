@@ -1,7 +1,8 @@
 import { keepPreviousData, onlineManager, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
-import { useApi } from '@/app/contexto'
+import { useApi, useSessao } from '@/app/contexto'
 import { useApiDoProjeto, useProjeto } from '@/app/projeto'
+import { usePode } from '@/lib/permissoes'
 import type { FiltroDoResumo } from './cliente'
 import type { Incidente, ItemDoResumo, ListaDeIncidentes } from './schemas'
 
@@ -10,6 +11,10 @@ const MS_DA_PREVIA = 60_000
 // As chaves e os intervalos de atualização (spec §11.4).
 export const chaves = {
   me: ['me'] as const,
+  previaDaExclusao: ['me', 'deletion-preview'] as const,
+  discord: ['me', 'discord'] as const,
+  // GET /auth/signup-config: pública, a mesma com e sem sessão.
+  configDoCadastro: ['signup-config'] as const,
   sessoes: ['sessions'] as const,
   // A lista de projetos é da conta, e fica fora de qualquer projeto.
   projetos: ['projects'] as const,
@@ -37,6 +42,8 @@ export const chaves = {
       incidentesDoHeartbeat: (hb: string) => [...p, 'heartbeats', hb, 'incidents'] as const,
       canais: [...p, 'channels'] as const,
       paginas: [...p, 'status-pages'] as const,
+      membros: [...p, 'members'] as const,
+      convites: [...p, 'invitations'] as const,
     }
   },
 }
@@ -80,6 +87,45 @@ export function useProjetos() {
 export function useMe() {
   const api = useApi()
   return useQuery({ queryKey: chaves.me, queryFn: ({ signal }) => api.me(signal), staleTime: Infinity })
+}
+
+export function usePreviaDaExclusao(aberto: boolean) {
+  const api = useApi()
+  const { estado } = useSessao()
+  return useQuery({
+    queryKey: chaves.previaDaExclusao,
+    queryFn: ({ signal }) => api.previaDaExclusao(signal),
+    enabled: aberto && estado === 'autenticado',
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    retry: false,
+  })
+}
+
+export const INTERVALO_PENDENTE_MS = 4_000
+
+export function useDiscordAccount() {
+  const api = useApi()
+  return useQuery({
+    queryKey: chaves.discord,
+    queryFn: ({ signal }) => api.discordAccount(signal),
+    refetchInterval: (q) => q.state.data?.state === 'role_pending' || q.state.data?.state === 'removal_pending'
+      ? INTERVALO_PENDENTE_MS : false,
+  })
+}
+
+// Se o cadastro público está ligado, e a site key do Turnstile. Só depois do
+// boot da sessão: quando ele termina anônimo, o cache inteiro é limpo
+// (LimparAoEncerrar), e uma config buscada antes sumiria com a tela aberta,
+// levando junto o formulário e o widget.
+export function useConfigDoCadastro() {
+  const api = useApi()
+  const { estado } = useSessao()
+  return useQuery({
+    queryKey: chaves.configDoCadastro,
+    queryFn: ({ signal }) => api.configDoCadastro(signal),
+    enabled: estado !== 'verificando',
+  })
 }
 
 export function useResumo() {
@@ -287,4 +333,17 @@ export function usePaginas() {
 export function useSessoes() {
   const api = useApi()
   return useQuery({ queryKey: chaves.sessoes, queryFn: ({ signal }) => api.sessoes(signal) })
+}
+
+export function useMembros() {
+  const { api, chave } = useDoProjeto()
+  return useQuery({ queryKey: chave.membros, queryFn: ({ signal }) => api.membros(signal) })
+}
+
+// Ver convites é de manager para cima: member e viewer receberiam 403, e a
+// consulta nem sai.
+export function useConvites() {
+  const { api, chave } = useDoProjeto()
+  const podeVer = usePode('invite_basic')
+  return useQuery({ queryKey: chave.convites, queryFn: ({ signal }) => api.convites(signal), enabled: podeVer })
 }

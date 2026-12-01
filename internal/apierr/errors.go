@@ -45,6 +45,23 @@ const (
 	CodeMethodNotAllowed    ErrorCode = "method_not_allowed"
 	CodeScheduleUnsupported ErrorCode = "schedule_unsupported"
 	CodeProjectLimit        ErrorCode = "project_limit_reached"
+	CodeEmailNotVerified    ErrorCode = "email_not_verified"
+	CodeTurnstileFailed     ErrorCode = "turnstile_failed"
+	CodeTitularProtected    ErrorCode = "titular_protected"
+	CodeMemberLimit         ErrorCode = "member_limit_reached"
+	CodeAlreadyMember       ErrorCode = "already_member"
+	CodeInvitationOther     ErrorCode = "invitation_other_account"
+	CodeTransferTarget      ErrorCode = "titular_transfer_target"
+	// A exclusão de projeto (PR 6.2).
+	CodeDefaultProjectProtected ErrorCode = "default_project_protected"
+	// A exclusão de conta (PR 6.3).
+	CodeAccountDeletionBlocked ErrorCode = "account_deletion_blocked"
+	CodeOperatorAccount        ErrorCode = "operator_account"
+	// A vinculação com o Discord.
+	CodeDiscordAlreadyLinked ErrorCode = "discord_already_linked"
+	CodeDiscordLinkActive    ErrorCode = "discord_link_active"
+	// #nosec G101 -- o regex do gosec bate no NOME da constante ("Token"); o valor é um código de erro da API, não um segredo.
+	CodeTokenInvalid ErrorCode = "token_invalid"
 )
 
 // A mensagem vem sempre desta tabela, nunca do erro subjacente.
@@ -89,6 +106,45 @@ var errorTable = map[ErrorCode]struct {
 	CodeScheduleUnsupported: {http.StatusConflict, "Agendamento não suportado nesta versão."},
 	// O teto de projetos de que a conta é titular (o padrão conta).
 	CodeProjectLimit: {http.StatusConflict, "Limite de projetos atingido."},
+	// A conta do cadastro público ainda não confirmou o e-mail e por isso não
+	// cria recurso. Separado de forbidden para o painel mostrar "confirme seu
+	// e-mail", e não "sem permissão".
+	CodeEmailNotVerified: {http.StatusForbidden, "Confirme seu e-mail para criar recursos."},
+	// O desafio do Turnstile foi recusado. Sai antes de qualquer consulta ao
+	// banco: não diz nada sobre o e-mail.
+	CodeTurnstileFailed: {http.StatusBadRequest, "Não foi possível confirmar que você não é um robô."},
+	// Token de confirmação ou de redefinição inexistente, já usado ou vencido:
+	// a mesma resposta para os três.
+	CodeTokenInvalid: {http.StatusBadRequest, "Link inválido ou expirado."},
+	// O titular é sempre owner (FK da 00048): não sai, não é removido e não
+	// perde o papel. Conflito com o estado do projeto; a troca de titular é
+	// a transferência, em dois passos.
+	CodeTitularProtected: {http.StatusConflict, "O titular do projeto não pode sair nem perder o papel de owner."},
+	// O teto de membros do titular, contando os convites pendentes.
+	CodeMemberLimit: {http.StatusConflict, "Limite de membros atingido."},
+	// Convidar quem já está na equipe: quem convida já vê a lista de membros,
+	// então o código não enumera ninguém.
+	CodeAlreadyMember: {http.StatusConflict, "Este e-mail já é membro do projeto."},
+	// O link é válido, mas o convite é de outro e-mail. Só sai depois de o
+	// token se provar válido, e o texto não mostra o e-mail do convite.
+	CodeInvitationOther: {http.StatusForbidden, "Este convite é de outra conta. Entre com o e-mail que recebeu o convite."},
+	// A titularidade só vai para outro owner do projeto, e o Projeto padrão
+	// não é transferido (PR 4.3).
+	CodeTransferTarget: {http.StatusConflict, "A titularidade só pode ser transferida para outro owner, e o Projeto padrão não é transferido."},
+	// O Projeto padrão não é excluído enquanto as rotas antigas dependerem
+	// dele (PR 6.2).
+	CodeDefaultProjectProtected: {http.StatusConflict, "O Projeto padrão não pode ser excluído."},
+	// A conta é titular de projetos com outros membros (PR 6.3). Sem a lista:
+	// o painel a lê em GET /me/deletion-preview.
+	CodeAccountDeletionBlocked: {http.StatusConflict, "Transfira a titularidade ou remova os membros dos projetos compartilhados antes de excluir a conta."},
+	// Sem a conta do operador, ninguém administra a instância pelo CLI.
+	CodeOperatorAccount: {http.StatusConflict, "A conta do operador não pode ser excluída pela API."},
+	// A conta já tem vínculo com o Discord, em qualquer estado: o início
+	// novo é recusado até a remoção terminar. Não diz qual identidade.
+	CodeDiscordAlreadyLinked: {http.StatusConflict, "Esta conta já está vinculada a uma conta do Discord."},
+	// A exclusão de conta espera o vínculo com o Discord sair: desvincule e
+	// aguarde a remoção do cargo.
+	CodeDiscordLinkActive: {http.StatusConflict, "Desvincule a conta do Discord e aguarde a remoção antes de excluir a conta."},
 }
 
 // FieldError aponta o campo culpado de um 400. Field e Reason vêm de

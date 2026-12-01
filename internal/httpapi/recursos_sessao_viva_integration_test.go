@@ -37,7 +37,8 @@ func recursosPersistidos(t *testing.T, a *api) string {
 		(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM status_pages t),
 		(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM status_page_items t),
 		(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM heartbeats t),
-		(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM heartbeat_events t)
+		(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM heartbeat_events t),
+		(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM project_invitations t)
 	)::text`).Scan(&estado)
 	if err != nil {
 		t.Fatal(err)
@@ -67,16 +68,16 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 	a := newAPI(t)
 	token, _, familia := familiaComRefresh(t, a)
 	dono := accessTokenValido(t, a)
-	alvo, incidentes := incidentesDe(t, a, token, 1)
+	alvo, incidentes := incidentesDe(t, a, a.userID, token, 1)
 	var canal canalJSON
-	resp := chamar(t, a, http.MethodPost, "/api/v1/channels", token,
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), token,
 		map[string]string{"kind": "email", "email": "verificacao@exemplo.com"})
 	lerCorpo(t, resp, &canal)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("preparar canal: %d", resp.StatusCode)
 	}
 	var pagina paginaJSON
-	resp = chamar(t, a, http.MethodPost, "/api/v1/status-pages", token, map[string]any{
+	resp = chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/status-pages"), token, map[string]any{
 		"slug": "sessao-viva", "title": "Status", "published": false,
 		"items": []map[string]string{{"target_id": alvo, "display_name": "API"}},
 	})
@@ -84,7 +85,7 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("preparar página: %d", resp.StatusCode)
 	}
-	hb, ping := criarHB(t, a, dono, corpoDePeriodo)
+	hb, ping := criarHB(t, a, a.userID, dono, corpoDePeriodo)
 	noProjeto := "/api/v1/projects/" + testdb.ProjetoPadrao(t, a.userID).String()
 	if status, _, corpo := pingar(t, a, "/ping/"+ping, nil); status != http.StatusOK {
 		t.Fatalf("preparar evento: %d %s", status, corpo)
@@ -94,7 +95,7 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 	enviosAntes := len(a.email.links)
 	a.email.mu.Unlock()
 
-	exigirRespostaDeSessao(t, chamar(t, a, http.MethodGet, "/api/v1/targets", token, nil), http.StatusOK, "")
+	exigirRespostaDeSessao(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets"), token, nil), http.StatusOK, "")
 	resp = chamar(t, a, http.MethodDelete, "/api/v1/sessions/"+familia.String(), dono, nil)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNoContent {
@@ -106,17 +107,36 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 		corpo           any
 	}{
 		{"GET /api/v1/me", "/api/v1/me", nil},
+		{"GET /api/v1/me/export", "/api/v1/me/export", nil},
+		{"GET /api/v1/me/deletion-preview", "/api/v1/me/deletion-preview", nil},
+		{"DELETE /api/v1/me", "/api/v1/me", map[string]string{"password": testPass}},
+		{"GET /api/v1/me/discord", "/api/v1/me/discord", nil},
+		{"POST /api/v1/me/discord/authorize", "/api/v1/me/discord/authorize", nil},
+		{"POST /api/v1/me/discord/check", "/api/v1/me/discord/check", nil},
+		{"DELETE /api/v1/me/discord", "/api/v1/me/discord", nil},
 		{"GET /api/v1/sessions", "/api/v1/sessions", nil},
 		{"DELETE /api/v1/sessions/{id}", "/api/v1/sessions/" + familiaDe(t, dono, a).String(), nil},
 		{"GET /api/v1/projects", "/api/v1/projects", nil},
 		{"POST /api/v1/projects", "/api/v1/projects", map[string]string{"name": "Revogado"}},
-		{"GET /api/v1/targets", "/api/v1/targets", nil},
-		{"POST /api/v1/targets", "/api/v1/targets", alvoValido},
-		{"GET /api/v1/targets/summary", "/api/v1/targets/summary", nil},
-		{"GET /api/v1/targets/{id}", "/api/v1/targets/" + alvo, nil},
-		{"PATCH /api/v1/targets/{id}", "/api/v1/targets/" + alvo, map[string]string{"name": "alterado sem sessão"}},
-		{"DELETE /api/v1/targets/{id}", "/api/v1/targets/" + alvo, nil},
-		{"GET /api/v1/targets/{id}/checks", "/api/v1/targets/" + alvo + "/checks", nil},
+		{"PATCH /api/v1/projects/{projectID}", noProjeto, map[string]string{"name": "Revogado"}},
+		{"DELETE /api/v1/projects/{projectID}", noProjeto, map[string]string{"name": "Revogado"}},
+		{"GET /api/v1/projects/{projectID}/members", noProjeto + "/members", nil},
+		{"PATCH /api/v1/projects/{projectID}/members/{userID}", noProjeto + "/members/" + a.userID.String(), map[string]string{"role": "viewer"}},
+		{"DELETE /api/v1/projects/{projectID}/members/{userID}", noProjeto + "/members/" + a.userID.String(), nil},
+		{"GET /api/v1/projects/{projectID}/invitations", noProjeto + "/invitations", nil},
+		{"POST /api/v1/projects/{projectID}/invitations", noProjeto + "/invitations", map[string]string{"email": "revogado@exemplo.com", "role": "viewer"}},
+		{"DELETE /api/v1/projects/{projectID}/invitations/{invitationID}", noProjeto + "/invitations/" + uuid.NewString(), nil},
+		{"POST /api/v1/projects/{projectID}/titular-transfer", noProjeto + "/titular-transfer", map[string]string{"user_id": uuid.NewString()}},
+		{"POST /api/v1/projects/{projectID}/titular-transfer/accept", noProjeto + "/titular-transfer/accept", nil},
+		{"DELETE /api/v1/projects/{projectID}/titular-transfer", noProjeto + "/titular-transfer", nil},
+		{"POST /api/v1/invitations/accept", "/api/v1/invitations/accept", map[string]string{"token": strings.Repeat("A", 43)}},
+		{"GET /api/v1/targets", "/api/v1/targets", nil},                                                             // rota antiga até o 7.3
+		{"POST /api/v1/targets", "/api/v1/targets", alvoValido},                                                     // rota antiga até o 7.3
+		{"GET /api/v1/targets/summary", "/api/v1/targets/summary", nil},                                             // rota antiga até o 7.3
+		{"GET /api/v1/targets/{id}", "/api/v1/targets/" + alvo, nil},                                                // rota antiga até o 7.3
+		{"PATCH /api/v1/targets/{id}", "/api/v1/targets/" + alvo, map[string]string{"name": "alterado sem sessão"}}, // rota antiga até o 7.3
+		{"DELETE /api/v1/targets/{id}", "/api/v1/targets/" + alvo, nil},                                             // rota antiga até o 7.3
+		{"GET /api/v1/targets/{id}/checks", "/api/v1/targets/" + alvo + "/checks", nil},                             // rota antiga até o 7.3
 		{"GET /api/v1/projects/{projectID}/targets", noProjeto + "/targets", nil},
 		{"POST /api/v1/projects/{projectID}/targets", noProjeto + "/targets", alvoValido},
 		{"GET /api/v1/projects/{projectID}/targets/summary", noProjeto + "/targets/summary", nil},
@@ -124,39 +144,39 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 		{"PATCH /api/v1/projects/{projectID}/targets/{id}", noProjeto + "/targets/" + alvo, map[string]string{"name": "alterado sem sessão"}},
 		{"DELETE /api/v1/projects/{projectID}/targets/{id}", noProjeto + "/targets/" + alvo, nil},
 		{"GET /api/v1/projects/{projectID}/targets/{id}/checks", noProjeto + "/targets/" + alvo + "/checks", nil},
-		{"GET /api/v1/incidents", "/api/v1/incidents", nil},
-		{"POST /api/v1/incidents/{id}/ack", "/api/v1/incidents/" + incidentes[0] + "/ack", nil},
+		{"GET /api/v1/incidents", "/api/v1/incidents", nil},                                     // rota antiga até o 7.3
+		{"POST /api/v1/incidents/{id}/ack", "/api/v1/incidents/" + incidentes[0] + "/ack", nil}, // rota antiga até o 7.3
 		{"GET /api/v1/projects/{projectID}/incidents", noProjeto + "/incidents", nil},
 		{"POST /api/v1/projects/{projectID}/incidents/{id}/ack", noProjeto + "/incidents/" + incidentes[0] + "/ack", nil},
-		{"GET /api/v1/channels", "/api/v1/channels", nil},
-		{"POST /api/v1/channels", "/api/v1/channels", map[string]string{"kind": "email", "email": "outro@exemplo.com"}},
-		{"PATCH /api/v1/channels/{id}", "/api/v1/channels/" + canal.ID, map[string]bool{"enabled": false}},
-		{"POST /api/v1/channels/{id}/verify/resend", "/api/v1/channels/" + canal.ID + "/verify/resend", nil},
-		{"DELETE /api/v1/channels/{id}", "/api/v1/channels/" + canal.ID, nil},
+		{"GET /api/v1/channels", "/api/v1/channels", nil},                                                               // rota antiga até o 7.3
+		{"POST /api/v1/channels", "/api/v1/channels", map[string]string{"kind": "email", "email": "outro@exemplo.com"}}, // rota antiga até o 7.3
+		{"PATCH /api/v1/channels/{id}", "/api/v1/channels/" + canal.ID, map[string]bool{"enabled": false}},              // rota antiga até o 7.3
+		{"POST /api/v1/channels/{id}/verify/resend", "/api/v1/channels/" + canal.ID + "/verify/resend", nil},            // rota antiga até o 7.3
+		{"DELETE /api/v1/channels/{id}", "/api/v1/channels/" + canal.ID, nil},                                           // rota antiga até o 7.3
 		{"GET /api/v1/projects/{projectID}/channels", noProjeto + "/channels", nil},
 		{"POST /api/v1/projects/{projectID}/channels", noProjeto + "/channels", map[string]string{"kind": "email", "email": "outro@exemplo.com"}},
 		{"PATCH /api/v1/projects/{projectID}/channels/{id}", noProjeto + "/channels/" + canal.ID, map[string]bool{"enabled": false}},
 		{"POST /api/v1/projects/{projectID}/channels/{id}/verify/resend", noProjeto + "/channels/" + canal.ID + "/verify/resend", nil},
 		{"DELETE /api/v1/projects/{projectID}/channels/{id}", noProjeto + "/channels/" + canal.ID, nil},
-		{"GET /api/v1/status-pages", "/api/v1/status-pages", nil},
-		{"POST /api/v1/status-pages", "/api/v1/status-pages", map[string]string{"slug": "nova-pagina", "title": "Nova"}},
-		{"PATCH /api/v1/status-pages/{id}", "/api/v1/status-pages/" + pagina.ID, map[string]bool{"published": true}},
+		{"GET /api/v1/status-pages", "/api/v1/status-pages", nil},                                                        // rota antiga até o 7.3
+		{"POST /api/v1/status-pages", "/api/v1/status-pages", map[string]string{"slug": "nova-pagina", "title": "Nova"}}, // rota antiga até o 7.3
+		{"PATCH /api/v1/status-pages/{id}", "/api/v1/status-pages/" + pagina.ID, map[string]bool{"published": true}},     // rota antiga até o 7.3
 		{"GET /api/v1/projects/{projectID}/status-pages", noProjeto + "/status-pages", nil},
 		{"POST /api/v1/projects/{projectID}/status-pages", noProjeto + "/status-pages", map[string]string{"slug": "nova-pagina", "title": "Nova"}},
 		{"PATCH /api/v1/projects/{projectID}/status-pages/{id}", noProjeto + "/status-pages/" + pagina.ID, map[string]bool{"published": true}},
-		{"GET /api/v1/heartbeats", "/api/v1/heartbeats", nil},
-		{"POST /api/v1/heartbeats", "/api/v1/heartbeats", corpoDePeriodo},
-		{"GET /api/v1/heartbeats/{id}", "/api/v1/heartbeats/" + hb, nil},
-		{"PATCH /api/v1/heartbeats/{id}", "/api/v1/heartbeats/" + hb, map[string]string{"name": "outro"}},
-		{"DELETE /api/v1/heartbeats/{id}", "/api/v1/heartbeats/" + hb, nil},
-		{"POST /api/v1/heartbeats/{id}/token/rotate", "/api/v1/heartbeats/" + hb + "/token/rotate", nil},
-		{"POST /api/v1/heartbeats/{id}/clone", "/api/v1/heartbeats/" + hb + "/clone", nil},
-		{"POST /api/v1/heartbeats/{id}/ping-now", "/api/v1/heartbeats/" + hb + "/ping-now", nil},
-		{"GET /api/v1/heartbeats/cron-preview", "/api/v1/heartbeats/cron-preview?expr=0+3+*+*+*&timezone=UTC", nil},
-		{"GET /api/v1/heartbeats/{id}/events", "/api/v1/heartbeats/" + hb + "/events", nil},
-		{"POST /api/v1/heartbeats/{id}/events/clear", "/api/v1/heartbeats/" + hb + "/events/clear", nil},
-		{"GET /api/v1/heartbeats/{id}/incidents", "/api/v1/heartbeats/" + hb + "/incidents", nil},
-		{"POST /api/v1/heartbeats/{id}/incidents/{incident_id}/ack", "/api/v1/heartbeats/" + hb + "/incidents/" + uuid.NewString() + "/ack", nil},
+		{"GET /api/v1/heartbeats", "/api/v1/heartbeats", nil},                                                                                     // rota antiga até o 7.3
+		{"POST /api/v1/heartbeats", "/api/v1/heartbeats", corpoDePeriodo},                                                                         // rota antiga até o 7.3
+		{"GET /api/v1/heartbeats/{id}", "/api/v1/heartbeats/" + hb, nil},                                                                          // rota antiga até o 7.3
+		{"PATCH /api/v1/heartbeats/{id}", "/api/v1/heartbeats/" + hb, map[string]string{"name": "outro"}},                                         // rota antiga até o 7.3
+		{"DELETE /api/v1/heartbeats/{id}", "/api/v1/heartbeats/" + hb, nil},                                                                       // rota antiga até o 7.3
+		{"POST /api/v1/heartbeats/{id}/token/rotate", "/api/v1/heartbeats/" + hb + "/token/rotate", nil},                                          // rota antiga até o 7.3
+		{"POST /api/v1/heartbeats/{id}/clone", "/api/v1/heartbeats/" + hb + "/clone", nil},                                                        // rota antiga até o 7.3
+		{"POST /api/v1/heartbeats/{id}/ping-now", "/api/v1/heartbeats/" + hb + "/ping-now", nil},                                                  // rota antiga até o 7.3
+		{"GET /api/v1/heartbeats/cron-preview", "/api/v1/heartbeats/cron-preview?expr=0+3+*+*+*&timezone=UTC", nil},                               // rota antiga até o 7.3
+		{"GET /api/v1/heartbeats/{id}/events", "/api/v1/heartbeats/" + hb + "/events", nil},                                                       // rota antiga até o 7.3
+		{"POST /api/v1/heartbeats/{id}/events/clear", "/api/v1/heartbeats/" + hb + "/events/clear", nil},                                          // rota antiga até o 7.3
+		{"GET /api/v1/heartbeats/{id}/incidents", "/api/v1/heartbeats/" + hb + "/incidents", nil},                                                 // rota antiga até o 7.3
+		{"POST /api/v1/heartbeats/{id}/incidents/{incident_id}/ack", "/api/v1/heartbeats/" + hb + "/incidents/" + uuid.NewString() + "/ack", nil}, // rota antiga até o 7.3
 		{"GET /api/v1/projects/{projectID}/heartbeats", noProjeto + "/heartbeats", nil},
 		{"POST /api/v1/projects/{projectID}/heartbeats", noProjeto + "/heartbeats", corpoDePeriodo},
 		{"GET /api/v1/projects/{projectID}/heartbeats/{id}", noProjeto + "/heartbeats/" + hb, nil},
@@ -179,7 +199,10 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 	}
 	for _, rota := range rotasRegistradas(t) {
 		_, caminho, _ := strings.Cut(rota, " ")
-		if strings.HasPrefix(caminho, "/api/v1/") && !strings.HasPrefix(caminho, "/api/v1/auth/") {
+		// O callback do OAuth não tem sessão: a credencial é a prova dupla de
+		// state e cookie (rotasPublicas).
+		if strings.HasPrefix(caminho, "/api/v1/") && !strings.HasPrefix(caminho, "/api/v1/auth/") &&
+			!strings.HasPrefix(caminho, "/api/v1/oauth/") {
 			registradas = append(registradas, rota)
 		}
 	}
@@ -201,6 +224,13 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 	if depois := recursosPersistidos(t, a); depois != antes {
 		t.Error("requisição com família revogada modificou recursos persistidos")
 	}
+	var contas int
+	if err := a.pool.QueryRow(context.Background(), `SELECT count(*) FROM users WHERE id = $1`, a.userID).Scan(&contas); err != nil {
+		t.Fatal(err)
+	}
+	if contas != 1 {
+		t.Error("DELETE /me com família revogada apagou a conta")
+	}
 	a.email.mu.Lock()
 	enviosDepois := len(a.email.links)
 	a.email.mu.Unlock()
@@ -220,7 +250,7 @@ func TestResourceAccessStopsAfterEachRevocationCause(t *testing.T) {
 			}
 			token, refresh, _ := familiaComRefresh(t, a)
 			var alvo alvoJSON
-			resp := chamar(t, a, http.MethodPost, "/api/v1/targets", token, alvoValido)
+			resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), token, alvoValido)
 			lerCorpo(t, resp, &alvo)
 			if resp.StatusCode != http.StatusCreated {
 				t.Fatalf("preparar alvo: %d", resp.StatusCode)
@@ -267,8 +297,8 @@ func TestResourceAccessStopsAfterEachRevocationCause(t *testing.T) {
 				}
 			}
 			exigirJWTNaoExpirado(t, a, token)
-			exigirRespostaDeSessao(t, chamar(t, a, http.MethodGet, "/api/v1/targets", token, nil), http.StatusUnauthorized, "unauthorized")
-			exigirRespostaDeSessao(t, chamar(t, a, http.MethodPatch, "/api/v1/targets/"+alvo.ID, token, map[string]string{"name": "alterado após revogação"}), http.StatusUnauthorized, "unauthorized")
+			exigirRespostaDeSessao(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets"), token, nil), http.StatusUnauthorized, "unauthorized")
+			exigirRespostaDeSessao(t, chamar(t, a, http.MethodPatch, rotaNoPadrao(t, a.userID, "/targets/")+alvo.ID, token, map[string]string{"name": "alterado após revogação"}), http.StatusUnauthorized, "unauthorized")
 			if depois := recursosPersistidos(t, a); depois != antes {
 				t.Error("a revogação deixou o JWT modificar recursos")
 			}
@@ -299,7 +329,7 @@ func TestResourceRoutesRejectAbsentExpiredOrAnotherUsersFamily(t *testing.T) {
 				t.Fatal(err)
 			}
 			exigirJWTNaoExpirado(t, a, token)
-			exigirRespostaDeSessao(t, chamar(t, a, http.MethodGet, "/api/v1/targets", token, nil), http.StatusUnauthorized, "unauthorized")
+			exigirRespostaDeSessao(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets"), token, nil), http.StatusUnauthorized, "unauthorized")
 		})
 	}
 }
@@ -316,8 +346,8 @@ func TestResourceRoutesKeepRotatedFamilyAuthorized(t *testing.T) {
 	if atual.FamilyID != familia {
 		t.Fatal("a preparação não rotacionou dentro da família original")
 	}
-	exigirRespostaDeSessao(t, chamar(t, a, http.MethodGet, "/api/v1/targets", token, nil), http.StatusOK, "")
-	exigirRespostaDeSessao(t, chamar(t, a, http.MethodPost, "/api/v1/targets", token, alvoValido), http.StatusCreated, "")
+	exigirRespostaDeSessao(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets"), token, nil), http.StatusOK, "")
+	exigirRespostaDeSessao(t, chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), token, alvoValido), http.StatusCreated, "")
 }
 
 // Só o pool usado pela consulta de sessão falha; os serviços de recurso
@@ -335,11 +365,11 @@ func TestResourceRoutesFailClosedWhenSessionDatabaseFails(t *testing.T) {
 		d.Accounts = account.NewService(sessoes, d.TOTP, d.Clock, testIPHashKey)
 	})
 	token := tokenDe(t, a, a.userID)
-	exigirRespostaDeSessao(t, chamar(t, a, http.MethodGet, "/api/v1/targets", token, nil), http.StatusOK, "")
+	exigirRespostaDeSessao(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets"), token, nil), http.StatusOK, "")
 	antes := recursosPersistidos(t, a)
 	sessoes.Close()
-	exigirRespostaDeSessao(t, chamar(t, a, http.MethodGet, "/api/v1/targets", token, nil), http.StatusInternalServerError, "internal_error")
-	exigirRespostaDeSessao(t, chamar(t, a, http.MethodPost, "/api/v1/channels", token,
+	exigirRespostaDeSessao(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/targets"), token, nil), http.StatusInternalServerError, "internal_error")
+	exigirRespostaDeSessao(t, chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), token,
 		map[string]string{"kind": "email", "email": "nao-enviar@exemplo.com"}), http.StatusInternalServerError, "internal_error")
 	if depois := recursosPersistidos(t, a); depois != antes {
 		t.Error("falha da consulta de sessão deixou modificar recursos")
@@ -358,11 +388,11 @@ func TestResourceSessionGuardKeepsExistingRateLimits(t *testing.T) {
 			a := newAPI(t)
 			token := tokenDe(t, a, a.userID)
 			limite, status := 20, http.StatusOK
-			metodo, caminho := http.MethodGet, "/api/v1/targets"
+			metodo, caminho := http.MethodGet, rotaNoPadrao(t, a.userID, "/targets")
 			var corpo any
 			if modo == "envio" {
 				limite, status = 5, http.StatusBadRequest
-				metodo, caminho = http.MethodPost, "/api/v1/channels"
+				metodo, caminho = http.MethodPost, rotaNoPadrao(t, a.userID, "/channels")
 				corpo = map[string]string{"kind": "inexistente"}
 			}
 			for range limite {

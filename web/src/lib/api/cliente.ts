@@ -1,35 +1,44 @@
 import type { z } from 'zod'
 import { caminho } from './caminho'
-import { enviar, erroDeRede, lerCorpo, lerErro, type Buscar, type Pedido } from './http'
+import { ApiError, enviar, erroDeRede, lerCorpo, lerErro, type Buscar, type Pedido } from './http'
 import {
   Alvo,
   CadastroTotp,
+  Convite,
   AgendamentoEditavel,
   Canal,
   ConfirmacaoTotp,
+  ConfigDoCadastro,
+  DiscordStatus,
+  DiscordStart,
   Heartbeat,
   HeartbeatComPing,
   IncidenteDeHeartbeat,
   InicioDaTroca,
   ListaDeAlvos,
   ListaDeCanais,
+  ListaDeConvites,
   ListaDeEventos,
   ListaDeHeartbeats,
   ListaDeIncidentes,
   ListaDeIncidentesDeHeartbeat,
+  ListaDeMembros,
   ListaDePaginas,
   ListaDeProjetos,
   ListaDeSessoes,
   Incidente,
   Me,
+  Membro,
   PaginaDeStatus,
   Projeto,
   Resumo,
   PreviaDoCron,
+  PreviaDaExclusao,
   Serie,
   type RegraDeConteudo,
 } from './schemas'
 import type { Sessao } from './sessao'
+import type { PapelConhecido } from '@/lib/permissoes'
 
 // A regra do 401 (spec do Plano 6 §3.4; nota do Plano 5 §12; reconciliação,
 // item 3): só "401 unauthorized" FORA de /auth/* renova, e a requisição
@@ -88,7 +97,13 @@ export type EntradaPagina = {
   items: { target_id: string; display_name: string }[]
 }
 
+export type EntradaCadastro = { email: string; password: string; turnstile_token: string; accepted_terms_version: string }
+export type PedidoDeRedefinicao = { email: string; turnstile_token: string }
+export type Redefinicao = { token: string; new_password: string }
+
 export type EntradaProjeto = { name: string }
+
+export type EntradaConvite = { email: string; role: PapelConhecido }
 
 export type TrocaDeSenha = { current_password: string; new_password: string; totp_code?: string }
 
@@ -197,6 +212,24 @@ function criarApiDoProjeto(get: Get, pedir: Pedir, projeto: string) {
     criarPagina: (e: EntradaPagina) => pedir({ metodo: 'POST', caminho: prefixo + '/status-pages', corpo: e }, PaginaDeStatus),
     alterarPagina: (id: string, e: Partial<EntradaPagina>) =>
       pedir({ metodo: 'PATCH', caminho: prefixo + caminho`/status-pages/${id}`, corpo: e }, PaginaDeStatus),
+
+    // A equipe (PR 4). Remover o próprio id é sair do projeto.
+    membros: (sinal?: AbortSignal) => get(prefixo + '/members', ListaDeMembros, sinal),
+    mudarPapel: (userId: string, role: PapelConhecido) =>
+      pedir({ metodo: 'PATCH', caminho: prefixo + caminho`/members/${userId}`, corpo: { role } }, Membro),
+    removerMembro: (userId: string) => pedir({ metodo: 'DELETE', caminho: prefixo + caminho`/members/${userId}` }, null),
+    renomear: (nome: string) => pedir({ metodo: 'PATCH', caminho: prefixo, corpo: { name: nome } }, Projeto),
+
+    // Member e viewer recebem 403 na lista de convites.
+    convites: (sinal?: AbortSignal) => get(prefixo + '/invitations', ListaDeConvites, sinal),
+    convidar: (e: EntradaConvite) => pedir({ metodo: 'POST', caminho: prefixo + '/invitations', corpo: e }, Convite),
+    revogarConvite: (id: string) => pedir({ metodo: 'DELETE', caminho: prefixo + caminho`/invitations/${id}` }, null),
+
+    // A titularidade: propor responde 202 sem corpo (só muda com o aceite).
+    proporTransferencia: (userId: string) =>
+      pedir({ metodo: 'POST', caminho: prefixo + '/titular-transfer', corpo: { user_id: userId } }, null),
+    aceitarTransferencia: () => pedir({ metodo: 'POST', caminho: prefixo + '/titular-transfer/accept' }, Projeto),
+    cancelarTransferencia: () => pedir({ metodo: 'DELETE', caminho: prefixo + '/titular-transfer' }, null),
   }
 }
 
@@ -213,24 +246,21 @@ export type OpcoesDaApi = { prazoDoConfirmMs?: number }
 
 export function criarApi(sessao: Sessao, buscar: Buscar, o: OpcoesDaApi = {}) {
   const prazoDoConfirm = () => AbortSignal.timeout(o.prazoDoConfirmMs ?? PRAZO_DO_CONFIRM)
-  // Sem esquema não há corpo a devolver: as sobrecargas dizem isso no tipo, e o
-  // `undefined as T` que fingia um T qualquer deixa de existir.
-  function pedir(p: Omit<Pedido, 'token'>, esquema: null): Promise<void>
-  function pedir<T>(p: Omit<Pedido, 'token'>, esquema: z.ZodType<T>): Promise<T>
-  async function pedir<T>(p: Omit<Pedido, 'token'>, esquema: z.ZodType<T> | null): Promise<T | undefined> {
-    const sinalDaConsulta = p.metodo === 'GET' ? p.sinal : undefined
+  // A resposta crua permite baixar o anexo com a mesma regra de refresh.
+  async function pedirResposta(p: Omit<Pedido, 'token'>): Promise<Response> {
+    const sinalDoPedido = p.sinal
     const usado = sessao.token()
     let r = await enviar(buscar, { ...p, token: usado })
-    sinalDaConsulta?.throwIfAborted()
+    sinalDoPedido?.throwIfAborted()
     if (r.status === 401) {
       const erro = await lerErro(r)
-      sinalDaConsulta?.throwIfAborted()
+      sinalDoPedido?.throwIfAborted()
       // Sem token não há o que renovar: é uma requisição que ainda voava
       // quando a sessão acabou. Renovar aqui rodaria um refresh com o cookie
       // já apagado e trocaria o motivo do fim da sessão.
       if (usado === null || !podeRenovar(p.caminho, erro.code)) throw erro
       const novo = await sessao.renovar(usado)
-      sinalDaConsulta?.throwIfAborted()
+      sinalDoPedido?.throwIfAborted()
       if (!novo) {
         // A sessão pode já ter acabado por outro motivo enquanto o refresh
         // voava (sair, encerrar aqui): o motivo que vale é o primeiro.
@@ -238,10 +268,10 @@ export function criarApi(sessao: Sessao, buscar: Buscar, o: OpcoesDaApi = {}) {
         throw erro
       }
       r = await enviar(buscar, { ...p, token: novo })
-      sinalDaConsulta?.throwIfAborted()
+      sinalDoPedido?.throwIfAborted()
       if (r.status === 401) {
         const outro = await lerErro(r)
-        sinalDaConsulta?.throwIfAborted()
+        sinalDoPedido?.throwIfAborted()
         // Como acima: se a sessão acabou enquanto a repetição voava, o
         // motivo que vale é o primeiro.
         if (sessao.estado() === 'autenticado' && podeRenovar(p.caminho, outro.code)) sessao.encerrar('expirou')
@@ -249,13 +279,80 @@ export function criarApi(sessao: Sessao, buscar: Buscar, o: OpcoesDaApi = {}) {
       }
     }
     if (!r.ok) throw await lerErro(r)
+    return r
+  }
+
+  function pedir(p: Omit<Pedido, 'token'>, esquema: null): Promise<void>
+  function pedir<T>(p: Omit<Pedido, 'token'>, esquema: z.ZodType<T>): Promise<T>
+  async function pedir<T>(p: Omit<Pedido, 'token'>, esquema: z.ZodType<T> | null): Promise<T | undefined> {
+    const r = await pedirResposta(p)
     if (esquema === null) return undefined
     // Com esquema, um 204 ou um corpo vazio não é um T: o lerCorpo falha com o
     // ApiError 'unexpected' de sempre, em vez de devolver undefined com tipo T.
     return lerCorpo(r, esquema)
   }
 
-  async function get<T>(rota: string, esquema: z.ZodType<T>, cancelamento?: AbortSignal): Promise<T> {
+  // Uma resposta da conta anterior não pode produzir arquivo nem sucesso
+  // depois de sair e entrar de novo. O refresh do token não muda a conta.
+  async function naSessaoAtual<T>(operacao: (sinal: AbortSignal) => Promise<T>): Promise<T> {
+    let encerrada = sessao.estado() !== 'autenticado'
+    const vida = new AbortController()
+    const parar = sessao.assinar(() => {
+      if (sessao.estado() !== 'autenticado') {
+        encerrada = true
+        vida.abort(new DOMException('A sessão mudou.', 'AbortError'))
+      }
+    })
+    try {
+      const resultado = await operacao(vida.signal)
+      if (encerrada) throw new DOMException('A sessão mudou.', 'AbortError')
+      return resultado
+    } finally {
+      parar()
+    }
+  }
+
+  async function excluir(rota: string, corpo: unknown): Promise<void> {
+    await naSessaoAtual(async (sinal) => {
+      const r = await pedirResposta({ metodo: 'DELETE', caminho: rota, corpo, sinal: AbortSignal.any([sinal, prazoDoConfirm()]) })
+      if (r.status !== 204) throw new ApiError(r.status, 'unexpected', 'O servidor não confirmou a exclusão.')
+    })
+  }
+
+  async function exportarDados(): Promise<{ arquivo: Blob; nome: string }> {
+    return naSessaoAtual(async (sinal) => {
+      const r = await pedirResposta({ metodo: 'GET', caminho: '/me/export', sinal: AbortSignal.any([sinal, AbortSignal.timeout(10 * 60_000)]) })
+      if (r.status !== 200) throw new ApiError(r.status, 'unexpected', 'O servidor não enviou a exportação.')
+      let arquivo: Blob
+      try { arquivo = await r.blob() } catch { throw erroDeRede() }
+      // Aceita somente nomes simples de JSON. Caminhos, URLs e extensões
+      // executáveis nunca chegam ao atributo download.
+      const nome = /(?:^|;)\s*filename="([a-zA-Z0-9][a-zA-Z0-9_-]{0,100}\.json)"(?:;|$)/i
+        .exec(r.headers.get('Content-Disposition') ?? '')?.[1] ?? 'stillon-export.json'
+      return { arquivo, nome }
+    })
+  }
+
+  // As rotas públicas do cadastro dispensam o token de acesso e os cookies
+  // de sessão. Um 401 volta ao chamador sem renovar a sessão.
+  function publico(p: Omit<Pedido, 'token'>, esquema: null): Promise<void>
+  function publico<T>(p: Omit<Pedido, 'token'>, esquema: z.ZodType<T>): Promise<T>
+  async function publico<T>(p: Omit<Pedido, 'token'>, esquema: z.ZodType<T> | null): Promise<T | undefined> {
+    // O GET já chega com o prazo do get(); as mutações ganham o mesmo prazo
+    // do login, para uma rede presa não deixar o formulário sem resposta.
+    const r = await enviar(buscar, { ...p, sinal: p.sinal ?? AbortSignal.timeout(PRAZO_DA_CONSULTA_MS) }, 'omit')
+    if (!r.ok) throw await lerErro(r)
+    return esquema === null ? undefined : lerCorpo(r, esquema)
+  }
+
+  // O GET com prazo e cancelamento; quem envia é o pedir (com sessão) ou o
+  // publico (sem token).
+  async function get<T>(
+    rota: string,
+    esquema: z.ZodType<T>,
+    cancelamento?: AbortSignal,
+    enviarPedido: (p: Omit<Pedido, 'token'>, esquema: z.ZodType<T>) => Promise<T> = pedir,
+  ): Promise<T> {
     if (cancelamento?.aborted) throw cancelamento.reason
     const controlador = new AbortController()
     // O prazo de rede usa o relógio nativo, como a sessão. Ele é
@@ -278,7 +375,7 @@ export function criarApi(sessao: Sessao, buscar: Buscar, o: OpcoesDaApi = {}) {
     prazo.addEventListener('abort', abortarPorPrazo, { once: true })
     try {
       return await Promise.race([
-        pedir({ metodo: 'GET', caminho: rota, sinal: controlador.signal }, esquema),
+        enviarPedido({ metodo: 'GET', caminho: rota, sinal: controlador.signal }, esquema),
         cancelada,
       ])
     } finally {
@@ -289,10 +386,37 @@ export function criarApi(sessao: Sessao, buscar: Buscar, o: OpcoesDaApi = {}) {
 
   return {
     me: (sinal?: AbortSignal) => get('/me', Me, sinal),
+    previaDaExclusao: (sinal?: AbortSignal) => naSessaoAtual((vida) => get('/me/deletion-preview', PreviaDaExclusao, sinal ? AbortSignal.any([sinal, vida]) : vida)),
+    exportarDados,
+    excluirConta: (entrada: { password: string; totp_code?: string }) => excluir('/me', entrada),
+    excluirProjeto: (id: string, name: string) => excluir(caminho`/projects/${id}`, { name }),
+
+    discordAccount: (sinal?: AbortSignal) => get('/me/discord', DiscordStatus, sinal),
+    iniciarDiscord: () => pedir({ metodo: 'POST', caminho: '/me/discord/authorize' }, DiscordStart),
+    verificarDiscord: () => pedir({ metodo: 'POST', caminho: '/me/discord/check' }, DiscordStatus),
+    desvincularDiscord: () => pedir({ metodo: 'DELETE', caminho: '/me/discord' }, DiscordStatus),
+
+    // Cadastro público (PR 3). O resend é o único com sessão: reenvia a
+    // confirmação para o e-mail da conta logada.
+    // O tipo explícito: com o publico (sobrecarregado) como enviarPedido, a
+    // inferência do get caía em unknown.
+    configDoCadastro: (sinal?: AbortSignal) =>
+      get<ConfigDoCadastro>('/auth/signup-config', ConfigDoCadastro, sinal, publico),
+    cadastrar: (e: EntradaCadastro) => publico({ metodo: 'POST', caminho: '/auth/signup', corpo: e }, null),
+    // A senha do cadastro: o link sozinho não habilita a conta.
+    confirmarEmail: (token: string, senha: string) =>
+      publico({ metodo: 'POST', caminho: '/auth/email/confirm', corpo: { token, password: senha } }, null),
+    reenviarConfirmacao: () => pedir({ metodo: 'POST', caminho: '/auth/email/resend' }, null),
+    pedirRedefinicao: (e: PedidoDeRedefinicao) =>
+      publico({ metodo: 'POST', caminho: '/auth/password/forgot', corpo: e }, null),
+    redefinirSenha: (e: Redefinicao) => publico({ metodo: 'POST', caminho: '/auth/password/reset', corpo: e }, null),
 
     projetos: (sinal?: AbortSignal) => get('/projects', ListaDeProjetos, sinal),
     criarProjeto: (e: EntradaProjeto) => pedir({ metodo: 'POST', caminho: '/projects', corpo: e }, Projeto),
     doProjeto: (id: string): ApiDoProjeto => criarApiDoProjeto(get, pedir, id),
+    // O aceite é da conta: o projeto vem do convite do token.
+    aceitarConvite: (token: string) =>
+      pedir({ metodo: 'POST', caminho: '/invitations/accept', corpo: { token } }, Projeto),
 
     sessoes: (sinal?: AbortSignal) => get('/sessions', ListaDeSessoes, sinal),
     encerrarSessao: (id: string) => pedir({ metodo: 'DELETE', caminho: caminho`/sessions/${id}` }, null),

@@ -15,6 +15,7 @@ import (
 	"net/mail"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -76,7 +77,9 @@ const keyLen = 32
 const shutdownGrace = 15 * time.Second
 
 // requestTimeout termina o trabalho no banco antes do WriteTimeout de 30 s
-// do servidor, deixando margem para responder com o envelope de erro.
+// do servidor, deixando margem para responder com o envelope de erro. A
+// exportação da conta (GET /api/v1/me/export) é a exceção: tem prazo próprio
+// (httpapi.prazoExportacao) e renova o prazo de escrita a cada escrita.
 const requestTimeout = 15 * time.Second
 
 type Config struct {
@@ -127,10 +130,92 @@ type Config struct {
 	// de e-mail fica indisponível.
 	ResendAPIKey string
 	EmailFrom    string
+
+	// AccountEmailFrom é o remetente dos e-mails de conta (confirmação,
+	// redefinição de senha, verificação de canal). Opcional: vazio, vale o
+	// EmailFrom. Exige o Resend configurado.
+	AccountEmailFrom string
+
+	// Par do Turnstile da Cloudflare, para o cadastro público e o "esqueci
+	// a senha". Os dois andam juntos; vazios, o cadastro fica desligado. A
+	// site key é pública (vai ao painel); o secret, não.
+	TurnstileSiteKey   string
+	TurnstileSecretKey string
+
+	// Vinculação com o Discord: as seis andam juntas; vazias, a função fica
+	// desligada. O client secret e o token do bot são segredos, como a
+	// ResendAPIKey: o main os embrulha em crypto.Secret ao montar o cliente.
+	// O convite é validado por discordlink.ParseInviteURL no main, porque
+	// este pacote só importa a biblioteca padrão.
+	DiscordOAuthClientID     string
+	DiscordOAuthClientSecret string
+	DiscordBotToken          string
+	DiscordGuildID           string
+	DiscordVerifiedRoleID    string
+	DiscordInviteURL         string
+
+	// DiscordAllowInsecureLoopback permite o callback do OAuth em http, só
+	// com PUBLIC_BASE_URL http de loopback (desenvolvimento local). Padrão
+	// false; nunca vale para http remoto.
+	DiscordAllowInsecureLoopback bool
+}
+
+// DiscordEnabled diz se o operador configurou a vinculação com o Discord: as
+// seis variáveis definidas.
+func (c *Config) DiscordEnabled() bool {
+	for _, v := range c.discord() {
+		if v == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// discord devolve os valores das seis variáveis na ordem de discordNomes.
+func (c *Config) discord() [6]string {
+	return [6]string{
+		c.DiscordOAuthClientID, c.DiscordOAuthClientSecret, c.DiscordBotToken,
+		c.DiscordGuildID, c.DiscordVerifiedRoleID, c.DiscordInviteURL,
+	}
+}
+
+// discordNomes são as variáveis da vinculação, na ordem de Config.discord.
+var discordNomes = [6]string{
+	"DISCORD_OAUTH_CLIENT_ID", "DISCORD_OAUTH_CLIENT_SECRET", "DISCORD_BOT_TOKEN",
+	"DISCORD_GUILD_ID", "DISCORD_VERIFIED_ROLE_ID", "DISCORD_INVITE_URL",
 }
 
 // EmailEnabled diz se o operador configurou o envio de e-mail.
 func (c *Config) EmailEnabled() bool { return c.ResendAPIKey != "" }
+
+// SignupEnabled diz se o cadastro público está ligado: exige o par do
+// Turnstile e o e-mail, porque sem e-mail ninguém confirma a conta.
+func (c *Config) SignupEnabled() bool {
+	return c.TurnstileSiteKey != "" && c.TurnstileSecretKey != "" && c.EmailEnabled()
+}
+
+// RemetenteDeConta é o remetente dos e-mails de conta: ACCOUNT_EMAIL_FROM
+// ou, vazio, o EMAIL_FROM.
+func (c *Config) RemetenteDeConta() string {
+	if c.AccountEmailFrom != "" {
+		return c.AccountEmailFrom
+	}
+	return c.EmailFrom
+}
+
+// HostDoTurnstile é o hostname que o siteverify precisa devolver: o da
+// PUBLIC_BASE_URL em produção. Em dev, vazio desliga a conferência, porque
+// as chaves de teste respondem sempre example.com.
+func (c *Config) HostDoTurnstile() string {
+	if !emProducao(c.PublicBaseURL) {
+		return ""
+	}
+	u, err := url.Parse(c.PublicBaseURL)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}
 
 // Load recebe getenv como parâmetro em vez de chamar os.Getenv diretamente.
 // Isso torna a função pura e testável sem mexer no ambiente do processo de
@@ -164,12 +249,27 @@ func Load(getenv func(string) string) (*Config, error) {
 		ContentRulesPerHost: l.regrasPorHost("CONTENT_RULES_PER_HOST"),
 		ResendAPIKey:        strings.TrimSpace(getenv("RESEND_API_KEY")),
 		EmailFrom:           strings.TrimSpace(getenv("EMAIL_FROM")),
+		AccountEmailFrom:    strings.TrimSpace(getenv("ACCOUNT_EMAIL_FROM")),
+		TurnstileSiteKey:    strings.TrimSpace(getenv("TURNSTILE_SITE_KEY")),
+		TurnstileSecretKey:  strings.TrimSpace(getenv("TURNSTILE_SECRET_KEY")),
+
+		DiscordOAuthClientID:         strings.TrimSpace(getenv("DISCORD_OAUTH_CLIENT_ID")),
+		DiscordOAuthClientSecret:     strings.TrimSpace(getenv("DISCORD_OAUTH_CLIENT_SECRET")),
+		DiscordBotToken:              strings.TrimSpace(getenv("DISCORD_BOT_TOKEN")),
+		DiscordGuildID:               strings.TrimSpace(getenv("DISCORD_GUILD_ID")),
+		DiscordVerifiedRoleID:        strings.TrimSpace(getenv("DISCORD_VERIFIED_ROLE_ID")),
+		DiscordInviteURL:             strings.TrimSpace(getenv("DISCORD_INVITE_URL")),
+		DiscordAllowInsecureLoopback: l.booleano("DISCORD_ALLOW_INSECURE_LOOPBACK"),
 	}
 
 	l.exigirEmailPareado(cfg)
+	l.exigirRemetenteDeConta(cfg)
+	l.exigirTurnstilePareado(cfg)
+	l.exigirDiscord(cfg)
 	avisarSeFaltaListaDeProxies(cfg)
 	l.exigirListaDaHospedagem(cfg)
 	l.recusarChavesDeDemo(cfg)
+	l.recusarTurnstileDeTeste(cfg)
 	cfg.LogLevel = l.nivelDeLog()
 
 	if len(l.errs) > 0 {
@@ -202,6 +302,21 @@ func (l *leitor) opcional(name, def string) string {
 		return v
 	}
 	return def
+}
+
+// booleano lê uma variável true/false; vazia é false. A mensagem omite o
+// valor, como as demais.
+func (l *leitor) booleano(name string) bool {
+	raw := strings.TrimSpace(l.getenv(name))
+	if raw == "" {
+		return false
+	}
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		l.falha("%s precisa ser true ou false", name)
+		return false
+	}
+	return v
 }
 
 func (l *leitor) chave(name string) []byte {
@@ -415,6 +530,68 @@ func (l *leitor) exigirEmailPareado(cfg *Config) {
 	}
 }
 
+// exigirRemetenteDeConta aplica ao ACCOUNT_EMAIL_FROM a regra do
+// exigirEmailPareado: sem o Resend, o remetente não serve para nada, e o
+// boot recusa o esquecimento; com ele, precisa ser um endereço válido.
+func (l *leitor) exigirRemetenteDeConta(cfg *Config) {
+	switch {
+	case cfg.AccountEmailFrom == "":
+	case cfg.ResendAPIKey == "":
+		l.errs = append(l.errs, errors.New("ACCOUNT_EMAIL_FROM exige RESEND_API_KEY e EMAIL_FROM: defina as três, ou deixe ACCOUNT_EMAIL_FROM vazia"))
+	default:
+		if _, err := mail.ParseAddress(cfg.AccountEmailFrom); err != nil {
+			l.errs = append(l.errs, errors.New("ACCOUNT_EMAIL_FROM não é um endereço válido (use \"Nome <a@b.com>\" ou a@b.com)"))
+		}
+	}
+}
+
+// exigirTurnstilePareado cobra que o par do Turnstile anda junto. Sem
+// nenhuma das duas, o cadastro fica desligado; com só uma, o boot recusa.
+func (l *leitor) exigirTurnstilePareado(cfg *Config) {
+	if (cfg.TurnstileSiteKey == "") != (cfg.TurnstileSecretKey == "") {
+		l.errs = append(l.errs, errors.New("TURNSTILE_SITE_KEY e TURNSTILE_SECRET_KEY andam juntas: defina as duas, ou nenhuma"))
+	}
+}
+
+// snowflakeDoDiscord é o formato de um ID do Discord, o mesmo dos CHECKs de
+// discord_links e do discordapi: servidor e cargo fora dele virariam uma
+// falha de configuração só no worker, depois do boot.
+var snowflakeDoDiscord = regexp.MustCompile(`^[1-9][0-9]{16,19}$`)
+
+// exigirDiscord cobra que as seis variáveis do Discord andam juntas, como o
+// par do Resend, e que o callback do OAuth nunca caia para http remoto: com a
+// função ligada, PUBLIC_BASE_URL é https, ou http de loopback com a flag
+// explícita. A flag fora do loopback é recusada mesmo com a função desligada.
+// As mensagens nomeiam as variáveis e nunca repetem um valor.
+func (l *leitor) exigirDiscord(cfg *Config) {
+	var faltam []string
+	for i, v := range cfg.discord() {
+		if v == "" {
+			faltam = append(faltam, discordNomes[i])
+		}
+	}
+	if len(faltam) > 0 && len(faltam) < len(discordNomes) {
+		l.falha("%s andam juntas: defina as seis, ou nenhuma (faltam: %s)",
+			strings.Join(discordNomes[:], ", "), strings.Join(faltam, ", "))
+	}
+	if cfg.DiscordEnabled() {
+		for _, id := range []struct{ nome, valor string }{
+			{"DISCORD_GUILD_ID", cfg.DiscordGuildID}, {"DISCORD_VERIFIED_ROLE_ID", cfg.DiscordVerifiedRoleID},
+		} {
+			if !snowflakeDoDiscord.MatchString(id.valor) {
+				l.falha("%s precisa ser um ID do Discord: só dígitos, de 17 a 20, sem zero à esquerda", id.nome)
+			}
+		}
+	}
+	if cfg.DiscordAllowInsecureLoopback && (EhHTTPS(cfg.PublicBaseURL) || !hostLocal(cfg.PublicBaseURL)) {
+		l.falha("DISCORD_ALLOW_INSECURE_LOOPBACK=true só vale com PUBLIC_BASE_URL http em localhost ou num IP de loopback")
+	}
+	if cfg.DiscordEnabled() && !EhHTTPS(cfg.PublicBaseURL) && !cfg.DiscordAllowInsecureLoopback {
+		l.falha("a vinculação Discord exige PUBLIC_BASE_URL https " +
+			"(em desenvolvimento local, http de loopback com DISCORD_ALLOW_INSECURE_LOOPBACK=true)")
+	}
+}
+
 // avisarSeFaltaListaDeProxies cobre o https sem lista de proxies, que quase
 // sempre significa "esqueci de configurar": o deploy é atrás de um proxy, e sem
 // a lista todo o rate limit por IP e todo o ip_hash da auditoria colapsam num
@@ -452,6 +629,35 @@ func (l *leitor) recusarChavesDeDemo(cfg *Config) {
 			l.falha("%s é uma chave de demonstração do compose.yaml, pública no repositório; "+
 				"ela só é aceita com PUBLIC_BASE_URL http em localhost ou num IP de loopback; "+
 				"gere uma com `openssl rand -base64 32`", k.nome)
+		}
+	}
+}
+
+// prefixosDeTesteDoTurnstile são os das chaves de teste públicas da
+// Cloudflare (site keys e secrets): 1x passa sempre, 2x falha sempre, 3x
+// força o desafio interativo ou responde token já usado.
+var prefixosDeTesteDoTurnstile = []string{"1x00000000", "2x00000000", "3x00000000"}
+
+// recusarTurnstileDeTeste faz as chaves de teste do Turnstile só valerem
+// fora de produção (a mesma regra das chaves de demo). O secret de teste
+// aceita o token fixo que qualquer um conhece: em produção, o cadastro
+// ficaria aberto a robôs. Recusa com o e-mail ligado ou não, porque ligar o
+// e-mail depois não deve abrir o cadastro com a chave errada.
+func (l *leitor) recusarTurnstileDeTeste(cfg *Config) {
+	if !emProducao(cfg.PublicBaseURL) {
+		return
+	}
+	for _, k := range []struct{ nome, valor string }{
+		{"TURNSTILE_SITE_KEY", cfg.TurnstileSiteKey},
+		{"TURNSTILE_SECRET_KEY", cfg.TurnstileSecretKey},
+	} {
+		for _, p := range prefixosDeTesteDoTurnstile {
+			if strings.HasPrefix(k.valor, p) {
+				l.falha("%s é uma chave de teste do Turnstile, pública na documentação da Cloudflare; "+
+					"ela só é aceita com PUBLIC_BASE_URL http em localhost ou num IP de loopback; "+
+					"use as chaves do widget criado no painel da Cloudflare", k.nome)
+				break
+			}
 		}
 	}
 }
@@ -623,5 +829,17 @@ func (c *Config) LogValue() slog.Value {
 		slog.Bool("email_enabled", c.EmailEnabled()),
 		slog.String("email_from", c.EmailFrom),
 		slog.String("resend_api_key", "[REDACTED]"),
+		slog.String("account_email_from", c.AccountEmailFrom),
+		slog.Bool("signup_enabled", c.SignupEnabled()),
+		slog.String("turnstile_site_key", c.TurnstileSiteKey),
+		slog.String("turnstile_secret_key", "[REDACTED]"),
+		slog.Bool("discord_enabled", c.DiscordEnabled()),
+		slog.String("discord_oauth_client_id", c.DiscordOAuthClientID),
+		slog.String("discord_oauth_client_secret", "[REDACTED]"),
+		slog.String("discord_bot_token", "[REDACTED]"),
+		slog.String("discord_guild_id", c.DiscordGuildID),
+		slog.String("discord_verified_role_id", c.DiscordVerifiedRoleID),
+		slog.String("discord_invite_url", c.DiscordInviteURL),
+		slog.Bool("discord_allow_insecure_loopback", c.DiscordAllowInsecureLoopback),
 	)
 }

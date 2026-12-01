@@ -29,6 +29,14 @@ const donoDoEscopoDeProjeto = "internal/storage/scope.go"
 // storage.InProjectTx, que confere a pertença antes de ligar o projeto.
 var chamadoresDeScopeToUser = []string{
 	"internal/account/account.go",
+	// signup: o usuário nasce na transação e o escopo é ligado para o Projeto
+	// padrão e o token.
+	"internal/account/cadastro.go",
+	// reset: o dono só é conhecido depois de consumir o token.
+	"internal/account/recuperacao.go",
+	// suspend/unsuspend (CLI): users e sessions são da pessoa, não de projeto;
+	// o escopo do usuário abre a RLS de sessions (00029) para a revogação.
+	"internal/account/suspensao.go",
 	"internal/auth/store.go",
 	"internal/auth/totp.go",
 	"internal/storage/scope.go",
@@ -41,7 +49,13 @@ var chamadoresDeScopeToUser = []string{
 // consulta devolve vazio em silêncio e a contagem dá zero.
 var chamadoresDeInUserTx = map[string]string{
 	"internal/account/account.go":       "conta e perfil da pessoa",
+	"internal/account/cadastro.go":      "emissão de confirmação do endereço da própria conta",
+	"internal/account/recuperacao.go":   "emissão de redefinição da senha da conta",
+	"internal/account/tokens.go":        "conclusão da entrega dos links da conta",
+	"internal/account/uso.go":           "relatório de uso do titular para o operador (CLI)",
 	"internal/auth/provas.go":           "provas de família de sessão (00029)",
+	"internal/discordlink/store.go":     "vínculo Discord da própria conta (conta, não projeto)",
+	"internal/exportacao/exportacao.go": "exportação: conta, sessões, auditoria e a lista de vínculos da pessoa; os projetos vão em InProjectTx",
 	"internal/tenancy/pgstore/store.go": "projects e project_members: a lista e o Projeto padrão da pessoa",
 	"internal/storage/scope.go":         "definição",
 }
@@ -56,6 +70,16 @@ var chamadoresDeInProjectPgxTx = map[string]string{
 	"internal/storage/testdb/projeto.go": "sementes de teste no escopo de projeto",
 }
 
+// chamadoresDeInAccountDeletionTx são os .go de produção que podem usar
+// storage.InAccountDeletionTx, a transação da exclusão de conta que entra nos
+// projetos da pessoa um a um. Ela liga app.project_id por um caminho que não é
+// InProjectTx (sem o filtro de suspensão): a lista fechada impede que vire
+// atalho para outro uso.
+var chamadoresDeInAccountDeletionTx = map[string]string{
+	"internal/storage/scope.go":    "definição",
+	"internal/account/exclusao.go": "exclusão de conta e a prévia (Task 6)",
+}
+
 // diretoriosForaDaVarredura nunca têm código de produção do módulo, e alguns
 // (.claude/, .git/) guardam worktrees de outras sessões que este teste não
 // pode ler.
@@ -67,12 +91,13 @@ var diretoriosForaDaVarredura = map[string]bool{
 type usoDeEscopo struct {
 	arquivo string // relativo à raiz do módulo, com "/"
 	linha   int
-	oque    string // ScopeToProject, ScopeToUser, InUserTx, InProjectPgxTx ou "app.project_id"
+	oque    string // ScopeToProject, ScopeToUser, InUserTx, InProjectPgxTx, InAccountDeletionTx, "app.project_id" ou gucDoConvite
 }
 
 // usosDeEscopo varre os .go de produção sob raiz (sem _test.go, sem o código
 // gerado de internal/storage/db e sem diretórios ocultos) e devolve cada
-// identificador ScopeToProject, ScopeToUser, InUserTx ou InProjectPgxTx e cada literal de string com
+// identificador ScopeToProject, ScopeToUser, InUserTx, InProjectPgxTx ou
+// InAccountDeletionTx e cada literal de string com
 // app.project_id. Lê a árvore sintática: comentário que cita o nome não conta.
 func usosDeEscopo(t *testing.T, raiz string) []usoDeEscopo {
 	t.Helper()
@@ -105,15 +130,21 @@ func usosDeEscopo(t *testing.T, raiz string) []usoDeEscopo {
 			switch no := n.(type) {
 			case *ast.Ident:
 				if no.Name == "ScopeToProject" || no.Name == "ScopeToUser" || no.Name == "InUserTx" ||
-					no.Name == "InProjectPgxTx" {
+					no.Name == "InProjectPgxTx" || no.Name == "InAccountDeletionTx" {
 					usos = append(usos, usoDeEscopo{rel, fset.Position(no.Pos()).Line, no.Name})
 				}
 			case *ast.BasicLit:
 				if no.Kind != token.STRING {
 					return true
 				}
-				if texto, err := strconv.Unquote(no.Value); err == nil && strings.Contains(texto, "app.project_id") {
-					usos = append(usos, usoDeEscopo{rel, fset.Position(no.Pos()).Line, "app.project_id"})
+				texto, err := strconv.Unquote(no.Value)
+				if err != nil {
+					return true
+				}
+				for _, guc := range []string{"app.project_id", gucDoConvite} {
+					if strings.Contains(texto, guc) {
+						usos = append(usos, usoDeEscopo{rel, fset.Position(no.Pos()).Line, guc})
+					}
 				}
 			}
 			return true
@@ -221,6 +252,34 @@ func TestInProjectPgxTxOnlyInKnownCallers(t *testing.T) {
 	}
 }
 
+// A transação da exclusão de conta liga app.project_id sem o filtro de
+// suspensão de InProjectTx: fica na lista fechada, para não virar atalho.
+func TestInAccountDeletionTxOnlyInKnownCallers(t *testing.T) {
+	raiz, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vistosEmScope := 0
+	for _, u := range usosDeEscopo(t, raiz) {
+		if u.oque != "InAccountDeletionTx" {
+			continue
+		}
+		if u.arquivo == "internal/storage/scope.go" {
+			vistosEmScope++
+		}
+		if _, ok := chamadoresDeInAccountDeletionTx[u.arquivo]; !ok {
+			t.Errorf("%s:%d usa InAccountDeletionTx fora da lista conhecida (%s). Ela só serve à "+
+				"exclusão de conta; para o resto, use storage.InProjectTx. Se o uso for mesmo "+
+				"necessário, acrescente o arquivo a chamadoresDeInAccountDeletionTx com o motivo.",
+				u.arquivo, u.linha, strings.Join(slices.Sorted(maps.Keys(chamadoresDeInAccountDeletionTx)), ", "))
+		}
+	}
+	// Sem achar nem a definição em scope.go, a varredura não olhou nada.
+	if vistosEmScope == 0 {
+		t.Errorf("a varredura de %s não achou InAccountDeletionTx em scope.go; ela deixou de enxergar o código", raiz)
+	}
+}
+
 // gucDeProjeto casa as escritas em app.project_id: set_config('app.project_id',
 // ...) e SET [LOCAL|SESSION] app.project_id. Ler (current_setting) não casa.
 var gucDeProjeto = regexp.MustCompile(
@@ -240,10 +299,17 @@ func achadosDeGUCDeProjeto(arquivo, sql string) []string {
 	return achados
 }
 
-// migrationDaCota é a das funções de cota do titular: a única, fora de
-// ScopeToProject, que escreve em app.project_id, e só para zerá-lo durante a
-// contagem e devolvê-lo ao valor que guardou (nenhuma liga projeto novo).
-var migrationDaCota = filepath.Join("migrations", "00045_contagem_de_cota_do_titular.sql")
+// migrationsDaCota são as das funções de cota: as únicas, fora de
+// ScopeToProject, que escrevem em app.project_id, e só para zerá-lo durante a
+// contagem e devolvê-lo ao valor que guardaram (nenhuma liga projeto novo). A
+// 00045 tem as do titular; a 00051, cota_do_receptor, a cota de quem recebe a
+// titularidade, que só o pendente da proposta chama (PR 4.3); a 00054,
+// uso_do_titular, o relatório de uso para o operador (PR 5.7).
+var migrationsDaCota = []string{
+	filepath.Join("migrations", "00045_contagem_de_cota_do_titular.sql"),
+	filepath.Join("migrations", "00051_transferencia_de_titular.sql"),
+	filepath.Join("migrations", "00054_uso_do_titular.sql"),
+}
 
 var (
 	// escritaDaCota casa as duas formas aceitas na 00045: set_config local de
@@ -334,15 +400,16 @@ func TestOnlyScopeSQLSetsProjectGUC(t *testing.T) {
 		caminhos = append(caminhos, achados...)
 	}
 
-	viuScopeToProject, zeramNaCota, restauramNaCota := false, 0, 0
+	viuScopeToProject := false
+	zeramNaCota, restauramNaCota := map[string]int{}, map[string]int{}
 	for _, c := range caminhos {
 		conteudo, err := os.ReadFile(c)
 		if err != nil {
 			t.Fatal(err)
 		}
 		sql := string(conteudo)
-		if c == migrationDaCota {
-			sql, zeramNaCota, restauramNaCota = semEscritasDaCota(sql)
+		if slices.Contains(migrationsDaCota, c) {
+			sql, zeramNaCota[c], restauramNaCota[c] = semEscritasDaCota(sql)
 		}
 		for _, achado := range achadosDeGUCDeProjeto(c, sql) {
 			if c == filepath.Join("queries", "scope.sql") && blocoDaLinha(sql, linhaDoAchado(t, achado)) == "ScopeToProject" {
@@ -357,14 +424,16 @@ func TestOnlyScopeSQLSetsProjectGUC(t *testing.T) {
 	if !viuScopeToProject {
 		t.Error("a varredura não achou o set_config de ScopeToProject em queries/scope.sql; ela deixou de enxergar o SQL")
 	}
-	if zeramNaCota == 0 || restauramNaCota == 0 {
-		t.Errorf("a varredura achou %d escrita(s) que zeram e %d que restauram app.project_id em %s; "+
-			"queria as duas formas: ela deixou de enxergar a migration", zeramNaCota, restauramNaCota, migrationDaCota)
+	for _, m := range migrationsDaCota {
+		if zeramNaCota[m] == 0 || restauramNaCota[m] == 0 {
+			t.Errorf("a varredura achou %d escrita(s) que zeram e %d que restauram app.project_id em %s; "+
+				"queria as duas formas: ela deixou de enxergar a migration", zeramNaCota[m], restauramNaCota[m], m)
+		}
 	}
 }
 
 // gucsDaCota são os GUCs que abrem os projetos do titular às políticas
-// <t>_cota_select. Só as funções da 00045 os ligam, e elas os zeram de novo
+// <t>_cota_select. Só as funções de cota (00045 e 00051) os ligam, e elas os zeram de novo
 // antes de sair.
 var gucsDaCota = []string{"app.cota_titular_id", "app.cota_projetos"}
 
@@ -381,7 +450,7 @@ func TestOnlyQuotaFunctionsUseQuotaGUCs(t *testing.T) {
 		return ""
 	}
 
-	viuNaMigration := false
+	viuNaMigration := map[string]bool{}
 	for _, padrao := range []string{"queries/*.sql", "migrations/*.sql"} {
 		caminhos, err := filepath.Glob(padrao)
 		if err != nil {
@@ -398,15 +467,17 @@ func TestOnlyQuotaFunctionsUseQuotaGUCs(t *testing.T) {
 			guc := cita(string(conteudo))
 			switch {
 			case guc == "":
-			case c == migrationDaCota:
-				viuNaMigration = true
+			case slices.Contains(migrationsDaCota, c):
+				viuNaMigration[c] = true
 			default:
-				t.Errorf("%s cita %s: só as funções de cota de %s ligam esse GUC", c, guc, migrationDaCota)
+				t.Errorf("%s cita %s: só as funções de cota de %v ligam esse GUC", c, guc, migrationsDaCota)
 			}
 		}
 	}
-	if !viuNaMigration {
-		t.Errorf("a varredura não achou os GUCs da cota em %s; ela deixou de enxergar a migration", migrationDaCota)
+	for _, m := range migrationsDaCota {
+		if !viuNaMigration[m] {
+			t.Errorf("a varredura não achou os GUCs da cota em %s; ela deixou de enxergar a migration", m)
+		}
 	}
 
 	raiz, err := filepath.Abs(filepath.Join("..", ".."))
@@ -434,7 +505,7 @@ func TestOnlyQuotaFunctionsUseQuotaGUCs(t *testing.T) {
 		lidos++
 		if guc := cita(string(conteudo)); guc != "" {
 			rel, _ := filepath.Rel(raiz, caminho)
-			t.Errorf("%s cita %s: só as funções de cota de %s ligam esse GUC", filepath.ToSlash(rel), guc, migrationDaCota)
+			t.Errorf("%s cita %s: só as funções de cota de %v ligam esse GUC", filepath.ToSlash(rel), guc, migrationsDaCota)
 		}
 		return nil
 	})
@@ -458,4 +529,140 @@ func linhaDoAchado(t *testing.T, achado string) int {
 		t.Fatalf("linha do achado %q: %v", achado, err)
 	}
 	return n
+}
+
+// identificadoresDeProducao devolve, para cada nome pedido, os arquivos de
+// produção (relativos à raiz, com "/") onde ele aparece como identificador,
+// com a mesma varredura de usosDeEscopo: sem _test.go, sem db/ gerado e sem
+// diretórios ocultos.
+func identificadoresDeProducao(t *testing.T, raiz string, nomes ...string) map[string][]string {
+	t.Helper()
+	achados := map[string][]string{}
+	fset := token.NewFileSet()
+	err := filepath.WalkDir(raiz, func(caminho string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(raiz, caminho)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if rel != "." && (strings.HasPrefix(d.Name(), ".") || diretoriosForaDaVarredura[d.Name()] ||
+				rel == "internal/storage/db") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
+			return nil
+		}
+		arq, err := parser.ParseFile(fset, caminho, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return fmt.Errorf("ler %s: %w", rel, err)
+		}
+		ast.Inspect(arq, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && slices.Contains(nomes, id.Name) && !slices.Contains(achados[id.Name], rel) {
+				achados[id.Name] = append(achados[id.Name], rel)
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("varrer %s: %v", raiz, err)
+	}
+	return achados
+}
+
+// O portão do 2b: ListTitularContentRuleTargetURLs lê as URLs dos alvos com
+// regra em TODOS os projetos do titular, inclusive os que quem chama não
+// enxerga (cota_urls_com_regra_do_titular liga os GUCs app.cota_*, 00045).
+// Com membros, quem cria alvo num projeto alheio chega a essa consulta; ela só
+// pode servir à conta do teto em internal/targets, e a linha (com a URL)
+// nunca pode chegar a um DTO de internal/httpapi.
+func TestQuotaURLsNeverLeaveTargetsQuota(t *testing.T) {
+	raiz, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const consulta, linha = "ListTitularContentRuleTargetURLs", "ListTitularContentRuleTargetURLsRow"
+	achados := identificadoresDeProducao(t, raiz, consulta, linha)
+	if len(achados[consulta]) == 0 {
+		t.Fatalf("a varredura de %s não achou %s; ela deixou de enxergar o código", raiz, consulta)
+	}
+	for _, arquivo := range achados[consulta] {
+		if !strings.HasPrefix(arquivo, "internal/targets/") {
+			t.Errorf("%s chama %s fora de internal/targets/: essa consulta vê as URLs de todos os "+
+				"projetos do titular e só serve à conta do teto de regras por host", arquivo, consulta)
+		}
+	}
+	for _, arquivo := range achados[linha] {
+		if strings.HasPrefix(arquivo, "internal/httpapi/") {
+			t.Errorf("%s usa %s: a linha traz URLs de projetos que quem pede pode não enxergar, "+
+				"e não pode chegar a uma resposta da API", arquivo, linha)
+		}
+	}
+}
+
+// gucDoConvite é o escopo do link de convite (00049). Ele CONCEDE: abre a
+// linha do convite do hash e, com app.user_id, deixa entrar no projeto. Só
+// InInvitationTokenTx e InInvitationAcceptTx (scope.go) o ligam.
+const gucDoConvite = "app.invitation_token_hash"
+
+// escritaDoGUCDoConvite casa as escritas em app.invitation_token_hash no SQL.
+// Ler (current_setting, nas políticas) não casa.
+var escritaDoGUCDoConvite = regexp.MustCompile(
+	`(?i)set_config\s*\(\s*'app\.invitation_token_hash'|\bSET\s+(?:LOCAL\s+|SESSION\s+)?app\.invitation_token_hash\b`)
+
+// O escopo do convite só nasce em scope.go: nenhum outro .go de produção cita
+// o GUC, e nenhuma query, função ou gatilho o escreve. Ligar em outro lugar
+// abriria o convite (e a entrada no projeto) sem o hash do link de quem clica.
+func TestOnlyScopeGoSetsInvitationScope(t *testing.T) {
+	raiz, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	viuEmScopeGo := false
+	for _, u := range usosDeEscopo(t, raiz) {
+		if u.oque != gucDoConvite {
+			continue
+		}
+		if u.arquivo != donoDoEscopoDeProjeto {
+			t.Errorf("%s:%d cita %s; só %s liga o escopo do convite (InInvitationTokenTx e "+
+				"InInvitationAcceptTx).", u.arquivo, u.linha, gucDoConvite, donoDoEscopoDeProjeto)
+			continue
+		}
+		viuEmScopeGo = true
+	}
+	if !viuEmScopeGo {
+		t.Errorf("a varredura não achou %s em %s; ela deixou de enxergar o código", gucDoConvite, donoDoEscopoDeProjeto)
+	}
+
+	if !escritaDoGUCDoConvite.MatchString("SELECT set_config('app.invitation_token_hash', $1, true)") {
+		t.Fatal("a regex não enxerga set_config do GUC do convite")
+	}
+	vistos := 0
+	for _, padrao := range []string{"queries/*.sql", "migrations/*.sql"} {
+		caminhos, err := filepath.Glob(padrao)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range caminhos {
+			conteudo, err := os.ReadFile(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			vistos++
+			sql := apagarPreservandoLinhas(comentarioDeBloco, string(conteudo))
+			sql = apagarPreservandoLinhas(comentarioDeLinha, sql)
+			if escritaDoGUCDoConvite.MatchString(sql) {
+				t.Errorf("%s escreve em %s: só scope.go liga o escopo do convite", c, gucDoConvite)
+			}
+		}
+	}
+	if vistos == 0 {
+		t.Error("a varredura não achou SQL nenhum: o caminho do teste está errado")
+	}
 }

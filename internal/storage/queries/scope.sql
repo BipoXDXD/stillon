@@ -16,16 +16,17 @@ SELECT set_config('app.session_token_hash', encode(sqlc.arg(token_hash)::bytea, 
 
 -- app.project_id CONCEDE acesso: as permissivas <t>_do_projeto (00044) e as
 -- de posse indireta liberam as linhas deste projeto, e as restritivas da
--- 00042 barram as dos outros. Por isso o ÚNICO lugar que o liga é
--- storage.InProjectTx, e só depois de ActiveMembershipRole conferir a
--- pertença na mesma transação.
+-- 00042 barram as dos outros. Por isso só o ligam storage.InProjectTx, depois
+-- de ActiveMembershipRole, e storage.InAccountDeletionTx, depois de
+-- MembershipRoleForAccountDeletion, conferirem a pertença na mesma transação.
 -- name: ScopeToProject :exec
 SELECT set_config('app.project_id', sqlc.arg(project_id)::uuid::text, true);
 
 -- O papel de user_id no projeto, se for membro, a conta dele não estiver
 -- suspensa e a do titular também não. Sem linha: não membro, projeto
--- inexistente ou suspensão, que a aplicação trata igual (404). Sem FOR SHARE:
--- travar a linha exigiria política de UPDATE em project_members.
+-- inexistente ou suspensão, que a aplicação trata igual (404). Sem FOR SHARE,
+-- de propósito: o pedido em voo de um membro removido conclui, e o seguinte
+-- dá 404, como na revogação de sessão (TestRemovalLetsInFlightRequestFinish).
 -- name: ActiveMembershipRole :one
 SELECT m.role
   FROM project_members m
@@ -34,3 +35,10 @@ SELECT m.role
   JOIN users t ON t.id = p.titular_id
  WHERE m.project_id = sqlc.arg(project_id) AND m.user_id = sqlc.arg(user_id)
    AND u.suspended_at IS NULL AND t.suspended_at IS NULL;
+
+-- A pertença para a exclusão da conta: SEM o filtro de suspensão de
+-- ActiveMembershipRole. Quem exclui a conta tem sessão viva (não está
+-- suspensa), e o projeto de um titular suspenso ainda tem os canais dela (D4).
+-- Roda no escopo do usuário (project_members_own_select): só a linha dele.
+-- name: MembershipRoleForAccountDeletion :one
+SELECT role FROM project_members WHERE project_id = sqlc.arg(project_id) AND user_id = sqlc.arg(user_id);

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -607,5 +608,339 @@ func TestLoadRejectsAZeroBitTrustedProxy(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "TRUSTED_PROXIES") || !strings.Contains(err.Error(), "/0") {
 			t.Errorf("TRUSTED_PROXIES=%q: erro = %v, queria recusa citando /0", v, err)
 		}
+	}
+}
+
+// O par do Turnstile anda junto, como o do Resend: com só uma das duas, é
+// quase sempre esquecimento, e o boot recusa.
+func TestTurnstileExigeOPar(t *testing.T) {
+	for nome, par := range map[string][2]string{
+		"só a site key": {"1x00000000000000000000AA", ""},
+		"só o secret":   {"", "1x0000000000000000000000000000000AA"},
+	} {
+		t.Run(nome, func(t *testing.T) {
+			env := validEnv()
+			env["TURNSTILE_SITE_KEY"], env["TURNSTILE_SECRET_KEY"] = par[0], par[1]
+			_, err := Load(getenvFrom(env))
+			if err == nil || !strings.Contains(err.Error(), "TURNSTILE_SITE_KEY e TURNSTILE_SECRET_KEY") {
+				t.Fatalf("aceito (err = %v)", err)
+			}
+		})
+	}
+}
+
+func TestSignupEnabled(t *testing.T) {
+	casos := []struct {
+		nome          string
+		turnstile     bool
+		email, ligado bool
+	}{
+		{"par do Turnstile e e-mail", true, true, true},
+		{"par do Turnstile sem e-mail", true, false, false},
+		{"e-mail sem o par do Turnstile", false, true, false},
+	}
+	for _, c := range casos {
+		t.Run(c.nome, func(t *testing.T) {
+			env := validEnv()
+			if c.turnstile {
+				// validEnv é produção: as chaves de teste da Cloudflare
+				// seriam recusadas (TestProducaoRecusaChavesDeTesteDoTurnstile).
+				env["TURNSTILE_SITE_KEY"] = "0x4AAAAAAAsinteticaSite"
+				env["TURNSTILE_SECRET_KEY"] = "0x4AAAAAAAsinteticaSecret"
+			}
+			if c.email {
+				env["RESEND_API_KEY"], env["EMAIL_FROM"] = "re_123", "alertas@stillon.example"
+			}
+			cfg, err := Load(getenvFrom(env))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.SignupEnabled() != c.ligado {
+				t.Errorf("SignupEnabled = %v, queria %v", cfg.SignupEnabled(), c.ligado)
+			}
+		})
+	}
+}
+
+// As chaves de teste públicas da Cloudflare passam qualquer desafio (ou
+// nenhum): em produção, o cadastro ficaria aberto a robôs. O boot recusa,
+// com o e-mail ligado ou não, e cada chave conta sozinha.
+func TestProducaoRecusaChavesDeTesteDoTurnstile(t *testing.T) {
+	casos := map[string][2]string{
+		"site key que passa":     {"1x00000000000000000000AA", "0x4AAAAAAAsinteticaSecret"},
+		"site key que falha":     {"2x00000000000000000000AB", "0x4AAAAAAAsinteticaSecret"},
+		"site key interativa":    {"3x00000000000000000000FF", "0x4AAAAAAAsinteticaSecret"},
+		"secret que passa":       {"0x4AAAAAAAsinteticaSite", "1x0000000000000000000000000000000AA"},
+		"secret que falha":       {"0x4AAAAAAAsinteticaSite", "2x0000000000000000000000000000000AA"},
+		"secret de token gasto":  {"0x4AAAAAAAsinteticaSite", "3x0000000000000000000000000000000AA"},
+		"par de teste com folga": {" 1x00000000000000000000AA ", " 1x0000000000000000000000000000000AA "},
+	}
+	for nome, par := range casos {
+		t.Run(nome, func(t *testing.T) {
+			env := validEnv()
+			env["RESEND_API_KEY"], env["EMAIL_FROM"] = "re_123", "alertas@stillon.example"
+			env["TURNSTILE_SITE_KEY"], env["TURNSTILE_SECRET_KEY"] = par[0], par[1]
+			_, err := Load(getenvFrom(env))
+			if err == nil || !strings.Contains(err.Error(), "chave de teste do Turnstile") {
+				t.Fatalf("aceito em produção (err = %v)", err)
+			}
+		})
+	}
+}
+
+// Em dev (http em localhost), as chaves de teste são o padrão do compose.yaml.
+func TestDevAceitaChavesDeTesteDoTurnstile(t *testing.T) {
+	env := validEnv()
+	env["PUBLIC_BASE_URL"] = "http://localhost:8080"
+	env["RESEND_API_KEY"], env["EMAIL_FROM"] = "re_123", "alertas@stillon.example"
+	env["TURNSTILE_SITE_KEY"], env["TURNSTILE_SECRET_KEY"] = "1x00000000000000000000AA", "1x0000000000000000000000000000000AA"
+	cfg, err := Load(getenvFrom(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.SignupEnabled() {
+		t.Error("SignupEnabled = false com o par de teste em dev, queria true")
+	}
+}
+
+func TestRemetenteDeContaCaiNoEmailFrom(t *testing.T) {
+	env := validEnv()
+	env["RESEND_API_KEY"], env["EMAIL_FROM"] = "re_123", "StillOn <alertas@stillon.example>"
+	cfg, err := Load(getenvFrom(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.RemetenteDeConta(); got != "StillOn <alertas@stillon.example>" {
+		t.Errorf("sem ACCOUNT_EMAIL_FROM: RemetenteDeConta = %q, queria o EMAIL_FROM", got)
+	}
+
+	env["ACCOUNT_EMAIL_FROM"] = "StillOn <conta@conta.stillon.example>"
+	cfg, err = Load(getenvFrom(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.RemetenteDeConta(); got != "StillOn <conta@conta.stillon.example>" {
+		t.Errorf("com ACCOUNT_EMAIL_FROM: RemetenteDeConta = %q, queria o ACCOUNT_EMAIL_FROM", got)
+	}
+}
+
+func TestAccountEmailFromSemResendFalha(t *testing.T) {
+	casos := []struct {
+		nome, chave, from, conta string
+	}{
+		{"sem o Resend", "", "", "conta@conta.stillon.example"},
+		{"remetente inválido", "re_123", "alertas@stillon.example", "não é e-mail"},
+	}
+	for _, c := range casos {
+		t.Run(c.nome, func(t *testing.T) {
+			env := validEnv()
+			env["RESEND_API_KEY"], env["EMAIL_FROM"], env["ACCOUNT_EMAIL_FROM"] = c.chave, c.from, c.conta
+			_, err := Load(getenvFrom(env))
+			if err == nil || !strings.Contains(err.Error(), "ACCOUNT_EMAIL_FROM") {
+				t.Fatalf("aceito (err = %v)", err)
+			}
+		})
+	}
+}
+
+func TestHostDoTurnstileSoEmProducao(t *testing.T) {
+	casos := map[string]string{
+		"https://stillon.example":      "stillon.example",
+		"https://stillon.example:8443": "stillon.example",
+		"http://203.0.113.9:8080":      "203.0.113.9",
+		"http://localhost:8080":        "",
+		"http://127.0.0.1:18080":       "",
+	}
+	for base, want := range casos {
+		env := validEnv()
+		env["PUBLIC_BASE_URL"] = base
+		cfg, err := Load(getenvFrom(env))
+		if err != nil {
+			t.Fatalf("%s: %v", base, err)
+		}
+		if got := cfg.HostDoTurnstile(); got != want {
+			t.Errorf("%s: HostDoTurnstile = %q, queria %q", base, got, want)
+		}
+	}
+}
+
+func TestLogValueRedactsTheTurnstileSecret(t *testing.T) {
+	env := validEnv()
+	env["TURNSTILE_SITE_KEY"], env["TURNSTILE_SECRET_KEY"] = "site-publica", "secret-do-turnstile"
+	cfg, err := Load(getenvFrom(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("cfg", "cfg", cfg)
+	if strings.Contains(buf.String(), "secret-do-turnstile") {
+		t.Errorf("o log vazou o secret do Turnstile: %s", buf.String())
+	}
+}
+
+// As seis variáveis da vinculação Discord, cada uma com um valor canário: o
+// erro de boot nomeia as variáveis e nunca repete um valor (dois deles são
+// segredos).
+var discordCanarios = map[string]string{
+	"DISCORD_OAUTH_CLIENT_ID":     "canario-client-id-111",
+	"DISCORD_OAUTH_CLIENT_SECRET": "canario-client-secret-222",
+	"DISCORD_BOT_TOKEN":           "canario-bot-token-333",
+	"DISCORD_GUILD_ID":            "444000000000000444",
+	"DISCORD_VERIFIED_ROLE_ID":    "555000000000000555",
+	"DISCORD_INVITE_URL":          "https://discord.gg/canario666",
+}
+
+func envComDiscord(publicBaseURL string) map[string]string {
+	env := validEnv()
+	env["PUBLIC_BASE_URL"] = publicBaseURL
+	for nome, valor := range discordCanarios {
+		env[nome] = valor
+	}
+	return env
+}
+
+// O servidor e o cargo são IDs do Discord (snowflakes, o formato dos CHECKs
+// de discord_links): um valor fora dele derruba o boot nomeando a variável,
+// sem repetir o valor, em vez de virar uma falha de config no worker.
+func TestConfigDiscordIDsPrecisamSerSnowflake(t *testing.T) {
+	for _, nome := range []string{"DISCORD_GUILD_ID", "DISCORD_VERIFIED_ROLE_ID"} {
+		for _, valor := range []string{"canario-777", "0777000000000000777", "777", "7770000000000000000777", " 777000000000000777x"} {
+			t.Run(nome+"="+valor, func(t *testing.T) {
+				env := envComDiscord("https://stillon.example")
+				env[nome] = valor
+				_, err := Load(getenvFrom(env))
+				if err == nil || !strings.Contains(err.Error(), nome) {
+					t.Fatalf("aceito (err = %v)", err)
+				}
+				if strings.Contains(err.Error(), strings.TrimSpace(valor)) {
+					t.Errorf("erro repete o valor: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// Todo subconjunto de uma a cinco das seis variáveis derruba o boot. Nenhuma
+// desliga a função; as seis a ligam.
+func TestConfigDiscordParcialSemValoresNoErro(t *testing.T) {
+	for nome := range discordCanarios {
+		if !slices.Contains(discordNomes[:], nome) {
+			t.Fatalf("discordNomes não tem %s", nome)
+		}
+	}
+	for mascara := 0; mascara < 1<<len(discordNomes); mascara++ {
+		env := validEnv()
+		var definidas []string
+		for i, nome := range discordNomes {
+			if mascara&(1<<i) != 0 {
+				env[nome] = discordCanarios[nome]
+				definidas = append(definidas, nome)
+			}
+		}
+		t.Run(strings.Join(definidas, "+"), func(t *testing.T) {
+			cfg, err := Load(getenvFrom(env))
+			switch len(definidas) {
+			case 0, len(discordNomes):
+				if err != nil {
+					t.Fatalf("recusado: %v", err)
+				}
+				if quer := len(definidas) > 0; cfg.DiscordEnabled() != quer {
+					t.Errorf("DiscordEnabled = %v, queria %v", cfg.DiscordEnabled(), quer)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("aceito com configuração parcial")
+			}
+			for _, nome := range discordNomes {
+				if !strings.Contains(err.Error(), nome) {
+					t.Errorf("erro não nomeia %s: %v", nome, err)
+				}
+			}
+			for _, valor := range discordCanarios {
+				if strings.Contains(err.Error(), valor) {
+					t.Errorf("erro repete o valor %q: %v", valor, err)
+				}
+			}
+		})
+	}
+}
+
+// A flag de loopback só existe para o desenvolvimento local: com ela, nem
+// https nem http remoto passam.
+func TestConfigDiscordLoopbackRecusaHTTPSEHostRemoto(t *testing.T) {
+	casos := []struct {
+		url string
+		ok  bool
+	}{
+		{"https://stillon.example", false},
+		{"http://stillon.example", false},
+		{"http://192.0.2.10:8080", false},
+		{"http://localhost:8080", true},
+		{"http://127.0.0.1:8080", true},
+	}
+	for _, c := range casos {
+		t.Run(c.url, func(t *testing.T) {
+			env := envComDiscord(c.url)
+			env["DISCORD_ALLOW_INSECURE_LOOPBACK"] = "true"
+			cfg, err := Load(getenvFrom(env))
+			if !c.ok {
+				if err == nil || !strings.Contains(err.Error(), "DISCORD_ALLOW_INSECURE_LOOPBACK") {
+					t.Fatalf("aceito (err = %v)", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("recusado: %v", err)
+			}
+			if !cfg.DiscordEnabled() || !cfg.DiscordAllowInsecureLoopback {
+				t.Errorf("DiscordEnabled = %v, DiscordAllowInsecureLoopback = %v", cfg.DiscordEnabled(), cfg.DiscordAllowInsecureLoopback)
+			}
+		})
+	}
+	t.Run("https com a função desligada", func(t *testing.T) {
+		env := validEnv()
+		env["DISCORD_ALLOW_INSECURE_LOOPBACK"] = "true"
+		if _, err := Load(getenvFrom(env)); err == nil || !strings.Contains(err.Error(), "DISCORD_ALLOW_INSECURE_LOOPBACK") {
+			t.Fatalf("aceito (err = %v)", err)
+		}
+	})
+	t.Run("valor que não é booleano", func(t *testing.T) {
+		env := envComDiscord("http://localhost:8080")
+		env["DISCORD_ALLOW_INSECURE_LOOPBACK"] = "sim"
+		if _, err := Load(getenvFrom(env)); err == nil || !strings.Contains(err.Error(), "DISCORD_ALLOW_INSECURE_LOOPBACK precisa ser true ou false") {
+			t.Fatalf("aceito (err = %v)", err)
+		}
+	})
+}
+
+// Ligada e sem a flag, a função exige PUBLIC_BASE_URL https: nunca cai para
+// http, nem em localhost.
+func TestConfigDiscordLigadoExigeHTTPSOuLoopbackExplicito(t *testing.T) {
+	casos := []struct {
+		url string
+		ok  bool
+	}{
+		{"http://stillon.example", false},
+		{"http://localhost:8080", false},
+		{"", false},
+		{"https://stillon.example", true},
+	}
+	for _, c := range casos {
+		t.Run(c.url, func(t *testing.T) {
+			cfg, err := Load(getenvFrom(envComDiscord(c.url)))
+			if !c.ok {
+				if err == nil || !strings.Contains(err.Error(), "a vinculação Discord exige") {
+					t.Fatalf("aceito (err = %v)", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("recusado: %v", err)
+			}
+			if !cfg.DiscordEnabled() || cfg.DiscordAllowInsecureLoopback {
+				t.Errorf("DiscordEnabled = %v, DiscordAllowInsecureLoopback = %v", cfg.DiscordEnabled(), cfg.DiscordAllowInsecureLoopback)
+			}
+		})
 	}
 }

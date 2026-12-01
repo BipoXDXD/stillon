@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import { ERROS_DO_SERVIDOR } from '@/test/api-falsa'
 import { ApiError } from './http'
 import { mensagemDe, mensagemDoCampo, textoDaCausa, textoDoErroDeCheck } from './mensagens'
 
@@ -72,13 +73,49 @@ describe('regra de conteúdo', () => {
     expect(mensagemDoCampo(campo, motivo)).toBe(texto)
   })
 
+  it('o 403 forbidden diz que é o papel (decisoes.md, modo leitura)', () => {
+    expect(mensagemDe(new ApiError(403, 'forbidden', ''))).toBe('Seu papel neste projeto não permite esta ação.')
+  })
+
   it('o 409 do teto de regras por host tem texto próprio, sem o host', () => {
     expect(mensagemDe(new ApiError(409, 'content_rule_host_limit_reached', ''))).toBe(
       'Limite de regras de conteúdo para este host atingido.',
     )
   })
 
+  // PR 5: os tetos variam com o plano do titular, e o código não traz o
+  // valor: as mensagens de cota não citam número.
+  it.each([
+    ['target_limit_reached', 'Limite de alvos da conta atingido.'],
+    ['heartbeat_limit_reached', 'Limite de heartbeats da conta atingido.'],
+    ['channel_limit_reached', 'Limite de canais deste projeto atingido.'],
+  ])('o 409 %s fala do teto sem número', (codigo, texto) => {
+    expect(mensagemDe(new ApiError(409, codigo, ''))).toBe(texto)
+  })
+
   it('o 409 da status page repetida fala do projeto, não da conta', () => {
     expect(mensagemDe(new ApiError(409, 'status_page_exists', ''))).toBe('Este projeto já tem uma status page.')
+  })
+})
+
+// Todo código da errorTable do servidor (ERROS_DO_SERVIDOR, conferida contra o
+// Go) tem texto próprio: nenhum cai no genérico.
+// Sabotagem: apagar already_member de porCodigo → cai no genérico.
+describe('os códigos de erro do servidor', () => {
+  const GENERICO = mensagemDe(new ApiError(400, 'codigo_que_nao_existe', ''))
+
+  it('o genérico é o esperado', () => {
+    expect(GENERICO).toBe('Não foi possível concluir.')
+  })
+
+  it.each(Object.entries(ERROS_DO_SERVIDOR))('%s tem texto próprio', (codigo, status) => {
+    expect(mensagemDe(new ApiError(status, codigo, ''))).not.toBe(GENERICO)
+  })
+
+  it.each([
+    ['role', 'invalid', 'Escolha um papel.'],
+    ['user_id', 'invalid', 'Escolha um Administrador do projeto.'],
+  ])('o campo %s com %s vira texto próprio', (campo, motivo, texto) => {
+    expect(mensagemDoCampo(campo, motivo)).toBe(texto)
   })
 })

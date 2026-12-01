@@ -43,8 +43,58 @@ export const RespostaLogin = z.union([
 ])
 export type RespostaLogin = z.infer<typeof RespostaLogin>
 
-export const Me = z.object({ id, email: z.string(), totp_enabled: z.boolean(), created_at: instante })
+export const Me = z.object({
+  id,
+  email: z.string(),
+  totp_enabled: z.boolean(),
+  // false enquanto o e-mail do cadastro público não for confirmado: o
+  // servidor recusa criar recursos com 403 email_not_verified.
+  email_verified: z.boolean(),
+  created_at: instante,
+})
 export type Me = z.infer<typeof Me>
+
+export const PreviaDaExclusao = z.strictObject({
+  operator: z.boolean(),
+  blocking_projects: z.array(z.strictObject({ id, name: z.string(), is_default: z.boolean(), transfer_pending: z.boolean() })),
+  projects_to_delete: z.array(z.strictObject({ id, name: z.string() })),
+})
+export type PreviaDaExclusao = z.infer<typeof PreviaDaExclusao>
+
+// Contrato fechado da vinculação: nenhum token ou identificador privado
+// deve passar despercebido como campo extra destas respostas.
+export const DiscordStatus = z.strictObject({
+  enabled: z.boolean(),
+  state: z.enum(['unavailable', 'unlinked', 'awaiting_member', 'awaiting_screening', 'role_pending', 'confirmed', 'removal_pending', 'paused']),
+  display_name: z.string(),
+  last_result: z.enum(['', 'cancelled', 'expired', 'failed', 'linked']),
+  confirmed_at: instante.nullable(),
+  retry_at: instante.nullable(),
+  invite_url: z.string(),
+})
+export type DiscordStatus = z.infer<typeof DiscordStatus>
+
+const urlDeAutorizacaoDiscord = z.string().refine((valor) => {
+  try {
+    const url = new URL(valor)
+    // A autoridade literal também recusa porta explícita, inclusive :443
+    // (URL normaliza a porta padrão para uma string vazia).
+    return /^https:\/\/discord\.com\//i.test(valor) && url.protocol === 'https:' &&
+      url.host === 'discord.com' && url.pathname === '/oauth2/authorize' &&
+      url.username === '' && url.password === ''
+  } catch {
+    return false
+  }
+}, 'URL de autorização Discord inválida.')
+
+export const DiscordStart = z.strictObject({ authorization_url: urlDeAutorizacaoDiscord, expires_at: instante })
+export type DiscordStart = z.infer<typeof DiscordStart>
+
+// GET /auth/signup-config: a site key vem vazia com o cadastro desligado.
+// terms_version fica para detectar divergência entre o painel (versao.json) e
+// o servidor; o cadastro envia a versão do painel.
+export const ConfigDoCadastro = z.object({ enabled: z.boolean(), turnstile_site_key: z.string(), terms_version: z.string() })
+export type ConfigDoCadastro = z.infer<typeof ConfigDoCadastro>
 
 // O papel de quem pede no projeto (projectResponse.role). Um papel de uma
 // versão posterior do servidor vira 'desconhecido', no molde do
@@ -55,11 +105,60 @@ export const Papel = z.union([
 ])
 export type Papel = z.infer<typeof Papel>
 
-export const Projeto = z.object({ id, name: z.string(), is_default: z.boolean(), role: Papel, created_at: instante })
+// As cotas do TITULAR do projeto (projectResponse.limits), não as de quem
+// pede. Opcional: a API anterior, ainda no ar durante o release, não as manda.
+export const LimitesDoProjeto = z.object({
+  projects: z.number().int(),
+  members_per_project: z.number().int(),
+  targets: z.number().int(),
+  heartbeats: z.number().int(),
+  channels_per_project: z.number().int(),
+  min_interval_sec: z.number().int(),
+})
+export type LimitesDoProjeto = z.infer<typeof LimitesDoProjeto>
+
+export const Projeto = z.object({
+  id,
+  name: z.string(),
+  is_default: z.boolean(),
+  role: Papel,
+  created_at: instante,
+  limits: LimitesDoProjeto.optional(),
+  // A titularidade foi proposta a quem pede (PR 4.3).
+  pending_titular: z.boolean(),
+})
 export type Projeto = z.infer<typeof Projeto>
 
 export const ListaDeProjetos = z.object({ items: z.array(Projeto) })
 export type ListaDeProjetos = z.infer<typeof ListaDeProjetos>
+
+// Um membro do projeto (memberResponse). pending_titular: a titularidade foi
+// proposta a ele.
+export const Membro = z.object({
+  user_id: id,
+  email: z.string(),
+  role: Papel,
+  is_titular: z.boolean(),
+  pending_titular: z.boolean(),
+  joined_at: instante,
+})
+export type Membro = z.infer<typeof Membro>
+
+export const ListaDeMembros = z.object({ items: z.array(Membro) })
+export type ListaDeMembros = z.infer<typeof ListaDeMembros>
+
+// Um convite pendente (invitationResponse). O token só vai no e-mail.
+export const Convite = z.object({
+  id,
+  email: z.string(),
+  role: Papel,
+  created_at: instante,
+  expires_at: instante,
+})
+export type Convite = z.infer<typeof Convite>
+
+export const ListaDeConvites = z.object({ items: z.array(Convite) })
+export type ListaDeConvites = z.infer<typeof ListaDeConvites>
 
 export const RegraDeConteudo = z.object({
   mode: z.enum(['contains', 'not_contains', 'json_equals']),

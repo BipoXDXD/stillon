@@ -25,6 +25,8 @@ import (
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/config"
 	"github.com/BipoXDXD/stillon/internal/crypto"
+	"github.com/BipoXDXD/stillon/internal/discordlink"
+	"github.com/BipoXDXD/stillon/internal/exportacao"
 	"github.com/BipoXDXD/stillon/internal/heartbeat"
 	"github.com/BipoXDXD/stillon/internal/httpapi"
 	"github.com/BipoXDXD/stillon/internal/incident/history"
@@ -74,19 +76,33 @@ func apiSemBanco(t *testing.T) (*httptest.Server, *clock.Fake) {
 	}
 	segundoFator := auth.NewTOTP(pool, box, "StillOn")
 	store := auth.NewPGStore(pool)
+	contas := account.NewService(pool, segundoFator, clk, cfg.IPHashKey)
 	srv := httptest.NewServer(httpapi.Routes(ctx, cfg, httpapi.Deps{
 		Store: store, Sessions: auth.NewManager(store, clk, cfg.IPHashKey), TOTP: segundoFator,
-		Accounts:    account.NewService(pool, segundoFator, clk, cfg.IPHashKey),
-		Proofs:      auth.NewFamilyProofs(pool, clk),
-		Targets:     targets.NewService(pool, box, clk),
-		Incidents:   history.NewService(pool, clk),
-		Channels:    notify.NewChannelService(pool, box, clk, &discordFalso{}, &carteiroFalso{}, cfg.PublicBaseURL),
-		StatusPages: statuspage.NewService(pool, clk),
-		Pings:       heartbeat.NewPingService(pool, clk),
-		Heartbeats:  heartbeat.NewService(pool, clk),
-		Projects:    tenancy.NewService(pgstore.New(pool), clk),
-		Clock:       clk, Ready: pool.Ping,
-		LimitesIP: storage.NewOrcamentosPorIP(pool, clk),
+		Accounts:        contas,
+		Proofs:          auth.NewFamilyProofs(pool, clk),
+		Targets:         targets.NewService(pool, box, clk),
+		Incidents:       history.NewService(pool, clk),
+		Channels:        notify.NewChannelService(pool, box, clk, &discordFalso{}, &carteiroFalso{}, cfg.PublicBaseURL),
+		StatusPages:     statuspage.NewService(pool, clk),
+		Pings:           heartbeat.NewPingService(pool, clk),
+		Heartbeats:      heartbeat.NewService(pool, clk),
+		Projects:        tenancy.NewService(pgstore.New(pool), clk),
+		Invitations:     tenancy.NewInvitations(pgstore.NewInvitations(pool), nil, clk),
+		EmailConfirmado: conferidorQueConfirma{},
+		// Os serviços reais, sobre o banco fora: as rotas públicas da conta
+		// param antes, no limite por IP, mas se um dia passarem a chegar a
+		// eles, a falha que aparece é a do banco.
+		Cadastro:    account.NewCadastro(pool, clk, &mailerDeContaFalso{}, linksDoPainel),
+		Recuperacao: account.NewRecuperacao(pool, clk, &mailerDeContaFalso{}, linksDoPainel),
+		Turnstile:   turnstileQueRecusa{},
+		// Ligado, para que signup e forgot não parem no 404 antes do limite.
+		CadastroPublico: httpapi.ConfigCadastro{Habilitado: true, SiteKey: "site-key-publica"},
+		Clock:           clk, Ready: pool.Ping,
+		LimitesIP:  storage.NewOrcamentosPorIP(pool, clk),
+		Exportacao: exportacao.Novo(pool, box, clk),
+		Exclusao:   account.NovaExclusao(contas, box, &mailerDeContaFalso{}),
+		Discord:    discordlink.NewService(pool, discordlink.Options{}, nil, clk, cfg.IPHashKey),
 	}))
 	t.Cleanup(srv.Close)
 	return srv, clk
@@ -139,16 +155,19 @@ func TestBancoForaNaoVazaNadaEmNenhumaRota(t *testing.T) {
 			"POST /api/v1/auth/login":       `{"email":"` + canario + `@exemplo.com","password":"` + canario + `"}`,
 			"POST /api/v1/auth/password":    `{"current_password":"` + canario + `","new_password":"` + canario + `","totp_code":"` + canario + `"}`,
 			"POST /api/v1/auth/totp/verify": `{"challenge":"` + desafio + `","code":"` + canario + `"}`,
+			"DELETE /api/v1/me":             `{"password":"` + canario + `","totp_code":"` + canario + `"}`,
 		},
 	}
 	c.proibidos = append([]string{c.canario, c.tokenDeURL, c.slug}, marcasDeDetalheInterno...)
 
 	esperados := map[string]respostaSemBanco{
-		"GET /healthz":         {status: http.StatusOK},
-		"GET /readyz":          {status: http.StatusServiceUnavailable, codigo: "unavailable"},
-		"GET /p/{slug}":        {status: http.StatusServiceUnavailable, pagina: true},
-		"GET /verify/{token}":  {status: http.StatusInternalServerError, pagina: true},
-		"POST /verify/{token}": {status: http.StatusInternalServerError, pagina: true},
+		"GET /healthz": {status: http.StatusOK},
+		// Configuração pública do formulário: não consulta o banco.
+		"GET /api/v1/auth/signup-config": {status: http.StatusOK},
+		"GET /readyz":                    {status: http.StatusServiceUnavailable, codigo: "unavailable"},
+		"GET /p/{slug}":                  {status: http.StatusServiceUnavailable, pagina: true},
+		"GET /verify/{token}":            {status: http.StatusInternalServerError, pagina: true},
+		"POST /verify/{token}":           {status: http.StatusInternalServerError, pagina: true},
 	}
 	padrao := respostaSemBanco{status: http.StatusInternalServerError, codigo: "internal_error"}
 

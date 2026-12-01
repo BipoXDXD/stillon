@@ -190,7 +190,7 @@ INSERT INTO targets (id, user_id, name, url, method, interval_sec, timeout_ms,
                      expected_status, headers_enc, degraded_threshold_ms, enabled,
                      next_run_at, created_at, tls_warn, content_mode, content_value,
                      content_json_pointer, project_id)
-VALUES ($1, $2, $3, $4, $5,
+VALUES ($1, $2::uuid, $3, $4, $5,
         $6, $7, $8,
         $9, $10, $11,
         $12, $13, $14, $15,
@@ -224,7 +224,9 @@ type InsertTargetParams struct {
 // pelo WHERE. As exceções são as cotas no fim do arquivo, que contam pelo
 // titular do projeto, somando os projetos dele (funções cota_* da 00045).
 // user_id é quem criou o alvo; project_id, o projeto em que ele vive,
-// obrigatório: todo chamador grava no escopo de projeto.
+// obrigatório: todo chamador grava no escopo de projeto. A coluna user_id é
+// anulável desde a 00055 (fica NULL quando o criador exclui a conta), mas a
+// aplicação nunca grava NULL: o ::uuid mantém o parâmetro uuid.UUID.
 func (q *Queries) InsertTarget(ctx context.Context, arg InsertTargetParams) error {
 	_, err := q.db.Exec(ctx, insertTarget,
 		arg.ID,
@@ -786,6 +788,27 @@ SELECT pg_advisory_xact_lock(hashtextextended('stillon.targets:' || $1::uuid::te
 func (q *Queries) LockTitularTargets(ctx context.Context, titularID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, lockTitularTargets, titularID)
 	return err
+}
+
+const raiseTargetIntervalsToMinimum = `-- name: RaiseTargetIntervalsToMinimum :execrows
+UPDATE targets SET interval_sec = $1::int
+ WHERE project_id = $2::uuid AND interval_sec < $1::int
+`
+
+type RaiseTargetIntervalsToMinimumParams struct {
+	Minimo    int32
+	ProjectID uuid.UUID
+}
+
+// O aceite da transferência sobe ao mínimo do receptor os alvos do projeto
+// (a mesma regra da 00056). Roda no InProjectTx do receptor, sob a trava de
+// alvos dele.
+func (q *Queries) RaiseTargetIntervalsToMinimum(ctx context.Context, arg RaiseTargetIntervalsToMinimumParams) (int64, error) {
+	result, err := q.db.Exec(ctx, raiseTargetIntervalsToMinimum, arg.Minimo, arg.ProjectID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const resetTargetHealth = `-- name: ResetTargetHealth :exec

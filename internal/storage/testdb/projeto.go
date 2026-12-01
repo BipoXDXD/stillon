@@ -2,6 +2,10 @@ package testdb
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
@@ -16,34 +20,40 @@ import (
 // ProjetoPadrao devolve o Projeto padrão do usuário, criando-o com o vínculo
 // de owner se ainda não existir. Grava como superusuário (Admin), por fora da
 // RLS, como a migration de backfill faria; chamar de novo devolve o mesmo id.
+// Projeto e vínculo vão numa transação só: a FK adiável da 00048 (o titular
+// é sempre owner) confere no commit.
 func ProjetoPadrao(t *testing.T, userID uuid.UUID) uuid.UUID {
 	t.Helper()
 	ctx := context.Background()
-	admin := Admin(t)
 	novo, err := uuid.NewV7()
 	if err != nil {
 		t.Fatal(err)
 	}
-	// O SELECT do UNION não enxerga a linha que o CTE insere: sai uma linha só,
-	// a nova ou a que já existia.
 	var projeto uuid.UUID
-	err = admin.QueryRow(ctx, `
-		WITH novo AS (
-		    INSERT INTO projects (id, name, titular_id, is_default, created_at)
-		    VALUES ($1, 'Projeto padrão', $2, true, now())
-		    ON CONFLICT (titular_id) WHERE is_default DO NOTHING
-		    RETURNING id)
-		SELECT id FROM novo
-		UNION ALL
-		SELECT id FROM projects WHERE titular_id = $2 AND is_default`, novo, userID).Scan(&projeto)
+	err = pgx.BeginFunc(ctx, Admin(t), func(tx pgx.Tx) error {
+		// O SELECT do UNION não enxerga a linha que o CTE insere: sai uma
+		// linha só, a nova ou a que já existia.
+		if err := tx.QueryRow(ctx, `
+			WITH novo AS (
+			    INSERT INTO projects (id, name, titular_id, is_default, created_at)
+			    VALUES ($1, 'Projeto padrão', $2, true, now())
+			    ON CONFLICT (titular_id) WHERE is_default DO NOTHING
+			    RETURNING id)
+			SELECT id FROM novo
+			UNION ALL
+			SELECT id FROM projects WHERE titular_id = $2 AND is_default`, novo, userID).Scan(&projeto); err != nil {
+			return fmt.Errorf("criar o Projeto padrão: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO project_members (project_id, user_id, role, created_at)
+			VALUES ($1, $2, 'owner', now())
+			ON CONFLICT (project_id, user_id) DO NOTHING`, projeto, userID); err != nil {
+			return fmt.Errorf("vincular o titular ao Projeto padrão: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		t.Fatalf("criar o Projeto padrão: %v", err)
-	}
-	if _, err := admin.Exec(ctx, `
-		INSERT INTO project_members (project_id, user_id, role, created_at)
-		VALUES ($1, $2, 'owner', now())
-		ON CONFLICT (project_id, user_id) DO NOTHING`, projeto, userID); err != nil {
-		t.Fatalf("vincular o titular ao Projeto padrão: %v", err)
+		t.Fatal(err)
 	}
 	return projeto
 }
@@ -86,22 +96,29 @@ func EscopoDoProjetoPadrao(t *testing.T, tx pgx.Tx, userID uuid.UUID) uuid.UUID 
 }
 
 // NovoProjeto cria um projeto que não é o padrão, com titular como owner, e
-// devolve o id. Grava como superusuário (Admin), por fora da RLS: o escopo de
-// projeto que cria projetos é de outra tarefa.
+// devolve o id. Grava como superusuário (Admin), por fora da RLS, projeto e
+// vínculo numa transação só (FK adiável da 00048).
 func NovoProjeto(t *testing.T, titular uuid.UUID, nome string) uuid.UUID {
 	t.Helper()
 	ctx := context.Background()
-	admin := Admin(t)
 	projeto, err := uuid.NewV7()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := admin.Exec(ctx, `
-		INSERT INTO projects (id, name, titular_id, is_default, created_at)
-		VALUES ($1, $2, $3, false, now())`, projeto, nome, titular); err != nil {
+	err = pgx.BeginFunc(ctx, Admin(t), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO projects (id, name, titular_id, is_default, created_at)
+			VALUES ($1, $2, $3, false, now())`, projeto, nome, titular); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO project_members (project_id, user_id, role, created_at)
+			VALUES ($1, $2, 'owner', now())`, projeto, titular)
+		return err
+	})
+	if err != nil {
 		t.Fatalf("criar o projeto %q: %v", nome, err)
 	}
-	Membro(t, projeto, titular, "owner")
 	return projeto
 }
 
@@ -129,6 +146,33 @@ func Suspender(t *testing.T, usuario uuid.UUID) {
 	}
 }
 
+// Reativar tira a suspensão da conta, por fora da RLS.
+func Reativar(t *testing.T, usuario uuid.UUID) {
+	t.Helper()
+	tag, err := Admin(t).Exec(context.Background(),
+		`UPDATE users SET suspended_at = NULL WHERE id = $1`, usuario)
+	if err != nil {
+		t.Fatalf("reativar %s: %v", usuario, err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Fatalf("reativar %s: usuário não existe", usuario)
+	}
+}
+
+// Operador marca a conta como operadora (sem as cotas do plano grátis), por
+// fora da RLS.
+func Operador(t *testing.T, usuario uuid.UUID) {
+	t.Helper()
+	tag, err := Admin(t).Exec(context.Background(),
+		`UPDATE users SET is_operator = true WHERE id = $1`, usuario)
+	if err != nil {
+		t.Fatalf("tornar %s operador: %v", usuario, err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Fatalf("tornar %s operador: usuário não existe", usuario)
+	}
+}
+
 // ProjetoDoAlvo lê, por fora da RLS, o projeto em que o alvo vive. Falha se o
 // alvo não tem projeto: o gatilho só o preenche quando o dono já tem o
 // Projeto padrão (chame ProjetoPadrao antes de criar o alvo).
@@ -143,4 +187,55 @@ func ProjetoDoAlvo(t *testing.T, alvo uuid.UUID) uuid.UUID {
 		t.Fatalf("o alvo %s não tem projeto: crie o Projeto padrão do dono antes do alvo", alvo)
 	}
 	return *projeto
+}
+
+// Convite grava, por fora da RLS, um convite pendente de projeto para email
+// com o papel dado, válido por 7 dias a partir de agora, e devolve o token do
+// link (o banco guarda só o SHA-256, como crypto.HashToken).
+func Convite(t *testing.T, projeto uuid.UUID, email, papel string) (token string) {
+	t.Helper()
+	cru := make([]byte, 32)
+	if _, err := rand.Read(cru); err != nil {
+		t.Fatal(err)
+	}
+	token = base64.RawURLEncoding.EncodeToString(cru)
+	hash := sha256.Sum256([]byte(token))
+	if _, err := Admin(t).Exec(context.Background(), `
+		INSERT INTO project_invitations (id, project_id, email, role, token_hash, created_at, expires_at)
+		VALUES ($1, $2, $3, $4, $5, now(), now() + interval '7 days')`,
+		uuid.Must(uuid.NewV7()), projeto, email, papel, hash[:]); err != nil {
+		t.Fatalf("convidar %s para o projeto %s como %s: %v", email, projeto, papel, err)
+	}
+	return token
+}
+
+// Recursos grava, por fora da RLS, alvos, heartbeats e canais mínimos no
+// projeto, com dono no user_id: as contagens de cota e de uso só olham quantos
+// há. Os nomes e os hashes de ping saem distintos a cada linha.
+func Recursos(t *testing.T, dono, projeto uuid.UUID, alvos, heartbeats, canais int) {
+	t.Helper()
+	ctx := context.Background()
+	passos := []struct {
+		sql string
+		n   int
+	}{
+		{`INSERT INTO targets (id, user_id, project_id, name, url, method, interval_sec, timeout_ms,
+		                       expected_status, enabled, next_run_at, created_at)
+		  SELECT gen_random_uuid(), $1, $2, 'alvo ' || g, 'https://exemplo.com', 'GET', 300, 5000, 200,
+		         true, now(), now()
+		    FROM generate_series(1, $3::int) AS g`, alvos},
+		{`INSERT INTO heartbeats (id, user_id, project_id, name, ping_token_hash, period_sec, grace_sec,
+		                          enabled, created_at, deadline_at, description, ping_resumes)
+		  SELECT gen_random_uuid(), $1, $2, 'heartbeat ' || g,
+		         sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 3600, 300, true, now(), now(), '', false
+		    FROM generate_series(1, $3::int) AS g`, heartbeats},
+		{`INSERT INTO notif_channels (id, user_id, project_id, kind, config_enc, verified_at, created_at)
+		  SELECT gen_random_uuid(), $1, $2, 'discord', '\x01', now(), now()
+		    FROM generate_series(1, $3::int) AS g`, canais},
+	}
+	for _, p := range passos {
+		if _, err := Admin(t).Exec(ctx, p.sql, dono, projeto, p.n); err != nil {
+			t.Fatalf("semear %d linha(s) no projeto %s: %s: %v", p.n, projeto, p.sql, err)
+		}
+	}
 }

@@ -38,6 +38,9 @@ const (
 	umaFichaPorIP = 6 * time.Second
 
 	rotaSenha = "/api/v1/auth/password"
+	// rotaExclusao é a única do balde por conta que não é POST: vai com o
+	// método na frente, como o padrão do ServeMux (ver metodoECaminho).
+	rotaExclusao = "DELETE /api/v1/me"
 )
 
 var rotasTOTPAutenticadas = []string{
@@ -48,8 +51,17 @@ var rotasTOTPAutenticadas = []string{
 	"/api/v1/auth/totp/rotate/confirm",
 }
 
-// rotasDaConta são as seis que dividem o balde por conta.
-var rotasDaConta = append(slices.Clone(rotasTOTPAutenticadas), rotaSenha)
+// rotasDaConta são as sete que dividem o balde por conta.
+var rotasDaConta = append(slices.Clone(rotasTOTPAutenticadas), rotaSenha, rotaExclusao)
+
+// metodoECaminho separa o método da rota: "DELETE /api/v1/me" é DELETE; um
+// caminho sem método é POST, o das demais rotas do balde por conta.
+func metodoECaminho(rota string) (metodo, caminho string) {
+	if m, c, ok := strings.Cut(rota, " "); ok {
+		return m, c
+	}
+	return http.MethodPost, rota
+}
 
 // pedirSemProva manda um corpo com campo desconhecido: o DTO estrito o recusa
 // com 400 antes de reservar qualquer prova, então o pedido só gasta ficha do
@@ -67,10 +79,12 @@ func pedirSemProva(t *testing.T, a *api, rota, token, ip string) (int, http.Head
 }
 
 // pedirComCorpo é o pedirSemProva que devolve o corpo bruto da resposta, para o
-// teste que afirma também que ele não traz dado alheio.
+// teste que afirma também que ele não traz dado alheio. O método sai da rota
+// (metodoECaminho).
 func pedirComCorpo(t *testing.T, a *api, rota, token, ip string) (int, http.Header, string) {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, a.srv.URL+rota, jsonBody(t, map[string]any{"campo_que_nao_existe": true}))
+	metodo, caminho := metodoECaminho(rota)
+	req, err := http.NewRequest(metodo, a.srv.URL+caminho, jsonBody(t, map[string]any{"campo_que_nao_existe": true}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +156,7 @@ func segundoUsuario(t *testing.T, a *api) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	if _, err := a.pool.Exec(context.Background(),
-		`INSERT INTO users (id, email, password_hash) VALUES ($1, $2, $3)`,
+		`INSERT INTO users (id, email, password_hash, email_verified_at) VALUES ($1, $2, $3, now())`,
 		id, "vizinho@exemplo.com", hashDaFixture()); err != nil {
 		t.Fatal(err)
 	}
@@ -210,8 +224,8 @@ func TestAccountRoutesAnswer429PastTheAccountBurst(t *testing.T) {
 	}
 }
 
-// As seis rotas dividem um balde só: com uma instância por rota, quem chuta
-// provas alternando as rotas multiplicaria o orçamento por seis.
+// As sete rotas dividem um balde só: com uma instância por rota, quem chuta
+// provas alternando as rotas multiplicaria o orçamento por sete.
 func TestAccountRoutesShareOneBucket(t *testing.T) {
 	a := newAPI(t)
 	token := tokenDe(t, a, a.userID)
@@ -584,7 +598,7 @@ func TestRevokedTokenIsRefusedBeforeTheAccountBucket(t *testing.T) {
 	}
 }
 
-// Cada intruso em cada uma das seis rotas: sem Authorization, com assinatura de
+// Cada intruso em cada uma das sete rotas: sem Authorization, com assinatura de
 // outro segredo, com a assinatura adulterada e vencido. O token de família
 // revogada tem o teste próprio (TestRevokedTokenIsRefusedBeforeTheAccountBucket).
 // O pedido é 401 unauthorized, o corpo não traz dado da conta, e o balde do dono

@@ -29,7 +29,7 @@ func TestAPIRoleAppliesTheConfiguredContentRulesPerHost(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
 	dono := uuid.Must(uuid.NewV7())
-	if _, err := pool.Exec(ctx, `INSERT INTO users (id, email, password_hash) VALUES ($1, 'teto@exemplo.com', 'x')`, dono); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO users (id, email, password_hash, email_verified_at) VALUES ($1, 'teto@exemplo.com', 'x', now())`, dono); err != nil {
 		t.Fatal(err)
 	}
 	addr := portaLivre(t)
@@ -54,7 +54,7 @@ func TestAPIRoleAppliesTheConfiguredContentRulesPerHost(t *testing.T) {
 
 	criar := func(n int) (int, string) {
 		corpo := fmt.Sprintf(`{"name":"alvo %d","url":"https://example.com/%d","content_rule":{"mode":"contains","value":"ok"}}`, n, n)
-		req, err := http.NewRequest(http.MethodPost, "http://"+addr+"/api/v1/targets", strings.NewReader(corpo))
+		req, err := http.NewRequest(http.MethodPost, "http://"+addr+"/api/v1/projects/"+testdb.ProjetoPadrao(t, dono).String()+"/targets", strings.NewReader(corpo))
 		if err != nil {
 			t.Fatal(err)
 		}

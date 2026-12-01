@@ -15,23 +15,46 @@ const porCodigo: Record<string, string> = {
   not_found: 'Não encontrado.',
   // O 405 da API vem no envelope, com código próprio.
   method_not_allowed: 'O servidor não aceita esta operação. O painel pode estar desatualizado: recarregue a página.',
-  forbidden: 'Operação não permitida.',
+  // Diz o porquê (decisoes.md, "Sem permissão e modo leitura").
+  forbidden: 'Seu papel neste projeto não permite esta ação.',
   unauthorized: 'Sua sessão terminou. Entre de novo.',
   invalid_session: 'Sua sessão terminou. Entre de novo.',
   invalid_credentials: 'E-mail ou senha incorretos.',
   validation_failed: 'Confira os campos destacados.',
-  target_limit_reached: 'Limite de 100 alvos atingido.',
+  // Sem o número: os tetos variam com o plano do titular, e o código de erro
+  // não traz o valor.
+  target_limit_reached: 'Limite de alvos da conta atingido.',
   content_rule_host_limit_reached: 'Limite de regras de conteúdo para este host atingido.',
-  heartbeat_limit_reached: 'Limite de 100 heartbeats atingido.',
-  channel_limit_reached: 'Limite de 10 canais atingido.',
-  // Sem o número: o teto muda no PR 5 (planos).
+  heartbeat_limit_reached: 'Limite de heartbeats da conta atingido.',
+  channel_limit_reached: 'Limite de canais deste projeto atingido.',
   project_limit_reached: 'Limite de projetos atingido.',
+  default_project_protected: 'O Projeto padrão não pode ser excluído.',
+  // A exclusão de conta (PR 6.3).
+  account_deletion_blocked: 'Transfira a titularidade ou remova os membros dos projetos compartilhados antes de excluir a conta.',
+  operator_account: 'A conta do operador não pode ser excluída pela API.',
+  // A vinculação com o Discord.
+  discord_already_linked: 'Esta conta já está vinculada a uma conta do Discord.',
+  discord_link_active: 'Desvincule a conta do Discord e aguarde a remoção antes de excluir a conta.',
   channel_not_pending: 'O canal não está mais aguardando verificação.',
   delivery_failed: 'Não conseguimos entregar a mensagem de teste. Confira o endereço.',
   status_page_exists: 'Este projeto já tem uma status page.',
   slug_taken: 'Este endereço já está em uso.',
   // O 409 do PATCH num heartbeat de agendamento que esta versão não lê.
   schedule_unsupported: 'Este agendamento não pode ser editado nesta versão.',
+  // O cadastro público (PR 3). O 403 de criar recurso com o e-mail ainda não
+  // confirmado; o Turnstile recusado no siteverify; o token de conta
+  // inexistente, usado ou vencido.
+  email_not_verified: 'Confirme seu e-mail para criar recursos. Use o link que enviamos ou peça outro.',
+  turnstile_failed: 'A verificação de segurança falhou. Faça a verificação de novo e envie.',
+  token_invalid: 'Link inválido ou vencido. Peça outro.',
+  // A equipe (PR 4), com os textos da T12. member_limit_reached é o de quem
+  // convida; quem recebe a titularidade vê outro (PedidoDeTransferencia).
+  titular_protected: 'O titular não pode sair nem perder o papel de Administrador. Transfira a titularidade antes.',
+  member_limit_reached: 'Todas as vagas da equipe estão em uso. Convites pendentes também ocupam vaga.',
+  already_member: 'Esta pessoa já faz parte da equipe.',
+  invitation_other_account: 'Este convite foi enviado para outro e-mail. Saia e entre com a conta desse e-mail.',
+  titular_transfer_target:
+    'A titularidade só pode ir para um Administrador deste projeto. O Projeto padrão não é transferível.',
 }
 
 function duracao(segundos: number): string {
@@ -69,6 +92,12 @@ const porMotivo: Record<string, string> = {
 
 export const CARACTERE_INVISIVEL = 'Tem um caractere que não pode ser mostrado'
 
+// O erro da caixa de aceite do cadastro, igual no cliente e no servidor.
+export const MARQUE_O_ACEITE = 'Marque para aceitar os Termos de Uso e a Política de Privacidade.'
+// A config do cadastro traz outra versão dos termos que a deste painel: o
+// painel em cache é de antes da mudança.
+export const TERMOS_DESATUALIZADOS = 'Os termos mudaram. Recarregue a página para ler a versão nova antes de criar a conta.'
+
 export const LIMITE_DA_REGRA = 'Até 256 caracteres.'
 export const CONTROLE_NA_REGRA = 'Sem tab, quebra de linha ou outro caractere de controle.'
 
@@ -94,7 +123,16 @@ const porCampo: Record<string, Record<string, string>> = {
   kind: { unavailable: 'O envio de e-mail não está configurado neste servidor.' },
   email: { invalid: 'E-mail inválido.' },
   slug: { invalid: 'De 3 a 40 caracteres: letras minúsculas, números e hífens, sem hífen nas pontas.' },
+  password: { too_short: 'Mínimo de 15 caracteres.', too_long: 'Máximo de 128 caracteres.' },
   new_password: { too_short: 'Mínimo de 15 caracteres.', too_long: 'Máximo de 128 caracteres.' },
+  // O aceite do cadastro. outdated: os termos mudaram com a página aberta, e só
+  // recarregar traz o versao.json novo.
+  accepted_terms_version: {
+    required: MARQUE_O_ACEITE,
+    outdated: 'Os termos mudaram depois que esta página abriu. Recarregue a página, leia a versão nova e marque de novo.',
+  },
+  role: { invalid: 'Escolha um papel.' },
+  user_id: { invalid: 'Escolha um Administrador do projeto.' },
   content_rule: { forbidden: 'Para verificar o conteúdo, use GET ou POST e tire os headers Accept-Encoding e Range.' },
   'content_rule.value': { too_long: LIMITE_DA_REGRA, invalid: CONTROLE_NA_REGRA },
   'content_rule.json_pointer': {

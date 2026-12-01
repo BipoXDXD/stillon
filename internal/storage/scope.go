@@ -26,6 +26,8 @@ var (
 	ErrNoProject = errors.New("transação de projeto sem projeto")
 	ErrNoToken   = errors.New("transação sem hash de token")
 	ErrNoSlug    = errors.New("transação pública sem slug")
+	// ErrNoAttempt: a prova dupla do callback do Discord não acha tentativa.
+	ErrNoAttempt = errors.New("callback do Discord sem tentativa da prova")
 )
 
 // InUserTx roda fn numa transação em que a RLS só enxerga as linhas de userID.
@@ -46,8 +48,9 @@ func InUserTx(ctx context.Context, b Beginner, userID uuid.UUID, fn func(*db.Que
 // InProjectTx roda fn no escopo do projeto projectID, agindo como userID. Na
 // MESMA transação, liga app.user_id, confere a pertença (membro com a conta
 // ativa, titular com a conta ativa) e só então liga app.project_id: com
-// InProjectPgxTx, que ela embrulha, é o ÚNICO caminho do código que liga
-// app.project_id, e nunca antes da conferência.
+// InProjectPgxTx, que ela embrulha, e InAccountDeletionTx (a exclusão de
+// conta), são os ÚNICOS caminhos do código que ligam app.project_id, e nunca
+// antes da conferência.
 //
 // Sem pertença, o erro é tenancy.ErrProjectNotFound, o mesmo de um projeto
 // inexistente, para a API não revelar que o projeto existe; fn não roda. fn
@@ -103,6 +106,59 @@ func InProjectPgxTx(ctx context.Context, b Beginner, userID, projectID uuid.UUID
 	return tx.Commit(ctx)
 }
 
+// EntrarNoProjeto liga app.project_id num projeto de que o usuário da
+// transação é membro. Sem vínculo: tenancy.ErrNotMember, sem tocar no GUC.
+type EntrarNoProjeto func(ctx context.Context, projectID uuid.UUID) error
+
+// InAccountDeletionTx roda fn na transação da exclusão da conta de userID: liga
+// app.user_id e entrega a fn, além das queries, entrar, que passa a transação
+// para um projeto de que a pessoa é membro. entrar pode ser chamada várias
+// vezes (troca de projeto) e só liga app.project_id depois de conferir o
+// vínculo na mesma transação, como InProjectTx.
+//
+// A diferença para InProjectTx é de propósito: a conferência
+// (MembershipRoleForAccountDeletion) não filtra a suspensão. Quem exclui a
+// conta tem sessão viva, e o projeto de um titular suspenso ainda guarda os
+// canais dela, que a exclusão desliga (D4).
+func InAccountDeletionTx(ctx context.Context, b Beginner, userID uuid.UUID,
+	fn func(q *db.Queries, entrar EntrarNoProjeto) error) error {
+	if userID == uuid.Nil {
+		return ErrNoUser
+	}
+	tx, err := b.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transação: %w", err)
+	}
+	defer tx.Rollback(ctx) // no-op depois de Commit
+
+	q := db.New(tx)
+	if err := q.ScopeToUser(ctx, userID); err != nil {
+		return fmt.Errorf("definir escopo da RLS: %w", err)
+	}
+	entrar := func(ctx context.Context, projectID uuid.UUID) error {
+		if projectID == uuid.Nil {
+			return ErrNoProject
+		}
+		_, err := q.MembershipRoleForAccountDeletion(ctx, db.MembershipRoleForAccountDeletionParams{
+			ProjectID: projectID, UserID: userID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return tenancy.ErrNotMember
+		}
+		if err != nil {
+			return fmt.Errorf("conferir a pertença ao projeto: %w", err)
+		}
+		if err := q.ScopeToProject(ctx, projectID); err != nil {
+			return fmt.Errorf("definir escopo do projeto: %w", err)
+		}
+		return nil
+	}
+	if err := fn(q, entrar); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 // InProberTx roda fn com o escopo do sondador: lê e reagenda alvos de todos
 // os usuários e grava checks, mas não cria nem apaga alvos (políticas
 // targets_prober_*). É o ÚNICO lugar do código que liga esse escopo.
@@ -133,6 +189,65 @@ func InVerifyTx(ctx context.Context, b Beginner, tokenHash []byte, fn func(*db.Q
 	return inTx(ctx, b, `SELECT set_config('app.verify_token_hash', $1, true)`, hex.EncodeToString(tokenHash), fn)
 }
 
+// InAccountTokenTx roda fn no escopo do link de conta (confirmação de e-mail
+// e redefinição de senha). Em account_tokens, o escopo do hash permite ler e
+// atualizar a linha correspondente. Inserções e remoções exigem o escopo do
+// dono (app.user_id). Quem clica no link não tem sessão. É o único lugar do
+// código que liga app.account_token_hash.
+func InAccountTokenTx(ctx context.Context, b Beginner, tokenHash []byte, fn func(*db.Queries) error) error {
+	if len(tokenHash) != sha256.Size {
+		return ErrNoToken
+	}
+	return inTx(ctx, b, `SELECT set_config('app.account_token_hash', $1, true)`, hex.EncodeToString(tokenHash), fn)
+}
+
+// InInvitationTokenTx roda fn no escopo do link de convite, sem sessão: em
+// project_invitations a RLS enxerga só a linha do próprio hash, e nada de
+// outra tabela de projeto. Serve para espiar o convite (o e-mail antes do
+// envio, o aceite antes de consumir). Com InInvitationAcceptTx, é o único
+// lugar do código que liga app.invitation_token_hash.
+func InInvitationTokenTx(ctx context.Context, b Beginner, tokenHash []byte, fn func(*db.Queries) error) error {
+	if len(tokenHash) != sha256.Size {
+		return ErrNoToken
+	}
+	return inTx(ctx, b, `SELECT set_config('app.invitation_token_hash', $1, true)`, hex.EncodeToString(tokenHash), fn)
+}
+
+// InInvitationAcceptTx roda fn no escopo do aceite do convite: app.user_id
+// (quem aceita, com sessão) e app.invitation_token_hash, ligados no mesmo
+// comando. As políticas por_token_update e project_members_por_convite_insert
+// (00049) só deixam consumir o convite do hash à conta com o e-mail dele, e só
+// deixam essa conta entrar no projeto e com o papel do convite que aceitou.
+func InInvitationAcceptTx(ctx context.Context, b Beginner, userID uuid.UUID, tokenHash []byte, fn func(*db.Queries) error) error {
+	if userID == uuid.Nil {
+		return ErrNoUser
+	}
+	if len(tokenHash) != sha256.Size {
+		return ErrNoToken
+	}
+	tx, err := b.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transação: %w", err)
+	}
+	defer tx.Rollback(ctx) // no-op depois de Commit
+
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.user_id', $1, true), set_config('app.invitation_token_hash', $2, true)`,
+		userID.String(), hex.EncodeToString(tokenHash)); err != nil {
+		return fmt.Errorf("definir escopo da RLS: %w", err)
+	}
+	if err := fn(db.New(tx)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// InAccountEmailTx roda fn no escopo do teto diário de e-mails de conta: a
+// RLS abre só account_email_daily, a contagem sem dono que todas as réplicas
+// dividem, e account_email_daily_by_user, a contagem por conta. É o único lugar do código que liga esse escopo.
+func InAccountEmailTx(ctx context.Context, b Beginner, fn func(*db.Queries) error) error {
+	return inTx(ctx, b, `SELECT set_config('app.scope', $1, true)`, "account_email", fn)
+}
+
 // InPingTx roda fn no escopo do ping público (POST /ping/{token}): a RLS
 // enxerga só a linha de heartbeats cujo ping_token_hash é tokenHash e os
 // eventos dela. Incidentes ficam de fora: quem os abre é o avaliador. É o
@@ -142,6 +257,55 @@ func InPingTx(ctx context.Context, b Beginner, tokenHash []byte, fn func(*db.Que
 		return ErrNoToken
 	}
 	return inTx(ctx, b, `SELECT set_config('app.ping_token_hash', $1, true)`, hex.EncodeToString(tokenHash), fn)
+}
+
+// InDiscordCallbackTx roda fn no escopo do callback do OAuth do Discord, que
+// chega sem sessão. Liga os hashes do state e do cookie de ponte (a política
+// do callback só deixa LER a tentativa em que os dois batem), acha o dono da
+// tentativa e só então liga o escopo dele: a reserva e o resto de fn passam
+// pelas políticas do dono. Sem tentativa, ErrNoAttempt, e fn não roda. É o
+// único lugar do código que liga app.discord_state_hash e
+// app.discord_browser_hash.
+func InDiscordCallbackTx(ctx context.Context, b Beginner, stateHash, browserHash []byte,
+	fn func(q *db.Queries, owner uuid.UUID) error) error {
+	if len(stateHash) != sha256.Size || len(browserHash) != sha256.Size {
+		return ErrNoToken
+	}
+	tx, err := b.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transação: %w", err)
+	}
+	defer tx.Rollback(ctx) // no-op depois de Commit
+
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.discord_state_hash', $1, true), set_config('app.discord_browser_hash', $2, true)`,
+		hex.EncodeToString(stateHash), hex.EncodeToString(browserHash)); err != nil {
+		return fmt.Errorf("definir escopo da RLS: %w", err)
+	}
+	q := db.New(tx)
+	owner, err := q.DiscordAttemptOwnerByHashes(ctx, db.DiscordAttemptOwnerByHashesParams{
+		StateHash: stateHash, BrowserHash: browserHash,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNoAttempt
+	}
+	if err != nil {
+		return fmt.Errorf("achar a tentativa: %w", err)
+	}
+	if err := q.ScopeToUser(ctx, owner); err != nil {
+		return fmt.Errorf("definir escopo da RLS: %w", err)
+	}
+	if err := fn(q, owner); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// InDiscordWorkerTx roda fn no escopo do worker do Discord: lê, concilia e
+// apaga vínculos de todas as contas, e lê e apaga tentativas, mas não cria
+// nada (políticas discord_*_worker_*). É o único lugar do código que liga
+// esse escopo.
+func InDiscordWorkerTx(ctx context.Context, b Beginner, fn func(*db.Queries) error) error {
+	return inTx(ctx, b, `SELECT set_config('app.scope', $1, true)`, "discord_worker", fn)
 }
 
 // InPublicTx roda fn no escopo público da status page (GET /p/{slug}): a

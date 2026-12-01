@@ -19,6 +19,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/auth"
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/httpapi/middleware"
+	"github.com/BipoXDXD/stillon/internal/legal"
 )
 
 // corpoEstrito é um handler que lê corpo JSON. valido é um corpo que passa
@@ -34,7 +35,10 @@ const webhookValidoDoTeste = "https://discord.com/api/webhooks/12345678901234567
 func corposEstritos() map[string]corpoEstrito {
 	alvos, batidas, canais := &TargetHandlers{}, &HeartbeatHandlers{}, &ChannelHandlers{}
 	paginas, conta, sessao := &StatusPageHandlers{}, &AccountHandlers{}, &AuthHandlers{}
-	projetos := &ProjectHandlers{}
+	projetos, membros, convites := &ProjectHandlers{}, &MemberHandlers{}, &InvitationHandlers{}
+	// Ligado, para que o signup e o forgot passem do 404 e cheguem ao
+	// decoder; sem serviço nem Turnstile, chegar a eles é panic.
+	cadastro := &CadastroHandlers{config: ConfigCadastro{Habilitado: true}}
 	item := `{"target_id":"` + uuid.NewString() + `","display_name":"a","extra":1}`
 	agendaComExtra := `{"kind":"period","period_sec":60,"extra":1}`
 
@@ -52,15 +56,28 @@ func corposEstritos() map[string]corpoEstrito {
 			aninhados: []string{`{"slug":"empresa","title":"T","items":[` + item + `]}`}},
 		"StatusPageHandlers.Update": {handler: noProjetoPadrao(paginas.Update), valido: `{"title":"T"}`,
 			aninhados: []string{`{"items":[` + item + `]}`}},
-		"ProjectHandlers.Create":         {handler: projetos.Create, valido: `{"name":"Projeto"}`},
-		"AccountHandlers.ChangePassword": {handler: conta.ChangePassword, valido: `{"current_password":"a","new_password":"b"}`},
-		"AuthHandlers.Login":             {handler: sessao.Login, valido: `{"email":"a@exemplo.com","password":"x"}`},
-		"AuthHandlers.TOTPEnroll":        {handler: sessao.TOTPEnroll, valido: `{"password":"x"}`},
-		"AuthHandlers.TOTPConfirm":       {handler: sessao.TOTPConfirm, valido: `{"code":"1"}`},
-		"AuthHandlers.TOTPVerify":        {handler: sessao.TOTPVerify, valido: `{"challenge":"x","code":"1"}`},
-		"AuthHandlers.TOTPDisable":       {handler: sessao.TOTPDisable, valido: `{"password":"x","code":"1"}`},
-		"AuthHandlers.TOTPRotate":        {handler: sessao.TOTPRotate, valido: `{"password":"x","code":"1"}`},
-		"AuthHandlers.TOTPRotateConfirm": {handler: sessao.TOTPRotateConfirm, valido: `{"code":"1","rotation":"x"}`},
+		"ProjectHandlers.Create":          {handler: projetos.Create, valido: `{"name":"Projeto"}`},
+		"ProjectHandlers.Rename":          {handler: noProjetoPadrao(projetos.Rename), valido: `{"name":"Projeto"}`},
+		"ProjectHandlers.Delete":          {handler: noProjetoPadrao(projetos.Delete), valido: `{"name":"Projeto"}`},
+		"MemberHandlers.ChangeRole":       {handler: noProjetoPadrao(membros.ChangeRole), valido: `{"role":"viewer"}`},
+		"ProjectHandlers.ProposeTransfer": {handler: noProjetoPadrao(projetos.ProposeTransfer), valido: `{"user_id":"` + uuid.NewString() + `"}`},
+		"InvitationHandlers.Create":       {handler: noProjetoPadrao(convites.Create), valido: `{"email":"a@exemplo.com","role":"viewer"}`},
+		"InvitationHandlers.Accept":       {handler: convites.Accept, valido: `{"token":"` + strings.Repeat("A", 43) + `"}`},
+		"AccountHandlers.ChangePassword":  {handler: conta.ChangePassword, valido: `{"current_password":"a","new_password":"b"}`},
+		"ExclusaoHandlers.Excluir":        {handler: (&ExclusaoHandlers{}).Excluir, valido: `{"password":"x","totp_code":""}`},
+		"AuthHandlers.Login":              {handler: sessao.Login, valido: `{"email":"a@exemplo.com","password":"x"}`},
+		"AuthHandlers.TOTPEnroll":         {handler: sessao.TOTPEnroll, valido: `{"password":"x"}`},
+		"AuthHandlers.TOTPConfirm":        {handler: sessao.TOTPConfirm, valido: `{"code":"1"}`},
+		"AuthHandlers.TOTPVerify":         {handler: sessao.TOTPVerify, valido: `{"challenge":"x","code":"1"}`},
+		"AuthHandlers.TOTPDisable":        {handler: sessao.TOTPDisable, valido: `{"password":"x","code":"1"}`},
+		"AuthHandlers.TOTPRotate":         {handler: sessao.TOTPRotate, valido: `{"password":"x","code":"1"}`},
+		"AuthHandlers.TOTPRotateConfirm":  {handler: sessao.TOTPRotateConfirm, valido: `{"code":"1","rotation":"x"}`},
+		"CadastroHandlers.Signup": {handler: cadastro.Signup,
+			valido: `{"email":"a@exemplo.com","password":"uma-senha-bem-comprida","turnstile_token":"x","accepted_terms_version":"` + legal.VersaoAtual + `"}`},
+		"CadastroHandlers.ConfirmarEmail": {handler: cadastro.ConfirmarEmail, valido: `{"token":"x","password":"y"}`},
+		"CadastroHandlers.EsqueciASenha":  {handler: cadastro.EsqueciASenha, valido: `{"email":"a@exemplo.com","turnstile_token":"x"}`},
+		"CadastroHandlers.RedefinirSenha": {handler: cadastro.RedefinirSenha,
+			valido: `{"token":"x","new_password":"uma-senha-bem-comprida"}`},
 	}
 }
 
@@ -139,6 +156,9 @@ func TestCampoDesconhecidoNuncaChegaAoServico(t *testing.T) {
 				if err := json.Unmarshal([]byte(caso.valido), &campos); err != nil {
 					t.Fatal(err)
 				}
+				if _, doCorpo := campos[extra]; doCorpo {
+					continue // é campo do corpo (o role de MemberHandlers.ChangeRole), não extra
+				}
 				campos[extra] = "valor-do-cliente"
 				corpo, err := json.Marshal(campos)
 				if err != nil {
@@ -184,6 +204,7 @@ func chamarSemServico(t *testing.T, h http.HandlerFunc, corpo string) (rec *http
 	}
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(corpo))
 	req.SetPathValue("id", uuid.NewString())
+	req.SetPathValue("userID", uuid.NewString())
 	req.Header.Set("Authorization", "Bearer "+acesso)
 	rec = httptest.NewRecorder()
 	defer func() { chegou = recover() != nil }()

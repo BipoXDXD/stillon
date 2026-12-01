@@ -21,10 +21,6 @@ import (
 )
 
 const (
-	// MaxPerUser é o teto de heartbeats, o mesmo de alvos: por titular,
-	// somando os projetos dele (o nome fica até o PR 5).
-	MaxPerUser int64 = 100
-
 	// PreviewRuns é quantos disparos a prévia do cron mostra.
 	PreviewRuns = 5
 
@@ -227,17 +223,18 @@ func (s *Service) Create(ctx context.Context, scope tenancy.ProjectScope, in Inp
 	return out, token, nil
 }
 
-// inserir grava o heartbeat dentro do limite do titular do projeto, somando
-// os projetos dele. A trava vem antes da contagem: sem ela, dois pedidos
-// simultâneos (de membros diferentes, ou em projetos diferentes do mesmo
-// titular) contariam 99 e gravariam 101. A chave é a do binário anterior, que
-// travava pelo usuário (o titular, único membro).
+// inserir grava o heartbeat dentro do limite do plano do titular do projeto
+// (tenancy.LimitesDe, nunca o de quem age), somando os projetos dele. A trava
+// vem antes da contagem: sem ela, dois pedidos simultâneos (de membros
+// diferentes, ou em projetos diferentes do mesmo titular) contariam 19 e
+// gravariam 21. A chave é a do binário anterior, que travava pelo usuário (o
+// titular, único membro).
 func (s *Service) inserir(ctx context.Context, q *db.Queries, sc tenancy.ProjectScope, params db.InsertHeartbeatParams, tags []string) (Heartbeat, error) {
-	titular, err := q.ProjectTitular(ctx, sc.ProjectID)
+	titular, err := q.ProjectTitularPlan(ctx, sc.ProjectID)
 	if err != nil {
 		return Heartbeat{}, fmt.Errorf("ler o titular do projeto: %w", err)
 	}
-	if err := q.LockTitularHeartbeats(ctx, titular); err != nil {
+	if err := q.LockTitularHeartbeats(ctx, titular.TitularID); err != nil {
 		return Heartbeat{}, fmt.Errorf("travar heartbeats do titular: %w", err)
 	}
 	n, err := q.CountTitularHeartbeats(ctx, sc.ProjectID)
@@ -247,7 +244,7 @@ func (s *Service) inserir(ctx context.Context, q *db.Queries, sc tenancy.Project
 	if s.depoisDeContar != nil {
 		s.depoisDeContar()
 	}
-	if n >= MaxPerUser {
+	if n >= tenancy.LimitesDe(titular.TitularIsOperator).Heartbeats {
 		return Heartbeat{}, ErrLimitReached
 	}
 	if err := q.InsertHeartbeat(ctx, params); err != nil {

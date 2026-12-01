@@ -9,7 +9,7 @@
 INSERT INTO heartbeats (id, user_id, name, ping_token_hash, period_sec, cron_expr, timezone,
                         grace_sec, enabled, created_at, deadline_at, description, ping_resumes,
                         project_id)
-VALUES (sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(name), sqlc.arg(ping_token_hash),
+VALUES (sqlc.arg(id), sqlc.arg(user_id)::uuid, sqlc.arg(name), sqlc.arg(ping_token_hash),
         sqlc.narg(period_sec), sqlc.narg(cron_expr), sqlc.narg(timezone), sqlc.arg(grace_sec),
         sqlc.arg(enabled), sqlc.arg(created_at), sqlc.arg(deadline_at), sqlc.arg(description),
         sqlc.arg(ping_resumes), sqlc.arg(project_id)::uuid);
@@ -99,7 +99,7 @@ UPDATE heartbeats SET ping_token_hash = sqlc.arg(ping_token_hash)
 -- este binário não conhece: o prazo dela não é confiável e não abre atraso, mas
 -- a falha avisada abre.
 -- name: ClaimHeartbeatsToOpen :many
-SELECT h.id, h.user_id, h.deadline_at, h.failing_since
+SELECT h.id, h.project_id, h.deadline_at, h.failing_since
   FROM heartbeats h
  WHERE h.enabled
    AND (h.failing_since IS NOT NULL
@@ -107,6 +107,7 @@ SELECT h.id, h.user_id, h.deadline_at, h.failing_since
             AND (h.period_sec IS NOT NULL OR h.cron_expr IS NOT NULL)))
    AND (h.last_incident_at IS NULL OR h.last_incident_at <= sqlc.arg(cooldown_cut)::timestamptz)
    AND NOT EXISTS (SELECT 1 FROM incidents x WHERE x.heartbeat_id = h.id AND x.resolved_at IS NULL)
+   AND NOT projeto_suspenso(h.project_id)
  ORDER BY h.deadline_at
  LIMIT sqlc.arg(max_rows)::int
    FOR UPDATE OF h SKIP LOCKED;
@@ -117,7 +118,7 @@ SELECT h.id, h.user_id, h.deadline_at, h.failing_since
 -- Agendamento desconhecido (sem período e sem cron) não tem prazo confiável, e o
 -- sucesso basta: o ping nessa linha nunca move o prazo.
 -- name: ClaimHeartbeatsToClose :many
-SELECT h.id, h.user_id, h.last_success_at, x.id AS incident_id, x.started_at
+SELECT h.id, h.project_id, h.last_success_at, x.id AS incident_id, x.started_at
   FROM incidents x
   JOIN heartbeats h ON h.id = x.heartbeat_id
  WHERE x.resolved_at IS NULL
@@ -125,6 +126,7 @@ SELECT h.id, h.user_id, h.last_success_at, x.id AS incident_id, x.started_at
    AND h.failing_since IS NULL
    AND (h.deadline_at > sqlc.arg(now)::timestamptz OR (h.period_sec IS NULL AND h.cron_expr IS NULL))
    AND (h.last_success_at >= x.started_at OR h.resumed_at >= x.started_at)
+   AND NOT projeto_suspenso(h.project_id)
  ORDER BY x.id
  LIMIT sqlc.arg(max_rows)::int
    FOR UPDATE OF h SKIP LOCKED;

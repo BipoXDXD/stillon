@@ -28,6 +28,7 @@ func TestDeadlineCancelaSQLEEsperaDoPool(t *testing.T) {
 	// as janelas de 14 a 18 s abaixo medem esse valor.
 	a := newAPIWith(t, func(c *config.Config) { c.RequestTimeout = 15 * time.Second })
 	token := accessTokenValido(t, a)
+	caminhoAlvos := rotaNoPadrao(t, a.userID, "/targets")
 	ctx := t.Context()
 	admin, err := pgxpool.New(ctx, testdb.AdminDSN(t))
 	if err != nil {
@@ -72,7 +73,7 @@ func TestDeadlineCancelaSQLEEsperaDoPool(t *testing.T) {
 	inicio := time.Now()
 	for i := range apiTotal {
 		go func() {
-			r, err := http.NewRequest(http.MethodPost, "http://"+ln.Addr().String()+"/api/v1/targets", bytes.NewBufferString(fmt.Sprintf(`{"name":"deadline-%d","url":"https://example.com","enabled":true}`, i)))
+			r, err := http.NewRequest(http.MethodPost, "http://"+ln.Addr().String()+caminhoAlvos, bytes.NewBufferString(fmt.Sprintf(`{"name":"deadline-%d","url":"https://example.com","enabled":true}`, i)))
 			if err != nil {
 				results <- resultado{err: err}
 				return

@@ -22,11 +22,6 @@ import (
 )
 
 const (
-	// MaxChannels é o limite de canais por titular, somando os projetos
-	// dele (spec §Cotas e abuso; ver cabe e Create para onde ele é contado).
-	// Canal é destino de envio: sem teto, cada canal novo seria mais um alvo
-	// de mensagem.
-	MaxChannels = 10
 	// VerifyTTL é a validade do link de verificação (spec §5.8).
 	VerifyTTL = 24 * time.Hour
 	// tokenBytes é o tamanho do token de verificação, como o do refresh
@@ -41,6 +36,10 @@ var (
 	ErrNotPending     = errors.New("o canal não está pendente de verificação")
 	ErrInvalidToken   = errors.New("token de verificação inválido ou vencido")
 )
+
+// ErrVerificationSuppressed indica que a cota impediu o envio do link.
+// O serviço aceita o pedido sem registrar um link que não foi entregue.
+var ErrVerificationSuppressed = errors.New("e-mail de verificação suprimido")
 
 // Motivos de ValidationError, no vocabulário fechado da API.
 const (
@@ -63,8 +62,10 @@ type DiscordTester interface {
 }
 
 // VerificationMailer manda o link de verificação. *Resend satisfaz.
+// Um mailer sujeito a cotas sinaliza a supressão com ErrVerificationSuppressed.
+// conta é quem pediu a verificação (o teto diário por conta).
 type VerificationMailer interface {
-	SendVerification(ctx context.Context, dest crypto.Secret, link string) error
+	SendVerification(ctx context.Context, conta uuid.UUID, dest crypto.Secret, link string) error
 }
 
 // Channel é o que sai do domínio. Não tem campo para o destino: só o hint.
@@ -139,6 +140,7 @@ func NewChannelService(pool *pgxpool.Pool, box *crypto.Box, clk clock.Clock, dis
 // de teste do Discord ou o e-mail com o link. Se o envio falha, nada é
 // gravado, e o cliente recebe ErrDeliveryFailed. O canal nasce no projeto do
 // escopo, com user_id = quem criou.
+// Quando a cota suprime o e-mail, o canal nasce pendente, sem token.
 //
 // A permissão e o limite são conferidos antes do envio, para não mandar
 // mensagem a um canal que não será gravado, e de novo na gravação: a
@@ -183,12 +185,13 @@ func (s *ChannelService) Create(ctx context.Context, scope tenancy.ProjectScope,
 		if err != nil {
 			return Channel{}, err
 		}
-		expira := now.Add(VerifyTTL)
-		if err := s.email.SendVerification(envio, crypto.Secret(dest), s.link(token)); err != nil {
+		if err := s.email.SendVerification(envio, scope.UserID, crypto.Secret(dest), s.link(token)); err == nil {
+			expira := now.Add(VerifyTTL)
+			p.VerifyTokenHash, p.VerifyExpiresAt = hash, &expira
+		} else if !errors.Is(err, ErrVerificationSuppressed) {
 			slog.Warn("e-mail de verificação falhou", "motivo", motivo(err))
 			return Channel{}, ErrDeliveryFailed
 		}
-		p.VerifyTokenHash, p.VerifyExpiresAt = hash, &expira
 		out.Status = StatusPending
 	}
 
@@ -249,39 +252,41 @@ func (s *ChannelService) exigir(ctx context.Context, scope tenancy.ProjectScope,
 
 // cabe é a pré-conferência do limite, antes do envio, sem trava. Roda sob
 // InProjectTx e conta o mesmo que a conferência definitiva (cabeNa com a
-// trava, em Create): os canais do titular em todos os projetos dele.
+// trava, em Create): os canais do projeto do escopo.
 func (s *ChannelService) cabe(ctx context.Context, scope tenancy.ProjectScope) error {
 	return storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		return s.cabeNa(ctx, q, atual, false)
 	})
 }
 
-// cabeNa conta os canais do titular do projeto do escopo e recusa no teto.
-// Com travar, toma antes as duas travas do titular: a linha de users, que o
-// binário anterior tomava (o titular era o único membro), para os dois
-// contarem em fila durante a release, e a chave advisory, que não depende da
-// RLS de users.
+// cabeNa conta os canais do projeto do escopo e recusa no teto do plano do
+// titular (tenancy.LimitesDe, nunca o de quem age; canal é destino de envio:
+// sem teto, cada canal novo seria mais um alvo de mensagem). Com travar, toma
+// antes as duas travas do titular, que continuam as do binário anterior (ele
+// soma os projetos do titular com teto 10): a linha de users, que ele tomava
+// (o titular era o único membro), para os dois contarem em fila durante a
+// release, e a chave advisory, que não depende da RLS de users.
 func (s *ChannelService) cabeNa(ctx context.Context, q *db.Queries, sc tenancy.ProjectScope, travar bool) error {
+	titular, err := q.ProjectTitularPlan(ctx, sc.ProjectID)
+	if err != nil {
+		return fmt.Errorf("ler o titular do projeto: %w", err)
+	}
 	if travar {
-		titular, err := q.ProjectTitular(ctx, sc.ProjectID)
-		if err != nil {
-			return fmt.Errorf("ler o titular do projeto: %w", err)
-		}
-		if err := q.LockUser(ctx, titular); err != nil {
+		if err := q.LockUser(ctx, titular.TitularID); err != nil {
 			return fmt.Errorf("travar o titular: %w", err)
 		}
-		if err := q.LockTitularChannels(ctx, titular); err != nil {
+		if err := q.LockTitularChannels(ctx, titular.TitularID); err != nil {
 			return fmt.Errorf("travar canais do titular: %w", err)
 		}
 	}
-	n, err := q.CountTitularChannels(ctx, sc.ProjectID)
+	n, err := q.CountProjectChannels(ctx, sc.ProjectID)
 	if err != nil {
 		return fmt.Errorf("contar canais: %w", err)
 	}
 	if travar && s.depoisDeContar != nil {
 		s.depoisDeContar()
 	}
-	if n >= MaxChannels {
+	if n >= tenancy.LimitesDe(titular.TitularIsOperator).CanaisPorProjeto {
 		return ErrLimitReached
 	}
 	return nil
@@ -393,8 +398,8 @@ func (s *ChannelService) SetEnabled(ctx context.Context, scope tenancy.ProjectSc
 
 // ResendVerification (PermManageChannels) manda um link novo a um e-mail
 // pendente (vencido ou não) e invalida o anterior. Envia antes de trocar o
-// token: se o envio falha, o link antigo continua valendo. A permissão é
-// conferida na leitura, antes do envio, e de novo na troca do token.
+// token: se o envio falha ou é suprimido, o token anterior é preservado.
+// A permissão é conferida na leitura, antes do envio, e de novo na troca do token.
 func (s *ChannelService) ResendVerification(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID) error {
 	var row db.NotifChannel
 	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
@@ -427,7 +432,11 @@ func (s *ChannelService) ResendVerification(ctx context.Context, scope tenancy.P
 	}
 	envio, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
-	if err := s.email.SendVerification(envio, dest, s.link(token)); err != nil {
+	err = s.email.SendVerification(envio, scope.UserID, dest, s.link(token))
+	if errors.Is(err, ErrVerificationSuppressed) {
+		return nil
+	}
+	if err != nil {
 		slog.Warn("e-mail de verificação falhou", "motivo", motivo(err))
 		return ErrDeliveryFailed
 	}

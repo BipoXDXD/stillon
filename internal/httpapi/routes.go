@@ -13,6 +13,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/auth"
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/config"
+	"github.com/BipoXDXD/stillon/internal/discordlink"
 	"github.com/BipoXDXD/stillon/internal/heartbeat"
 	"github.com/BipoXDXD/stillon/internal/httpapi/middleware"
 	"github.com/BipoXDXD/stillon/internal/incident/history"
@@ -35,11 +36,32 @@ const (
 )
 
 // Criar projeto ganha balde próprio por usuário: um a cada minuto, 5 de uma
-// vez. Na memória de cada instância até o PR 5.
+// vez.
 const (
 	projetoNovoACada = time.Minute
 	projetoNovoBurst = 5
 )
+
+// A exportação da conta tem balde próprio por usuário: uma a cada 10
+// minutos, 2 de uma vez.
+const (
+	exportarACada = 10 * time.Minute
+	exportarBurst = 2
+)
+
+// O início do vínculo Discord e a reconferência dividem um balde por
+// usuário: um a cada 10 segundos, 3 de uma vez. Cada um chama o Discord ou
+// abre uma tentativa.
+const (
+	discordACada = 10 * time.Second
+	discordBurst = 3
+)
+
+// prazoExportacao é o teto absoluto do contexto da exportação (banco e
+// escrita), no lugar do RequestTimeout da API: uma conta grande leva mais que
+// 15 s para sair. Cada escrita tem ainda o seu prazo deslizante
+// (prazoDeEscrita), que derruba o cliente que parou de ler.
+const prazoExportacao = 10 * time.Minute
 
 // verifyBodyBytes: o POST de /verify é um formulário sem campos.
 const verifyBodyBytes = 1 << 10
@@ -70,12 +92,44 @@ type Deps struct {
 	// Obrigatório; os testes sem banco passam um tenancy.Service sobre um
 	// repositório falso.
 	Projects *tenancy.Service
-	Clock    clock.Clock
+	// Invitations serve os convites de projeto e o aceite. Obrigatório; os
+	// testes sem banco passam um tenancy.Invitations sobre falsos.
+	Invitations *tenancy.Invitations
+	// EmailConfirmado é a trava "sem e-mail confirmado não cria" de toda rota
+	// de criação: o account.Service em produção. Obrigatório; os testes sem
+	// banco passam um conferidor falso.
+	EmailConfirmado middleware.ConferidorDeEmail
+	// Cadastro, Recuperacao e Turnstile servem as rotas públicas do cadastro,
+	// da confirmação de e-mail e da redefinição de senha: account.Cadastro,
+	// account.Recuperacao e turnstile.Verificador em produção. Obrigatórios,
+	// mesmo com o cadastro desligado (a confirmação, o reenvio e a
+	// redefinição continuam no ar); os testes sem banco passam falsos.
+	Cadastro    Cadastrador
+	Recuperacao Recuperador
+	Turnstile   VerificadorTurnstile
+	// CadastroPublico liga o signup e o forgot e dá a site key do widget.
+	// Desligado (o zero), os dois respondem 404.
+	CadastroPublico ConfigCadastro
+	Clock           clock.Clock
 	// LimitesIP guarda os baldes por IP do login e do /totp/verify. Em
 	// produção é o Postgres (storage.OrcamentosPorIP), para que réplicas
 	// dividam o orçamento de cada origem; os testes sem banco passam
 	// middleware.NovosOrcamentosEmMemoria. Obrigatório.
 	LimitesIP middleware.Orcamentos
+	// Exportacao escreve GET /api/v1/me/export: o exportacao.Servico em
+	// produção. Obrigatório; os testes sem banco passam um falso.
+	Exportacao Exportador
+	// Exclusao serve GET /api/v1/me/deletion-preview e DELETE /api/v1/me: o
+	// account.Exclusao em produção. Obrigatório; os testes sem banco passam
+	// um falso.
+	Exclusao Excluidor
+	// Discord serve a vinculação com o Discord: o discordlink.LinkService em
+	// produção, ligado ou desligado. Obrigatório; os testes sem banco passam
+	// um serviço desligado.
+	Discord *discordlink.LinkService
+	// PrazoExportacao troca o prazo da rota de exportação; o zero é
+	// prazoExportacao (10 min). Existe para os testes não esperarem minutos.
+	PrazoExportacao time.Duration
 	// Ready é o teste de prontidão de /readyz: o ping no banco em produção.
 	Ready func(context.Context) error
 	// Painel são os arquivos do painel React. Nil é o embutido no binário
@@ -105,6 +159,34 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	if d.Projects == nil {
 		panic("httpapi: Deps sem Projects; passe tenancy.NewService(pgstore.New(pool), clk)")
 	}
+	if d.Invitations == nil {
+		panic("httpapi: Deps sem Invitations; passe tenancy.NewInvitations(pgstore.NewInvitations(pool), convitemail.New(…), clk)")
+	}
+	// Sem conferidor, a trava de criação não teria como recusar a conta não
+	// confirmada: defeito de montagem, e não "deixa criar".
+	if d.EmailConfirmado == nil {
+		panic("httpapi: Deps sem EmailConfirmado; passe o account.Service (ou, sem banco, um conferidor falso)")
+	}
+	// Sem eles, as rotas públicas da conta cairiam em panic no primeiro
+	// pedido: defeito de montagem, recusado aqui.
+	if d.Cadastro == nil {
+		panic("httpapi: Deps sem Cadastro; passe o account.Cadastro (ou, sem banco, um falso)")
+	}
+	if d.Recuperacao == nil {
+		panic("httpapi: Deps sem Recuperacao; passe o account.Recuperacao (ou, sem banco, um falso)")
+	}
+	if d.Turnstile == nil {
+		panic("httpapi: Deps sem Turnstile; passe o turnstile.Verificador (ou, sem banco, um falso)")
+	}
+	if d.Exportacao == nil {
+		panic("httpapi: Deps sem Exportacao; passe exportacao.Novo(pool, box, clk) (ou, sem banco, um falso)")
+	}
+	if d.Exclusao == nil {
+		panic("httpapi: Deps sem Exclusao; passe account.NovaExclusao(contas, box, mailer) (ou, sem banco, um falso)")
+	}
+	if d.Discord == nil {
+		panic("httpapi: Deps sem Discord; passe discordlink.NewService(pool, opts, api, clk, ipKey) (ou, sem banco, um desligado)")
+	}
 	secureCookie := config.EhHTTPS(cfg.PublicBaseURL)
 	// O teto de Argon2id simultâneos é do processo, e quem o
 	// paga é a API: o config.Load sempre o preenche; um Config montado à mão
@@ -128,7 +210,24 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	sp := NewStatusPageHandlers(d.StatusPages, cfg.PublicBaseURL)
 	ah := NewAccountHandlers(d.Accounts, proxiesDe(cfg), secureCookie, provas)
 	ph := NewProjectHandlers(d.Projects)
+	mh := NewMemberHandlers(d.Projects)
+	cvh := NewInvitationHandlers(d.Invitations)
+	xh := NewExclusaoHandlers(d.Exclusao, d.Discord, secureCookie, provas)
+	dh := NewDiscordHandlers(d.Discord, proxiesDe(cfg), secureCookie)
+	exh := NewExportacaoHandlers(d.Exportacao, d.Clock, proxiesDe(cfg), cfg.IPHashKey)
+	cad := NewCadastroHandlers(d.Cadastro, d.Recuperacao, d.Turnstile, d.CadastroPublico, proxiesDe(cfg), cfg.IPHashKey, d.Clock)
 	authn := middleware.Authn(cfg.JWTSecret, d.Clock)
+	// criacao é a trava "sem e-mail confirmado não cria" (403
+	// email_not_verified), em todo POST que cria targets, heartbeats (inclusive
+	// o clone), canais, páginas de status e projetos, nas duas variantes, e no
+	// enroll do 2FA: quem cadastrasse o e-mail da vítima e ligasse o 2FA a
+	// trancaria para fora, porque a redefinição de senha mantém o fator. Vem
+	// por último, colada no handler: depois da sessão viva e do projeto, então
+	// quem não é membro continua vendo o 404 do projeto, e não o 403. Ler,
+	// editar e apagar ficam liberados. TestContaNaoConfirmadaNaoCriaPorNenhumaRota
+	// enumera as rotas registradas: POST novo sem a trava reprova lá.
+	exigeEmail := middleware.ExigeEmailConfirmado(d.EmailConfirmado)
+	criacao := func(fn http.HandlerFunc) http.HandlerFunc { return exigeEmail(fn).ServeHTTP }
 
 	mux := http.NewServeMux()
 
@@ -154,8 +253,12 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	//
 	// Os baldes por IP (login e /totp/verify) ficam em d.LimitesIP, no Postgres em
 	// produção: réplicas somam as tentativas de uma origem no mesmo orçamento. Os
-	// outros limites (por conta, o piso global por IP, o ping, a página pública e
-	// o /verify) continuam na memória de cada instância.
+	// baldes por usuário das rotas que mandam mensagem ou criam projeto (reenvio
+	// da confirmação, envio de verificação de canal, criação de projeto) também.
+	// Continuam na memória de cada instância o porUsuario (60/min), o limiteConta
+	// (senha e 2FA), o piso global por IP, o ping, a página pública e o /verify:
+	// são de alto volume ou do caminho de autenticação, e um INSERT ... ON
+	// CONFLICT por requisição custaria mais que o ganho.
 	limiteLogin := middleware.RateLimitIPCompartilhado(d.LimitesIP,
 		middleware.BaldeIP{Nome: "login", PorMinuto: 10, Rajada: 5}, proxiesDe(cfg), cfg.IPHashKey)
 	mux.Handle("POST /api/v1/auth/login", limiteLogin(http.HandlerFunc(h.Login)))
@@ -173,12 +276,37 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	viva := ah.exigirSessaoViva
 	autenticadaComLimite := func(fn http.HandlerFunc) http.Handler { return authn(viva(limiteConta(fn))) }
 	mux.Handle("POST /api/v1/auth/password", autenticadaComLimite(ah.ChangePassword))
+	// A exclusão de conta pede senha (e código): divide o balde por conta e o
+	// contador de provas da família com a troca de senha e o 2FA.
+	mux.Handle("DELETE /api/v1/me", autenticadaComLimite(xh.Excluir))
 	mux.Handle("POST /api/v1/auth/refresh", http.HandlerFunc(h.Refresh))
 	mux.Handle("POST /api/v1/auth/logout", http.HandlerFunc(h.Logout))
 
+	// O cadastro público e a recuperação de senha: sem sessão, cada rota com o
+	// seu balde por IP em d.LimitesIP (somado entre réplicas). Signup e forgot
+	// são os mais apertados (2/min, rajada 5): cada um custa um Argon2id ou um
+	// e-mail, e o Turnstile só vem depois da validação. Reset tem o token de 256
+	// bits como credencial, e o balde só segura a martelada. Confirm exige o
+	// token E a senha do cadastro: com a senha, ganha o balde do login (10/min,
+	// rajada 5), e a senha errada conta no bloqueio da conta (o do login).
+	baldeIP := func(b middleware.BaldeIP, fn http.HandlerFunc) http.Handler {
+		return middleware.RateLimitIPCompartilhado(d.LimitesIP, b, proxiesDe(cfg), cfg.IPHashKey)(fn)
+	}
+	mux.Handle("GET /api/v1/auth/signup-config", http.HandlerFunc(cad.Config))
+	mux.Handle("POST /api/v1/auth/signup",
+		baldeIP(middleware.BaldeIP{Nome: "signup", PorMinuto: 2, Rajada: 5}, cad.Signup))
+	mux.Handle("POST /api/v1/auth/password/forgot",
+		baldeIP(middleware.BaldeIP{Nome: "password_forgot", PorMinuto: 2, Rajada: 5}, cad.EsqueciASenha))
+	mux.Handle("POST /api/v1/auth/email/confirm",
+		baldeIP(middleware.BaldeIP{Nome: "email_confirm", PorMinuto: 10, Rajada: 5}, cad.ConfirmarEmail))
+	mux.Handle("POST /api/v1/auth/password/reset",
+		baldeIP(middleware.BaldeIP{Nome: "password_reset", PorMinuto: 10, Rajada: 5}, cad.RedefinirSenha))
+
 	// Todas exigem a família do token viva: um token de sessão encerrada não mexe
 	// no 2FA.
-	mux.Handle("POST /api/v1/auth/totp/enroll", autenticadaComLimite(h.TOTPEnroll))
+	// O enroll passa pela trava de e-mail (criacao): conta não confirmada não
+	// liga 2FA. O confirm e o rotate dependem de um enroll, e não precisam dela.
+	mux.Handle("POST /api/v1/auth/totp/enroll", autenticadaComLimite(criacao(h.TOTPEnroll)))
 	mux.Handle("POST /api/v1/auth/totp/confirm", autenticadaComLimite(h.TOTPConfirm))
 	// Desativar é a saída que a recusa do recadastro tirou. Exige senha E posse do
 	// fator, no handler — a sessão sozinha aqui seria o bypass de volta.
@@ -208,6 +336,11 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	// de propósito: um usuário sozinho esgota o seu antes de esgotar o do
 	// IP, e é isso que torna a camada observável (TestPerUserRateLimit).
 	porUsuario := middleware.RateLimitUser(ctx, d.Clock, 60, 20)
+	// Os baldes por usuário das rotas que custam mensagem ou projeto ficam em
+	// d.LimitesIP, somados entre réplicas (nomes próprios, chave por usuário).
+	baldeUsuario := func(b middleware.BaldeUsuario) func(http.Handler) http.Handler {
+		return middleware.RateLimitUserCompartilhado(d.LimitesIP, b, cfg.IPHashKey)
+	}
 	// Revogar bloqueia novas requisições, mesmo com JWT ainda válido. Uma
 	// mutação que já passou pela guarda pode concluir; não há cancelamento
 	// retroativo em voo. O limite continua antes da consulta de sessão.
@@ -225,6 +358,30 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	noProjeto := func(fn http.HandlerFunc) http.Handler { return authn(porUsuario(viva(doCaminho(fn)))) }
 
 	mux.Handle("GET /api/v1/me", protegida(ah.Me))
+	mux.Handle("GET /api/v1/me/deletion-preview", protegida(xh.Previa))
+	// A exportação lê a conta inteira e os projetos em que ela é owner: balde
+	// próprio por usuário (2 de uma vez, depois 1 a cada 10 min), no banco,
+	// antes da consulta de sessão. É um GET da conta, sem a trava de e-mail.
+	porExportacao := baldeUsuario(middleware.BaldeUsuario{Nome: "conta_exportar", ACada: exportarACada, Rajada: exportarBurst})
+	// O padrão GET casa também o HEAD: semHead o recusa antes do balde e da
+	// auditoria.
+	mux.Handle("GET /api/v1/me/export", semHead(authn(porUsuario(porExportacao(viva(http.HandlerFunc(exh.Exportar)))))))
+	// Vinculação Discord: a conta é sempre a do token, nunca a do corpo.
+	// Início e reconferência dividem um balde (porDiscord), antes da
+	// consulta de sessão; iniciar cria uma tentativa e passa pela trava de
+	// e-mail, reconferir só reconfere um vínculo que já existe.
+	porDiscord := baldeUsuario(middleware.BaldeUsuario{Nome: "discord", ACada: discordACada, Rajada: discordBurst})
+	mux.Handle("GET /api/v1/me/discord", protegida(dh.Get))
+	mux.Handle("POST /api/v1/me/discord/authorize", authn(porUsuario(porDiscord(viva(criacao(dh.Authorize))))))
+	mux.Handle("POST /api/v1/me/discord/check", authn(porUsuario(porDiscord(viva(http.HandlerFunc(dh.Check))))))
+	mux.Handle("DELETE /api/v1/me/discord", protegida(dh.Unlink))
+	// O callback é a volta do navegador vindo do Discord: sem sessão (a
+	// credencial é a prova dupla de state e cookie), com balde por IP. O
+	// padrão GET casa também o HEAD, que consumiria a tentativa sem entregar
+	// o redirect: semHead o recusa antes do balde.
+	mux.Handle("GET /api/v1/oauth/discord/callback", semHead(
+		middleware.RateLimitIPCompartilhado(d.LimitesIP,
+			middleware.BaldeIP{Nome: "discord_callback", PorMinuto: 20, Rajada: 10}, proxiesDe(cfg), cfg.IPHashKey)(http.HandlerFunc(dh.Callback))))
 	mux.Handle("GET /api/v1/sessions", protegida(ah.ListSessions))
 	mux.Handle("DELETE /api/v1/sessions/{id}", protegida(ah.RevokeSession))
 	// A lista de projetos é da conta, como /me: protegida, sem projeto no
@@ -232,12 +389,45 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	mux.Handle("GET /api/v1/projects", protegida(ph.List))
 	// Criar também é da conta (o titular vem do token), com o balde próprio de
 	// criação depois do comum e antes da consulta de sessão.
-	porProjetoNovo := middleware.RateLimitUserEvery(ctx, d.Clock, projetoNovoACada, projetoNovoBurst)
+	porProjetoNovo := baldeUsuario(middleware.BaldeUsuario{Nome: "projeto_novo", ACada: projetoNovoACada, Rajada: projetoNovoBurst})
 	criacaoDeProjeto := func(fn http.HandlerFunc) http.Handler { return authn(porUsuario(porProjetoNovo(viva(fn)))) }
-	mux.Handle("POST /api/v1/projects", criacaoDeProjeto(ph.Create))
+	mux.Handle("POST /api/v1/projects", criacaoDeProjeto(criacao(ph.Create)))
+	// Renomear e a equipe são de um projeto: noProjeto, para o não membro
+	// receber o 404 de projeto inexistente. Membros só existem por projeto,
+	// sem rota antiga (TestEveryLegacyResourceRouteHasAProjectTwin).
+	mux.Handle("PATCH /api/v1/projects/{projectID}", noProjeto(ph.Rename))
+	mux.Handle("DELETE /api/v1/projects/{projectID}", noProjeto(ph.Delete))
+	mux.Handle("GET /api/v1/projects/{projectID}/members", noProjeto(mh.List))
+	mux.Handle("PATCH /api/v1/projects/{projectID}/members/{userID}", noProjeto(mh.ChangeRole))
+	mux.Handle("DELETE /api/v1/projects/{projectID}/members/{userID}", noProjeto(mh.Remove))
+	// Transferência de titularidade (PR 4.3), em noProjeto: o não membro
+	// recebe o 404 de projeto inexistente. Aceitar passa pela trava de e-mail
+	// confirmado (criacao): quem recebe ganha um projeto na própria cota, como
+	// quem cria. Propor e cancelar não criam nada para ninguém.
+	mux.Handle("POST /api/v1/projects/{projectID}/titular-transfer", noProjeto(ph.ProposeTransfer))
+	mux.Handle("POST /api/v1/projects/{projectID}/titular-transfer/accept", noProjeto(criacao(ph.AcceptTransfer)))
+	mux.Handle("DELETE /api/v1/projects/{projectID}/titular-transfer", noProjeto(ph.CancelTransfer))
+	// Convites: listar e revogar em noProjeto. Convidar manda um e-mail:
+	// balde próprio por usuário (3 de uma vez, depois 1 a cada 30 min), antes
+	// da consulta de sessão, e a trava de e-mail confirmado (criacao). O
+	// aceite é da conta (o projeto vem do convite), com balde próprio e sem a
+	// trava de e-mail: o token prova a caixa de entrada.
+	porConvite := middleware.RateLimitUserEvery(ctx, d.Clock, 30*time.Minute, 3)
+	mux.Handle("GET /api/v1/projects/{projectID}/invitations", noProjeto(cvh.List))
+	mux.Handle("POST /api/v1/projects/{projectID}/invitations",
+		authn(porUsuario(porConvite(viva(doCaminho(criacao(cvh.Create)))))))
+	mux.Handle("DELETE /api/v1/projects/{projectID}/invitations/{invitationID}", noProjeto(cvh.Revoke))
+	porAceite := middleware.RateLimitUserEvery(ctx, d.Clock, time.Minute, 5)
+	mux.Handle("POST /api/v1/invitations/accept", authn(porUsuario(porAceite(viva(http.HandlerFunc(cvh.Accept))))))
+	// O reenvio da confirmação é da conta, com sessão, e manda um e-mail: balde
+	// próprio por usuário (3 de uma vez, depois 1 a cada 10 min), antes da
+	// consulta de sessão. Sem a trava de e-mail, claro: é para quem não
+	// confirmou.
+	porReenvio := baldeUsuario(middleware.BaldeUsuario{Nome: "conta_reenvio", ACada: 10 * time.Minute, Rajada: 3})
+	mux.Handle("POST /api/v1/auth/email/resend", authn(porUsuario(porReenvio(viva(http.HandlerFunc(cad.ReenviarConfirmacao))))))
 
 	mux.Handle("GET /api/v1/targets", recursoLegado(th.List))
-	mux.Handle("POST /api/v1/targets", recursoLegado(th.Create))
+	mux.Handle("POST /api/v1/targets", recursoLegado(criacao(th.Create)))
 	// O literal é mais específico que {id} e ganha no ServeMux, sem conflito.
 	mux.Handle("GET /api/v1/targets/summary", recursoLegado(th.Summary))
 	mux.Handle("GET /api/v1/targets/{id}", recursoLegado(th.Get))
@@ -246,7 +436,7 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	mux.Handle("GET /api/v1/targets/{id}/checks", recursoLegado(th.Checks))
 
 	mux.Handle("GET /api/v1/projects/{projectID}/targets", noProjeto(th.List))
-	mux.Handle("POST /api/v1/projects/{projectID}/targets", noProjeto(th.Create))
+	mux.Handle("POST /api/v1/projects/{projectID}/targets", noProjeto(criacao(th.Create)))
 	mux.Handle("GET /api/v1/projects/{projectID}/targets/summary", noProjeto(th.Summary))
 	mux.Handle("GET /api/v1/projects/{projectID}/targets/{id}", noProjeto(th.Get))
 	mux.Handle("PATCH /api/v1/projects/{projectID}/targets/{id}", noProjeto(th.Update))
@@ -259,13 +449,13 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	mux.Handle("POST /api/v1/projects/{projectID}/incidents/{id}/ack", noProjeto(ih.Ack))
 
 	mux.Handle("GET /api/v1/heartbeats", recursoLegado(hb.List))
-	mux.Handle("POST /api/v1/heartbeats", recursoLegado(hb.Create))
+	mux.Handle("POST /api/v1/heartbeats", recursoLegado(criacao(hb.Create)))
 	mux.Handle("GET /api/v1/heartbeats/cron-preview", recursoLegado(hb.CronPreview))
 	mux.Handle("GET /api/v1/heartbeats/{id}", recursoLegado(hb.Get))
 	mux.Handle("PATCH /api/v1/heartbeats/{id}", recursoLegado(hb.Update))
 	mux.Handle("DELETE /api/v1/heartbeats/{id}", recursoLegado(hb.Delete))
 	mux.Handle("POST /api/v1/heartbeats/{id}/token/rotate", recursoLegado(hb.RotateToken))
-	mux.Handle("POST /api/v1/heartbeats/{id}/clone", recursoLegado(hb.Clone))
+	mux.Handle("POST /api/v1/heartbeats/{id}/clone", recursoLegado(criacao(hb.Clone)))
 	mux.Handle("POST /api/v1/heartbeats/{id}/ping-now", recursoLegado(hb.PingNow))
 	mux.Handle("GET /api/v1/heartbeats/{id}/events", recursoLegado(hb.Events))
 	mux.Handle("POST /api/v1/heartbeats/{id}/events/clear", recursoLegado(hb.ClearEvents))
@@ -273,23 +463,23 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	mux.Handle("POST /api/v1/heartbeats/{id}/incidents/{incident_id}/ack", recursoLegado(hb.AckIncident))
 
 	mux.Handle("GET /api/v1/projects/{projectID}/heartbeats", noProjeto(hb.List))
-	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats", noProjeto(hb.Create))
+	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats", noProjeto(criacao(hb.Create)))
 	mux.Handle("GET /api/v1/projects/{projectID}/heartbeats/cron-preview", noProjeto(hb.CronPreview))
 	mux.Handle("GET /api/v1/projects/{projectID}/heartbeats/{id}", noProjeto(hb.Get))
 	mux.Handle("PATCH /api/v1/projects/{projectID}/heartbeats/{id}", noProjeto(hb.Update))
 	mux.Handle("DELETE /api/v1/projects/{projectID}/heartbeats/{id}", noProjeto(hb.Delete))
 	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats/{id}/token/rotate", noProjeto(hb.RotateToken))
-	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats/{id}/clone", noProjeto(hb.Clone))
+	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats/{id}/clone", noProjeto(criacao(hb.Clone)))
 	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats/{id}/ping-now", noProjeto(hb.PingNow))
 	mux.Handle("GET /api/v1/projects/{projectID}/heartbeats/{id}/events", noProjeto(hb.Events))
 	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats/{id}/events/clear", noProjeto(hb.ClearEvents))
 	mux.Handle("GET /api/v1/projects/{projectID}/heartbeats/{id}/incidents", noProjeto(hb.Incidents))
 	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats/{id}/incidents/{incident_id}/ack", noProjeto(hb.AckIncident))
 
-	porEnvio := middleware.RateLimitUserEvery(ctx, d.Clock, envioACada, envioBurst)
+	porEnvio := baldeUsuario(middleware.BaldeUsuario{Nome: "canal_envio", ACada: envioACada, Rajada: envioBurst})
 	comEnvioLegado := func(fn http.HandlerFunc) http.Handler { return authn(porUsuario(porEnvio(viva(padrao(fn))))) }
 	mux.Handle("GET /api/v1/channels", recursoLegado(ch.List))
-	mux.Handle("POST /api/v1/channels", comEnvioLegado(ch.Create))
+	mux.Handle("POST /api/v1/channels", comEnvioLegado(criacao(ch.Create)))
 	mux.Handle("DELETE /api/v1/channels/{id}", recursoLegado(ch.Delete))
 	// Pausar e retomar não manda mensagem para fora: fica no
 	// limitador comum, e não no balde de envio.
@@ -298,17 +488,17 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 
 	comEnvioNoProjeto := func(fn http.HandlerFunc) http.Handler { return authn(porUsuario(porEnvio(viva(doCaminho(fn))))) }
 	mux.Handle("GET /api/v1/projects/{projectID}/channels", noProjeto(ch.List))
-	mux.Handle("POST /api/v1/projects/{projectID}/channels", comEnvioNoProjeto(ch.Create))
+	mux.Handle("POST /api/v1/projects/{projectID}/channels", comEnvioNoProjeto(criacao(ch.Create)))
 	mux.Handle("DELETE /api/v1/projects/{projectID}/channels/{id}", noProjeto(ch.Delete))
 	mux.Handle("PATCH /api/v1/projects/{projectID}/channels/{id}", noProjeto(ch.SetEnabled))
 	mux.Handle("POST /api/v1/projects/{projectID}/channels/{id}/verify/resend", comEnvioNoProjeto(ch.Resend))
 
 	mux.Handle("GET /api/v1/status-pages", recursoLegado(sp.List))
-	mux.Handle("POST /api/v1/status-pages", recursoLegado(sp.Create))
+	mux.Handle("POST /api/v1/status-pages", recursoLegado(criacao(sp.Create)))
 	mux.Handle("PATCH /api/v1/status-pages/{id}", recursoLegado(sp.Update))
 
 	mux.Handle("GET /api/v1/projects/{projectID}/status-pages", noProjeto(sp.List))
-	mux.Handle("POST /api/v1/projects/{projectID}/status-pages", noProjeto(sp.Create))
+	mux.Handle("POST /api/v1/projects/{projectID}/status-pages", noProjeto(criacao(sp.Create)))
 	mux.Handle("PATCH /api/v1/projects/{projectID}/status-pages/{id}", noProjeto(sp.Update))
 
 	// Spec §13: /healthz é raso (o processo responde); /readyz verifica o
@@ -318,15 +508,47 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	})
 	mux.HandleFunc("GET /readyz", readyz(d.Ready))
 
-	// A ordem importa, e se escreve de dentro para fora: a ÚLTIMA linha é o
-	// middleware mais externo.
-	//
-	// RequestID tem de ser o mais externo de todos. apierr.WriteError lê o
-	// trace do contexto, e o contexto só o tem depois que RequestID rodou —
-	// um erro produzido por qualquer middleware acima dele sairia com
-	// trace_id vazio, impossível de correlacionar com o log. Deadline fica
-	// antes de Recover para que até um erro recuperado observe o prazo;
-	// Recover captura panic de todo o restante da cadeia.
+	// Uma instância só do limitador por IP para as duas cadeias da API: a
+	// exportação gasta o mesmo balde que o resto.
+	limitadorIP := middleware.RateLimit(ctx, d.Clock, 120, 30, proxiesDe(cfg))
+	handler := cadeiaAPI(mux, cfg.RequestTimeout, cfg.CORSOrigin, limitadorIP)
+	prazoDaExportacao := prazoExportacao
+	if d.PrazoExportacao > 0 {
+		prazoDaExportacao = d.PrazoExportacao
+	}
+
+	// A raiz separa as cadeias pelo prefixo, e o ServeMux escolhe sempre o
+	// padrão mais específico: o painel, montado em "/", nunca vê /api/, /p/
+	// nem /verify/. Antes do painel, "/" era a API; agora a API tem de ser
+	// nomeada, inclusive os dois health checks, que ficam fora de /api/.
+	// A exportação é a mesma cadeia com o prazo dela: o padrão com método e
+	// caminho completo vence "/api/" (e casa também o HEAD, que o semHead recusa).
+	raiz := http.NewServeMux()
+	raiz.Handle("GET /api/v1/me/export", cadeiaAPI(mux, prazoDaExportacao, cfg.CORSOrigin, limitadorIP))
+	raiz.Handle("/api/", handler)
+	raiz.Handle("/healthz", handler)
+	raiz.Handle("/readyz", handler)
+	raiz.Handle("/verify/", verificacao(ctx, cfg, d.Clock, d.Channels))
+	raiz.Handle("/p/", paginaPublica(ctx, cfg, d.Clock, (&PublicPageHandlers{svc: d.StatusPages}).Page))
+	raiz.Handle("/ping/", pingPublico(ctx, cfg, d.Clock, d.Pings))
+	raiz.Handle("/", painel(d.Painel))
+	return raiz
+}
+
+// cadeiaAPI é a cadeia de middlewares da API em volta do mux, com o prazo de
+// contexto dado. limitadorIP é recebido pronto para que todas as cadeias
+// dividam a mesma instância (o mesmo balde por IP).
+//
+// A ordem importa, e se escreve de dentro para fora: a ÚLTIMA linha é o
+// middleware mais externo.
+//
+// RequestID tem de ser o mais externo de todos. apierr.WriteError lê o
+// trace do contexto, e o contexto só o tem depois que RequestID rodou —
+// um erro produzido por qualquer middleware acima dele sairia com
+// trace_id vazio, impossível de correlacionar com o log. Deadline fica
+// antes de Recover para que até um erro recuperado observe o prazo;
+// Recover captura panic de todo o restante da cadeia.
+func cadeiaAPI(mux *http.ServeMux, prazo time.Duration, corsOrigin string, limitadorIP func(http.Handler) http.Handler) http.Handler {
 	var handler http.Handler = comEnvelope(mux)
 	handler = middleware.RequireCustomHeader(handler)
 	handler = middleware.BodyLimit(maxBodyBytes)(handler)
@@ -336,26 +558,13 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	// CORS continuam por fora do limitador, em middleware.CORS, para que o
 	// 429 também os leve.
 	handler = middleware.Preflight()(handler)
-	handler = middleware.RateLimit(ctx, d.Clock, 120, 30, proxiesDe(cfg))(handler)
-	handler = middleware.CORS(cfg.CORSOrigin)(handler)
+	handler = limitadorIP(handler)
+	handler = middleware.CORS(corsOrigin)(handler)
 	handler = middleware.SecurityHeaders(handler)
 	handler = middleware.Recover(handler)
-	handler = middleware.Deadline(cfg.RequestTimeout)(handler)
+	handler = middleware.Deadline(prazo)(handler)
 	handler = middleware.RequestID(handler)
-
-	// A raiz separa as cadeias pelo prefixo, e o ServeMux escolhe sempre o
-	// padrão mais específico: o painel, montado em "/", nunca vê /api/, /p/
-	// nem /verify/. Antes do painel, "/" era a API; agora a API tem de ser
-	// nomeada, inclusive os dois health checks, que ficam fora de /api/.
-	raiz := http.NewServeMux()
-	raiz.Handle("/api/", handler)
-	raiz.Handle("/healthz", handler)
-	raiz.Handle("/readyz", handler)
-	raiz.Handle("/verify/", verificacao(ctx, cfg, d.Clock, d.Channels))
-	raiz.Handle("/p/", paginaPublica(ctx, cfg, d.Clock, (&PublicPageHandlers{svc: d.StatusPages}).Page))
-	raiz.Handle("/ping/", pingPublico(ctx, cfg, d.Clock, d.Pings))
-	raiz.Handle("/", painel(d.Painel))
-	return raiz
+	return handler
 }
 
 // painel é a cadeia do painel React. Só serve GET e HEAD de arquivos que já

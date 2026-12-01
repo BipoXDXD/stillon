@@ -4,7 +4,7 @@ import { pontosDeCodigo } from '@/lib/format'
 
 // tenancy.MaxProjectNameRunes: o servidor conta runas (code points), não
 // unidades de UTF-16.
-const MAX_NOME = 100
+export const MAX_NOME = 100
 
 const VAZIO = 'Dê um nome ao projeto.'
 const LONGO = `Até ${MAX_NOME} caracteres.`

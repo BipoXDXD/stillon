@@ -16,6 +16,9 @@ func TestLogValueRedigeCadaCampoSensivel(t *testing.T) {
 	env := validEnv()
 	env["DATABASE_URL"] = "postgres://stillon:senha-canaria@banco.exemplo/stillon"
 	env["RESEND_API_KEY"], env["EMAIL_FROM"] = "re_chave_canaria", "a@b.dev"
+	for nome, valor := range discordCanarios {
+		env[nome] = valor
+	}
 	cfg, err := Load(getenvFrom(env))
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +31,15 @@ func TestLogValueRedigeCadaCampoSensivel(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &registro); err != nil {
 		t.Fatalf("log não é JSON: %v", err)
 	}
-	for _, campo := range []string{"database_url", "master_key", "jwt_secret", "ip_hash_key", "resend_api_key"} {
+	for _, nome := range []string{"DISCORD_OAUTH_CLIENT_SECRET", "DISCORD_BOT_TOKEN"} {
+		if strings.Contains(buf.String(), discordCanarios[nome]) {
+			t.Errorf("o log contém o valor de %s: %s", nome, buf.String())
+		}
+	}
+	for _, campo := range []string{
+		"database_url", "master_key", "jwt_secret", "ip_hash_key", "resend_api_key",
+		"discord_oauth_client_secret", "discord_bot_token",
+	} {
 		t.Run(campo, func(t *testing.T) {
 			if got := registro.Cfg[campo]; got != "[REDACTED]" {
 				t.Errorf("%s = %v, queria [REDACTED]", campo, got)

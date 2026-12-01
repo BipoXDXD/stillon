@@ -26,18 +26,24 @@ var tabelasDoProjeto = []string{
 	"heartbeats", "heartbeat_events", "heartbeat_tags",
 	"notif_channels", "notifications", "channel_health",
 	"status_pages", "status_page_items",
+	"project_invitations",
 }
 
 // tabelasForaDoProjeto são as tabelas com RLS que não pertencem a projeto, cada
 // uma com o motivo. As partições de checks ficam fora pelo nome da mãe (ver
 // TestProjectScopeSeesNothingOfOtherProjectOfSameUser).
 var tabelasForaDoProjeto = map[string]string{
-	"sessions":              "a sessão é da pessoa, vale em todos os projetos dela",
-	"session_family_proofs": "prova de família de sessão: da pessoa, como sessions",
-	"totp_recovery_codes":   "segundo fator da conta, não de projeto",
-	"ip_rate_limits":        "limite por IP, anterior a qualquer usuário",
-	"projects":              "é o próprio projeto; a pertença sai de project_members",
-	"project_members":       "vínculo pessoa–projeto; a pessoa vê os próprios vínculos",
+	"sessions":                    "a sessão é da pessoa, vale em todos os projetos dela",
+	"session_family_proofs":       "prova de família de sessão: da pessoa, como sessions",
+	"totp_recovery_codes":         "segundo fator da conta, não de projeto",
+	"ip_rate_limits":              "limite por IP, anterior a qualquer usuário",
+	"account_tokens":              "link de confirmação de e-mail e de redefinição de senha: da conta, não de projeto",
+	"account_email_daily":         "teto diário de e-mails de conta, sem dono, dividido entre réplicas",
+	"account_email_daily_by_user": "teto diário de e-mails por conta: da conta, não de projeto",
+	"projects":                    "é o próprio projeto; a pertença sai de project_members",
+	"project_members":             "vínculo pessoa–projeto; a pessoa vê os próprios e, no escopo do projeto, os colegas",
+	"discord_links":               "vínculo Discord da conta, não de projeto",
+	"discord_oauth_attempts":      "tentativa de OAuth do Discord da conta, não de projeto",
 }
 
 // emEscopoDeProjeto roda fn com app.user_id e app.project_id ligados por SQL
@@ -109,6 +115,9 @@ func semearProjeto(t *testing.T, dono, projeto uuid.UUID, nome, slug string) rec
 		{`INSERT INTO notifications (id, incident_id, channel_id, event, next_attempt_at, created_at)
 		  VALUES ($1, $2, $3, 'opened', $4, $4)`, []any{novoID(), r.incAlvo, r.canal, agora}},
 		{`INSERT INTO channel_health (channel_id) VALUES ($1)`, []any{r.canal}},
+		{`INSERT INTO project_invitations (id, project_id, email, role, token_hash, created_at, expires_at)
+		  VALUES ($1, $2, $3, 'viewer', $4, $5, $5::timestamptz + interval '7 days')`,
+			[]any{novoID(), projeto, "convite-" + nome + "@exemplo.com", hashDe("convite-" + nome), agora}},
 	}
 	if slug != "" {
 		pagina := novoID()

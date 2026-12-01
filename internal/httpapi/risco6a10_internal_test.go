@@ -71,7 +71,7 @@ func novoCenarioDoUsuarioSumido(t *testing.T) *cenarioDoUsuarioSumido {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO users (id, email, password_hash) VALUES ($1, 'sumido@exemplo.com', $2)`, usuario, hash); err != nil {
+		`INSERT INTO users (id, email, password_hash, email_verified_at) VALUES ($1, 'sumido@exemplo.com', $2, now())`, usuario, hash); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := testdb.Admin(t).Exec(ctx,
@@ -80,6 +80,9 @@ func novoCenarioDoUsuarioSumido(t *testing.T) *cenarioDoUsuarioSumido {
 		t.Fatal(err)
 	}
 
+	// O gatilho apaga só a linha de users, que o RESTRICT do titular (00055)
+	// só deixa passar sem projeto do usuário.
+	testdb.ApagarProjetosDoTitular(t, usuario)
 	gatilho := &apagaUsuarioNaLeitura{outro: pool, usuario: usuario}
 	cfg := pool.Config()
 	cfg.ConnConfig.Tracer = gatilho
