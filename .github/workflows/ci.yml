@@ -503,6 +503,23 @@ jobs:
           python3 ../deploy/ci/sem-pulados.py playwright "$RUNNER_TEMP/playwright.json" || status=1
           exit "$status"
 
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: playwright Discord (API real e provedor falso)
+        working-directory: web
+        # Sem o E2E_BASE_URL do passo anterior: o setup cria a pilha própria
+        # com -tags e2e e o provedor só de loopback. O binário do compose é o
+        # de produção e não aceita a origem do falso.
+        run: |
+          npm run build
+          status=0
+          PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/playwright-discord.json" \
+            npx playwright test -c playwright.discord.config.ts --trace off --reporter=list,json || status=$?
+          python3 ../deploy/ci/sem-pulados.py playwright "$RUNNER_TEMP/playwright-discord.json" || status=1
+          exit "$status"
+
       - name: logs do compose
         if: failure()
         run: docker compose logs

@@ -1,7 +1,7 @@
 import { execFileSync, spawn, type ExecFileSyncOptions } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:net'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 // A pilha do E2E: Postgres num container e o binário real, compilado com o
@@ -75,7 +75,7 @@ export async function subir(): Promise<{ baseURL: string }> {
   if (!existsSync(dist)) throw new Error('E2E: rode "npm run build" antes: o binário embute internal/webui/dist')
 
   const binario = path.join(TMP, 'stillon')
-  execFileSync('go', ['build', '-o', binario, './cmd/stillon'], {
+  execFileSync('go', ['build', ...(process.env.E2E_DISCORD === '1' ? ['-tags', 'e2e'] : []), '-o', binario, './cmd/stillon'], {
     cwd: RAIZ,
     stdio: 'inherit',
     env: { ...process.env, GOFLAGS: '-buildvcs=false' },
@@ -129,8 +129,24 @@ async function terminarDeSubir(container: string, binario: string, estado: Estad
 
   const porta = await portaLivre()
   const baseURL = `http://127.0.0.1:${porta}`
+  // A suíte comum não herda credenciais de um terminal configurado para
+  // desenvolvimento. O modo Discord usa exclusivamente valores fictícios.
+  const ambiente = { ...process.env }
+  for (const nome of Object.keys(ambiente)) {
+    if (nome.startsWith('DISCORD_') || nome === 'STILLON_E2E_DISCORD_ORIGEM') delete ambiente[nome]
+  }
   const env = {
-    ...process.env,
+    ...ambiente,
+    ...(process.env.E2E_DISCORD === '1' ? {
+      DISCORD_OAUTH_CLIENT_ID: '100000000000000001',
+      DISCORD_OAUTH_CLIENT_SECRET: 'segredo-ficticio-e2e',
+      DISCORD_BOT_TOKEN: 'bot-ficticio-e2e',
+      DISCORD_GUILD_ID: '100000000000000002',
+      DISCORD_VERIFIED_ROLE_ID: '100000000000000003',
+      DISCORD_INVITE_URL: 'https://discord.gg/stillon-e2e',
+      DISCORD_ALLOW_INSECURE_LOOPBACK: 'true',
+      STILLON_E2E_DISCORD_ORIGEM: process.env.E2E_DISCORD_FALSO_URL,
+    } : {}),
     DATABASE_URL: `postgres://stillon:stillon@127.0.0.1:${portaDoBanco}/stillon?sslmode=disable`,
     HTTP_ADDR: `127.0.0.1:${porta}`,
     PUBLIC_BASE_URL: baseURL,
@@ -140,9 +156,11 @@ async function terminarDeSubir(container: string, binario: string, estado: Estad
     IP_HASH_KEY: chave(),
     METRICS_ADDR: 'off',
     ROLE: 'all',
-    LOG_LEVEL: 'warn',
+    LOG_LEVEL: process.env.E2E_DISCORD === '1' ? 'info' : 'warn',
   }
-  const proc = spawn(binario, [], { env, stdio: ['ignore', 'inherit', 'inherit'], detached: true })
+  const log = process.env.E2E_DISCORD === '1' ? openSync(path.join(TMP, 'app.log'), 'w') : undefined
+  const proc = spawn(binario, [], { env, stdio: ['ignore', log ?? 'inherit', log ?? 'inherit'], detached: true })
+  if (log !== undefined) closeSync(log)
   estado.pid = proc.pid ?? 0
   estado.databaseURL = env.DATABASE_URL
   writeFileSync(ESTADO, JSON.stringify(estado))
@@ -169,6 +187,10 @@ async function terminarDeSubir(container: string, binario: string, estado: Estad
     stdio: ['pipe', 'inherit', 'inherit'],
   })
   return { baseURL }
+}
+
+export function lerLogDaPilha(): string {
+  return readFileSync(path.join(TMP, 'app.log'), 'utf8')
 }
 
 // Quantas linhas de auditoria com esta ação a pilha própria tem (o
