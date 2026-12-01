@@ -90,7 +90,7 @@ const aba = (page: Page, nome: string | RegExp) => page.getByRole('navigation', 
 // Jornada de telas com API e Turnstile imitados, como cadastro.spec.ts.
 // Os pedidos saem do navegador; a reutilização real do e-mail no banco é
 // comprovada por TestExcluirContaApagaProjetosSoDela, na suíte Go.
-test('conta: cadastro, exclusão e novo cadastro com o mesmo e-mail (API imitada)', async ({ page }) => {
+test('conta: cadastro, exclusão e novo cadastro com o mesmo e-mail (API imitada)', async ({ page, baseURL }) => {
   const estado = await imitarCicloDaConta(page)
   const email = 'conta-descartavel@stillon.example'
   const senha = 'senha sintetica comprida de cadastro'
@@ -126,10 +126,20 @@ test('conta: cadastro, exclusão e novo cadastro com o mesmo e-mail (API imitada
   const excluida = await exclusao
   expect(excluida.status()).toBe(204)
   expect(excluida.request().postDataJSON()).toEqual({ password: senha })
-  await expect(page).toHaveURL(/\/login$/)
+  await expect(page).toHaveURL((url) => {
+    const parametros = [...url.searchParams]
+    return url.origin === new URL(baseURL!).origin && url.pathname === '/login' && url.hash === '' &&
+      (parametros.length === 0 || (parametros.length === 1 && parametros[0]?.[0] === 'next' && parametros[0]?.[1] === '/settings'))
+  })
   await expect(page.getByText('Sua conta foi excluída.', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('E-mail')).toHaveValue('')
+  await expect(page.getByLabel('Senha', { exact: true })).toHaveValue('')
   await page.goto('/settings')
-  await expect(page).toHaveURL(/\/login$/)
+  await expect(page).toHaveURL((url) => {
+    const parametros = [...url.searchParams]
+    return url.origin === new URL(baseURL!).origin && url.pathname === '/login' && url.hash === '' &&
+      parametros.length === 1 && parametros[0]?.[0] === 'next' && parametros[0]?.[1] === '/settings'
+  })
   await cadastrar(novaSenha)
   await entrarPeloPainel(page, email, novaSenha)
   await expect(page).toHaveURL(/\/projects\/proj-cadastro-2\/$/)
