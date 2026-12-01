@@ -1,4 +1,5 @@
 import type { APIRequestContext, APIResponse, Page } from '@playwright/test'
+import { imitarCicloDaConta, VERSAO_DOS_TERMOS } from './api-imitada'
 import { cadenciarRecursos } from './cadencia'
 import { controlePositivo, expect, test } from './fixtures'
 import { ENVIOS_NO_LIMITE, enviarLogin, enviarNoLimite, esperarORetryAfter } from './limite'
@@ -85,6 +86,110 @@ async function criarAlvo(api: APIRequestContext, cabecalhos: Record<string, stri
 }
 
 const aba = (page: Page, nome: string | RegExp) => page.getByRole('navigation', { name: 'Principal' }).getByRole('link', { name: nome })
+
+// Jornada de telas com API e Turnstile imitados, como cadastro.spec.ts.
+// Os pedidos saem do navegador; a reutilização real do e-mail no banco é
+// comprovada por TestExcluirContaApagaProjetosSoDela, na suíte Go.
+test('conta: cadastro, exclusão e novo cadastro com o mesmo e-mail (API imitada)', async ({ page, baseURL }) => {
+  const estado = await imitarCicloDaConta(page)
+  const email = 'conta-descartavel@stillon.example'
+  const senha = 'senha sintetica comprida de cadastro'
+  const novaSenha = 'outra senha sintetica comprida de cadastro'
+  const cadastrar = async (password: string) => {
+    await page.goto('/signup')
+    await page.getByLabel('E-mail').fill(email)
+    await page.getByLabel('Senha', { exact: true }).fill(password)
+    await page.getByRole('checkbox', { name: /^Li e aceito os Termos de Uso/ }).check()
+    await expect(page.locator('[data-turnstile-imitado]')).toBeAttached()
+    const resposta = page.waitForResponse((r) => r.url().endsWith('/api/v1/auth/signup') && r.request().method() === 'POST')
+    await page.getByRole('button', { name: 'Criar conta' }).click()
+    const recebido = await resposta
+    expect(recebido.status()).toBe(202)
+    expect(recebido.request().postDataJSON()).toEqual({ email, password, turnstile_token: 'XXXX.DUMMY.TOKEN.XXXX', accepted_terms_version: VERSAO_DOS_TERMOS })
+    await expect(page.getByRole('heading', { level: 1, name: 'Confira seu e-mail' })).toBeVisible()
+  }
+  await cadastrar(senha)
+  await entrarPeloPainel(page, email, senha)
+  await expect(page).toHaveURL(/\/projects\/proj-cadastro-1\/$/)
+  const discord = page.waitForResponse((r) => r.url().endsWith('/api/v1/me/discord') && r.request().method() === 'GET')
+  await page.goto('/settings')
+  const estadoDiscord = await discord
+  expect(estadoDiscord.status()).toBe(200)
+  expect(await estadoDiscord.json()).toMatchObject({ enabled: false, state: 'unavailable', invite_url: '' })
+  await expect(page.getByRole('region', { name: 'Discord', exact: true }).getByText('Integração indisponível.', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Excluir conta', exact: true }).click()
+  const dialogo = page.getByRole('dialog', { name: 'Excluir sua conta?' })
+  await expect(dialogo.getByText('Projeto padrão', { exact: true })).toBeVisible()
+  await dialogo.getByLabel('Senha da conta').fill(senha)
+  const exclusao = page.waitForResponse((r) => r.url().endsWith('/api/v1/me') && r.request().method() === 'DELETE')
+  await dialogo.getByRole('button', { name: 'Excluir minha conta' }).click()
+  const excluida = await exclusao
+  expect(excluida.status()).toBe(204)
+  expect(excluida.request().postDataJSON()).toEqual({ password: senha })
+  await expect(page).toHaveURL((url) => {
+    const parametros = [...url.searchParams]
+    return url.origin === new URL(baseURL!).origin && url.pathname === '/login' && url.hash === '' &&
+      (parametros.length === 0 || (parametros.length === 1 && parametros[0]?.[0] === 'next' && parametros[0]?.[1] === '/settings'))
+  })
+  await expect(page.getByText('Sua conta foi excluída.', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('E-mail')).toHaveValue('')
+  await expect(page.getByLabel('Senha', { exact: true })).toHaveValue('')
+  await page.goto('/settings')
+  await expect(page).toHaveURL((url) => {
+    const parametros = [...url.searchParams]
+    return url.origin === new URL(baseURL!).origin && url.pathname === '/login' && url.hash === '' &&
+      parametros.length === 1 && parametros[0]?.[0] === 'next' && parametros[0]?.[1] === '/settings'
+  })
+  await cadastrar(novaSenha)
+  await entrarPeloPainel(page, email, novaSenha)
+  await expect(page).toHaveURL(/\/projects\/proj-cadastro-2\/$/)
+  expect(estado.contasCriadas).toEqual(['cadastro-1', 'cadastro-2'])
+  expect(estado.contasExcluidas).toEqual(['cadastro-1'])
+  expect(await page.evaluate(() => localStorage.getItem('stillon.projeto-atual'))).toBe('proj-cadastro-2')
+  await controlePositivo(page, 'cadastro, exclusão e novo cadastro da conta')
+})
+
+test('projeto: confirma o nome, exclui pela API real e volta a um projeto válido', async ({ page, request, credenciais }, info) => {
+  test.setTimeout(120_000)
+  const encerrar = await cadenciarRecursos(page, performance.now() + info.timeout)
+  try {
+    const cabecalhos = await entrarPelaApi(request, credenciais.email, credenciais.senha)
+    const nome = `Operação São Luís ${Date.now()}`
+    const criado = await request.post('/api/v1/projects', { headers: cabecalhos, data: { name: nome } })
+    expect(criado.status(), 'criar o projeto descartável').toBe(201)
+    const { id } = await criado.json() as { id: string }
+    desfazer.unshift({ nome: `excluir o projeto ${nome}`, fazer: (a, c) => a.delete(`/api/v1/projects/${id}`, { headers: c, data: { name: nome } }) })
+    await request.post('/api/v1/auth/logout', { headers: MUTACAO })
+    await entrarPeloPainel(page, credenciais.email, credenciais.senha)
+    await page.goto(`/projects/${id}/members`)
+    await page.getByRole('button', { name: 'Excluir projeto', exact: true }).click()
+    const dialogo = page.getByRole('dialog', { name: 'Excluir projeto?' })
+    const campo = dialogo.getByLabel('Nome do projeto')
+    await expect(campo).toBeFocused()
+    await campo.fill(nome.toLowerCase())
+    await expect(dialogo.getByRole('button', { name: 'Excluir projeto', exact: true })).toHaveAttribute('aria-disabled', 'true')
+    await campo.press('Enter')
+    await expect(campo).toHaveAttribute('aria-invalid', 'true')
+    await campo.fill(`  ${nome}  `)
+    const resposta = page.waitForResponse((r) => r.url().endsWith(`/api/v1/projects/${id}`) && r.request().method() === 'DELETE')
+    await dialogo.getByRole('button', { name: 'Excluir projeto', exact: true }).click()
+    const excluido = await resposta
+    expect(excluido.status()).toBe(204)
+    expect(excluido.request().postDataJSON()).toEqual({ name: nome })
+    await expect(page.getByRole('heading', { name: 'Painel', level: 1 })).toBeVisible()
+    await expect(page).not.toHaveURL(new RegExp(`/projects/${id}(?:/|$)`))
+    expect(await page.evaluate(() => localStorage.getItem('stillon.projeto-atual'))).not.toBe(id)
+    const atualizados = await entrarPelaApi(request, credenciais.email, credenciais.senha)
+    const projetos = await request.get('/api/v1/projects', { headers: atualizados })
+    expect(projetos.status()).toBe(200)
+    expect((await projetos.json() as { items: { id: string }[] }).items.some((p) => p.id === id)).toBe(false)
+    const membros = await request.get(`/api/v1/projects/${id}/members`, { headers: atualizados })
+    expect(membros.status()).toBe(404)
+    await controlePositivo(page, 'exclusão real de projeto')
+  } finally {
+    await encerrar()
+  }
+})
 
 type Pagina = { id: string; slug: string; title: string; published: boolean; items: { target_id: string; display_name: string }[] }
 
