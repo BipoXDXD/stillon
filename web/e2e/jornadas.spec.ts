@@ -72,16 +72,25 @@ async function entrarPeloPainel(page: Page, email: string, senha: string) {
   await enviarLogin(page, email, senha, page.getByRole('heading', { name: 'Painel' }))
 }
 
+async function projetoPadrao(api: APIRequestContext, cabecalhos: Record<string, string>): Promise<string> {
+  const r = await api.get('/api/v1/projects', { headers: cabecalhos })
+  expect(r.status(), 'listar os projetos').toBe(200)
+  const { items } = (await r.json()) as { items: { id: string; is_default: boolean; role: string }[] }
+  const projeto = items.find((p) => p.is_default && p.role === 'owner')
+  if (!projeto) throw new Error('o usuário da jornada está sem Projeto padrão como owner')
+  return projeto.id
+}
+
 // O alvo .invalid (RFC 2606) passa pelo cadastro e nunca resolve: fica "fora
 // do ar" sem rede externa, como no fluxo.spec.ts.
-async function criarAlvo(api: APIRequestContext, cabecalhos: Record<string, string>, nome: string): Promise<string> {
-  const r = await api.post('/api/v1/targets', {
+async function criarAlvo(api: APIRequestContext, cabecalhos: Record<string, string>, projeto: string, nome: string): Promise<string> {
+  const r = await api.post(`/api/v1/projects/${projeto}/targets`, {
     headers: cabecalhos,
     data: { name: nome, url: 'https://stillon-e2e.invalid/', method: 'GET', interval_sec: 300, timeout_ms: 5000, expected_status: 200 },
   })
   expect(r.status(), 'criar o alvo').toBe(201)
   const { id } = (await r.json()) as { id: string }
-  desfazer.unshift({ nome: `apagar o alvo ${nome}`, fazer: (a, c) => a.delete(`/api/v1/targets/${id}`, { headers: c }) })
+  desfazer.unshift({ nome: `apagar o alvo ${nome}`, fazer: (a, c) => a.delete(`/api/v1/projects/${projeto}/targets/${id}`, { headers: c }) })
   return id
 }
 
@@ -202,22 +211,23 @@ test('status page pelo painel: publicar com um alvo, abrir a página pública e 
     const exibicao = `Serviço exibido ${marca}`
     const titulo = `Status E2E ${marca}`
     const cabecalhos = await entrarPelaApi(request, credenciais.email, credenciais.senha)
-    await criarAlvo(request, cabecalhos, nomeDoAlvo)
+    const projeto = await projetoPadrao(request, cabecalhos)
+    await criarAlvo(request, cabecalhos, projeto, nomeDoAlvo)
 
-    // Há uma status page por usuário: a que existir volta a ser o que era; a
+    // Há uma status page por projeto: a que existir volta a ser o que era; a
     // criada aqui sai do ar, vazia (a API não apaga status page).
-    const lista = await request.get('/api/v1/status-pages', { headers: cabecalhos })
+    const lista = await request.get(`/api/v1/projects/${projeto}/status-pages`, { headers: cabecalhos })
     expect(lista.status(), 'listar as status pages').toBe(200)
     const original = ((await lista.json()) as { items: Pagina[] }).items[0]
     desfazer.unshift({
       nome: 'restaurar a status page',
       fazer: async (a, c) => {
-        const atual = ((await (await a.get('/api/v1/status-pages', { headers: c })).json()) as { items: Pagina[] }).items[0]
+        const atual = ((await (await a.get(`/api/v1/projects/${projeto}/status-pages`, { headers: c })).json()) as { items: Pagina[] }).items[0]
         if (!atual) return a.get('/healthz')
         const corpo = original
           ? { title: original.title, slug: original.slug, published: original.published, items: original.items }
           : { published: false, items: [] }
-        return a.patch(`/api/v1/status-pages/${atual.id}`, { headers: c, data: corpo })
+        return a.patch(`/api/v1/projects/${projeto}/status-pages/${atual.id}`, { headers: c, data: corpo })
       },
     })
     await request.post('/api/v1/auth/logout', { headers: MUTACAO })
@@ -274,17 +284,13 @@ test('alvo: editar pelo painel, ver o incidente aberto na aba Incidentes e recon
     const nome = `E2E incidente ${marca}`
     const nomeNovo = `${nome} editado`
     const cabecalhos = await entrarPelaApi(request, credenciais.email, credenciais.senha)
-    const id = await criarAlvo(request, cabecalhos, nome)
-    const projetos = (await (await request.get('/api/v1/projects', { headers: cabecalhos })).json()) as {
-      items: { id: string; is_default: boolean; role: string }[]
-    }
-    const padrao = projetos.items.find((p) => p.is_default && p.role === 'owner')?.id
-    expect(padrao, 'o Projeto padrão').toBeDefined()
+    const padrao = await projetoPadrao(request, cabecalhos)
+    const id = await criarAlvo(request, cabecalhos, padrao, nome)
     await request.post('/api/v1/auth/logout', { headers: MUTACAO })
 
     // 1. Editar: o formulário abre com o que está gravado; o F5 prova que o
     //    detalhe vem do servidor. O link de antes dos projetos leva ao
-    //    detalhe no Projeto padrão, onde a rota legada da API criou o alvo.
+    //    detalhe no Projeto padrão, onde a API criou o alvo.
     await entrarPeloPainel(page, credenciais.email, credenciais.senha)
     //    A cadência dá um GET por segundo: o redirecionamento pede a lista de
     //    projetos antes, e o detalhe chega depois dos 10 s padrão do expect.
@@ -331,8 +337,9 @@ test('canais: o cadastro mostra as recusas do servidor e não cria canal', async
   const encerrar = await cadenciarRecursos(page, performance.now() + info.timeout)
   try {
     const cabecalhos = await entrarPelaApi(request, credenciais.email, credenciais.senha)
+    const projeto = await projetoPadrao(request, cabecalhos)
     const contar = async () => {
-      const r = await request.get('/api/v1/channels', { headers: cabecalhos })
+      const r = await request.get(`/api/v1/projects/${projeto}/channels`, { headers: cabecalhos })
       expect(r.status(), 'listar os canais').toBe(200)
       return ((await r.json()) as { items: unknown[] }).items.length
     }

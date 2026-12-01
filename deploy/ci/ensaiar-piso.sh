@@ -1,6 +1,9 @@
 #!/bin/sh
-# Ensaio do piso de rollback (SP1, PR 2 e PR 3): o binário publicado do PR 1
-# tem de ler e operar as linhas que o schema novo permite. Do PR 2: período e
+# Ensaio do piso de rollback (SP1, PR 2 e PR 3; B11 do PR 7): o piso é o SHA
+# publicado mais recente, pelo menos o PR 2b.2, com rotas de projeto. Ele
+# vem do último run verde de `gh run list --workflow coolify.yml`; não há tag
+# de release, e o binário do SP1 PR 1 não serve mais como piso.
+# O piso tem de ler e operar as linhas que o schema novo permite. Do PR 2: período e
 # tolerância de até 365 dias, descrição de até 10000 caracteres. Do PR 3:
 # eventos `log`, com run_id e source, last_run_id e ping_resumes, que o piso
 # não conhece e não pode apagar ao gravar. Uso, da raiz do repositório:
@@ -112,6 +115,14 @@ api() {
         -H 'Content-Type: application/json' --data-binary @-
 }
 
+projeto_padrao() {
+    codigo=$(api GET /api/v1/projects) || falhar "a API não respondeu em $BASE"
+    [ "$codigo" = 200 ] || falhar "listar os projetos deu $codigo"
+    PROJETO=$(jq -r '.items[] | select(.is_default) | .id' "$CORPO") ||
+        falhar "a lista de projetos não devolveu JSON"
+    [ -n "$PROJETO" ] || falhar "o usuário de demonstração está sem projeto padrão"
+}
+
 trocar_app() {
     exigir_imagem "$1"
     # --no-deps: o rollback troca só o binário do app; o seed e o banco ficam.
@@ -130,10 +141,11 @@ docker compose down -v --remove-orphans >/dev/null 2>&1 || true
 STILLON_TAG=$BRANCH docker compose up -d --wait --no-build ${UP_ARGS:-} >&2 ||
     falhar "docker compose up --wait com a tag $BRANCH"
 entrar
+projeto_padrao
 descricao=$(printf '%10000s' '' | tr ' ' 'a')
 corpo=$(jq -n --arg d "$descricao" --argjson s "$UM_ANO" \
     '{name: "ensaio do piso", description: $d, schedule: {kind: "period", period_sec: $s}, grace_sec: $s}')
-codigo=$(api POST /api/v1/heartbeats "$corpo") || falhar "a API não respondeu em $BASE"
+codigo=$(api POST "/api/v1/projects/$PROJETO/heartbeats" "$corpo") || falhar "a API não respondeu em $BASE"
 [ "$codigo" = 201 ] || falhar "criar a tarefa de um ano deu $codigo"
 ID=$(jq -r '.id' "$CORPO") || falhar "a criação não devolveu JSON"
 PING_URL=$(jq -r '.ping_url' "$CORPO") || falhar "a criação não devolveu JSON"
@@ -141,10 +153,10 @@ case "$PING_URL" in
     http*/ping/*) ;;
     *) falhar "a criação não devolveu uma ping_url" ;;
 esac
-codigo=$(api POST "/api/v1/heartbeats/$ID/clone") || falhar "a API não respondeu em $BASE"
+codigo=$(api POST "/api/v1/projects/$PROJETO/heartbeats/$ID/clone") || falhar "a API não respondeu em $BASE"
 [ "$codigo" = 201 ] || falhar "duplicar a tarefa deu $codigo"
 COPIA=$(jq -r '.id' "$CORPO") || falhar "a cópia não devolveu JSON"
-codigo=$(api POST "/api/v1/heartbeats/$COPIA/events/clear") || falhar "a API não respondeu em $BASE"
+codigo=$(api POST "/api/v1/projects/$PROJETO/heartbeats/$COPIA/events/clear") || falhar "a API não respondeu em $BASE"
 [ "$codigo" = 204 ] || falhar "limpar os eventos da cópia deu $codigo"
 
 # pingar URL [MOTIVO]: POST na URL de ping, que tem de dar 200.
@@ -159,14 +171,14 @@ passo "1b. branch $BRANCH: run id, log, sinalizar agora e ping_resumes"
 pingar "$PING_URL/start?rid=$RID" "POST no /start com rid"
 pingar "$PING_URL/log" "POST no /log"
 pingar "$PING_URL?rid=$RID" "POST de sucesso com rid"
-codigo=$(api POST "/api/v1/heartbeats/$ID/ping-now") || falhar "a API não respondeu em $BASE"
+codigo=$(api POST "/api/v1/projects/$PROJETO/heartbeats/$ID/ping-now") || falhar "a API não respondeu em $BASE"
 [ "$codigo" = 200 ] || falhar "sinalizar agora deu $codigo"
-codigo=$(api POST /api/v1/heartbeats \
+codigo=$(api POST "/api/v1/projects/$PROJETO/heartbeats" \
     '{"name":"ensaio do piso, pausada","schedule":{"kind":"period","period_sec":3600},"grace_sec":60,"ping_resumes":true}') ||
     falhar "a API não respondeu em $BASE"
 [ "$codigo" = 201 ] || falhar "criar a tarefa com ping_resumes deu $codigo"
 PAUSADA=$(jq -r '.id' "$CORPO") || falhar "a criação não devolveu JSON"
-codigo=$(api PATCH "/api/v1/heartbeats/$PAUSADA" '{"enabled":false}') || falhar "a API não respondeu em $BASE"
+codigo=$(api PATCH "/api/v1/projects/$PROJETO/heartbeats/$PAUSADA" '{"enabled":false}') || falhar "a API não respondeu em $BASE"
 [ "$codigo" = 200 ] || falhar "pausar a tarefa com ping_resumes deu $codigo"
 [ "$(jq -r '.state' "$CORPO")" = paused ] || falhar "a tarefa com ping_resumes não ficou pausada"
 
@@ -178,14 +190,14 @@ entrar
 # 3. O piso lê e opera as linhas novas, e recusa gravar acima das suas faixas
 #    sem rebaixar o que já está no banco.
 passo "3. piso $PISO: lista, eventos, ping e PATCH"
-codigo=$(api GET /api/v1/heartbeats) || falhar "a API não respondeu em $BASE"
-[ "$codigo" = 200 ] || falhar "GET /api/v1/heartbeats no piso deu $codigo"
+codigo=$(api GET "/api/v1/projects/$PROJETO/heartbeats") || falhar "a API não respondeu em $BASE"
+[ "$codigo" = 200 ] || falhar "GET /api/v1/projects/$PROJETO/heartbeats no piso deu $codigo"
 anuais=$(jq --argjson s "$UM_ANO" --arg a "$ID" --arg b "$COPIA" \
     '[.items[] | select((.id == $a or .id == $b) and .schedule.period_sec == $s)] | length' "$CORPO") ||
     falhar "a lista do piso não veio em JSON"
 [ "$anuais" = 2 ] || falhar "a lista do piso trouxe $anuais das 2 tarefas com period_sec $UM_ANO"
 
-codigo=$(api GET "/api/v1/heartbeats/$ID/events") || falhar "a API não respondeu em $BASE"
+codigo=$(api GET "/api/v1/projects/$PROJETO/heartbeats/$ID/events") || falhar "a API não respondeu em $BASE"
 [ "$codigo" = 200 ] || falhar "GET dos eventos no piso deu $codigo"
 logs=$(jq '[.items[] | select(.kind == "log")] | length' "$CORPO") ||
     falhar "os eventos do piso não vieram em JSON"
@@ -193,15 +205,15 @@ logs=$(jq '[.items[] | select(.kind == "log")] | length' "$CORPO") ||
 
 pingar "$PING_URL" "POST na ping_url no piso"
 
-codigo=$(api PATCH "/api/v1/heartbeats/$ID" '{"name":"ensaio do piso, renomeada"}') ||
+codigo=$(api PATCH "/api/v1/projects/$PROJETO/heartbeats/$ID" '{"name":"ensaio do piso, renomeada"}') ||
     falhar "a API não respondeu em $BASE"
 [ "$codigo" = 200 ] || falhar "PATCH de name no piso deu $codigo"
 # O UPDATE do piso não lista ping_resumes: renomear a pausada não pode zerá-lo.
-codigo=$(api PATCH "/api/v1/heartbeats/$PAUSADA" '{"name":"ensaio do piso, pausada e renomeada"}') ||
+codigo=$(api PATCH "/api/v1/projects/$PROJETO/heartbeats/$PAUSADA" '{"name":"ensaio do piso, pausada e renomeada"}') ||
     falhar "a API não respondeu em $BASE"
 [ "$codigo" = 200 ] || falhar "PATCH de name da tarefa pausada no piso deu $codigo"
 
-codigo=$(api PATCH "/api/v1/heartbeats/$ID" \
+codigo=$(api PATCH "/api/v1/projects/$PROJETO/heartbeats/$ID" \
     "{\"schedule\":{\"kind\":\"period\",\"period_sec\":$UM_ANO}}") ||
     falhar "a API não respondeu em $BASE"
 [ "$codigo" = 400 ] || falhar "PATCH reenviando period_sec $UM_ANO no piso deu $codigo, queria 400"
@@ -214,11 +226,11 @@ periodo=$(sql "SELECT period_sec FROM heartbeats WHERE id = '$ID'") ||
 passo "4. branch $BRANCH: volta e relê"
 trocar_app "$BRANCH"
 entrar
-codigo=$(api GET "/api/v1/heartbeats/$ID") || falhar "a API não respondeu em $BASE"
+codigo=$(api GET "/api/v1/projects/$PROJETO/heartbeats/$ID") || falhar "a API não respondeu em $BASE"
 [ "$codigo" = 200 ] || falhar "GET da tarefa de volta ao branch deu $codigo"
 [ "$(jq -r '.schedule.period_sec' "$CORPO")" = "$UM_ANO" ] ||
     falhar "de volta ao branch, a tarefa perdeu o period_sec $UM_ANO"
-codigo=$(api GET "/api/v1/heartbeats/$PAUSADA") || falhar "a API não respondeu em $BASE"
+codigo=$(api GET "/api/v1/projects/$PROJETO/heartbeats/$PAUSADA") || falhar "a API não respondeu em $BASE"
 [ "$codigo" = 200 ] || falhar "GET da tarefa pausada de volta ao branch deu $codigo"
 [ "$(jq -r '.state' "$CORPO")" = paused ] || falhar "de volta ao branch, a tarefa pausada não está mais pausada"
 [ "$(jq -r '.ping_resumes' "$CORPO")" = true ] ||

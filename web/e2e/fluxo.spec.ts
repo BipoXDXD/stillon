@@ -520,7 +520,7 @@ test('a cadência das rotas protegidas preserva o 401 real e evita disparo em lo
   try {
     const inicio = performance.now()
     const status = await page.evaluate(async () => Promise.all(
-      ['/api/v1/me', '/api/v1/sessions', '/api/v1/channels'].map(async (path) => (await fetch(path)).status),
+      ['/api/v1/me', '/api/v1/sessions', '/api/v1/projects'].map(async (path) => (await fetch(path)).status),
     ))
     expect(status).toEqual([401, 401, 401])
     // Três recursos na cadência pública de 60/min precisam de dois segundos
@@ -536,7 +536,7 @@ test('encerrar a cadência cancela os recursos que ainda aguardam seu turno', as
   const encerrar = await cadenciarRecursos(page, performance.now() + info.timeout)
   const primeira = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/me')
   const resultados = page.evaluate(async () => Promise.all(
-    ['/api/v1/me', '/api/v1/sessions', '/api/v1/channels'].map(async (path) => {
+    ['/api/v1/me', '/api/v1/sessions', '/api/v1/projects'].map(async (path) => {
       try { return (await fetch(path)).status } catch { return 'cancelada' }
     }),
   ))
@@ -553,7 +553,7 @@ test('a cadência recusa recursos que não cabem no prazo e expõe a falha', asy
   const encerrar = await cadenciarRecursos(page, performance.now() - 1)
   try {
     const resultados = await page.evaluate(async () => Promise.all(
-      ['/api/v1/me', '/api/v1/sessions', '/api/v1/channels'].map(async (path) => {
+      ['/api/v1/me', '/api/v1/sessions', '/api/v1/projects'].map(async (path) => {
         try { return (await fetch(path)).status } catch { return 'cancelada' }
       }),
     ))
