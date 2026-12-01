@@ -54,6 +54,13 @@ export const Me = z.object({
 })
 export type Me = z.infer<typeof Me>
 
+export const PreviaDaExclusao = z.strictObject({
+  operator: z.boolean(),
+  blocking_projects: z.array(z.strictObject({ id, name: z.string(), is_default: z.boolean(), transfer_pending: z.boolean() })),
+  projects_to_delete: z.array(z.strictObject({ id, name: z.string() })),
+})
+export type PreviaDaExclusao = z.infer<typeof PreviaDaExclusao>
+
 // GET /auth/signup-config: a site key vem vazia com o cadastro desligado.
 // terms_version fica para detectar divergência entre o painel (versao.json) e
 // o servidor; o cadastro envia a versão do painel.

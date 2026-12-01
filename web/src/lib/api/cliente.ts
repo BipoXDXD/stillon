@@ -1,6 +1,6 @@
 import type { z } from 'zod'
 import { caminho } from './caminho'
-import { enviar, erroDeRede, lerCorpo, lerErro, type Buscar, type Pedido } from './http'
+import { ApiError, enviar, erroDeRede, lerCorpo, lerErro, type Buscar, type Pedido } from './http'
 import {
   Alvo,
   CadastroTotp,
@@ -31,6 +31,7 @@ import {
   Projeto,
   Resumo,
   PreviaDoCron,
+  PreviaDaExclusao,
   Serie,
   type RegraDeConteudo,
 } from './schemas'
@@ -243,24 +244,21 @@ export type OpcoesDaApi = { prazoDoConfirmMs?: number }
 
 export function criarApi(sessao: Sessao, buscar: Buscar, o: OpcoesDaApi = {}) {
   const prazoDoConfirm = () => AbortSignal.timeout(o.prazoDoConfirmMs ?? PRAZO_DO_CONFIRM)
-  // Sem esquema não há corpo a devolver: as sobrecargas dizem isso no tipo, e o
-  // `undefined as T` que fingia um T qualquer deixa de existir.
-  function pedir(p: Omit<Pedido, 'token'>, esquema: null): Promise<void>
-  function pedir<T>(p: Omit<Pedido, 'token'>, esquema: z.ZodType<T>): Promise<T>
-  async function pedir<T>(p: Omit<Pedido, 'token'>, esquema: z.ZodType<T> | null): Promise<T | undefined> {
-    const sinalDaConsulta = p.metodo === 'GET' ? p.sinal : undefined
+  // A resposta crua permite baixar o anexo com a mesma regra de refresh.
+  async function pedirResposta(p: Omit<Pedido, 'token'>): Promise<Response> {
+    const sinalDoPedido = p.sinal
     const usado = sessao.token()
     let r = await enviar(buscar, { ...p, token: usado })
-    sinalDaConsulta?.throwIfAborted()
+    sinalDoPedido?.throwIfAborted()
     if (r.status === 401) {
       const erro = await lerErro(r)
-      sinalDaConsulta?.throwIfAborted()
+      sinalDoPedido?.throwIfAborted()
       // Sem token não há o que renovar: é uma requisição que ainda voava
       // quando a sessão acabou. Renovar aqui rodaria um refresh com o cookie
       // já apagado e trocaria o motivo do fim da sessão.
       if (usado === null || !podeRenovar(p.caminho, erro.code)) throw erro
       const novo = await sessao.renovar(usado)
-      sinalDaConsulta?.throwIfAborted()
+      sinalDoPedido?.throwIfAborted()
       if (!novo) {
         // A sessão pode já ter acabado por outro motivo enquanto o refresh
         // voava (sair, encerrar aqui): o motivo que vale é o primeiro.
@@ -268,10 +266,10 @@ export function criarApi(sessao: Sessao, buscar: Buscar, o: OpcoesDaApi = {}) {
         throw erro
       }
       r = await enviar(buscar, { ...p, token: novo })
-      sinalDaConsulta?.throwIfAborted()
+      sinalDoPedido?.throwIfAborted()
       if (r.status === 401) {
         const outro = await lerErro(r)
-        sinalDaConsulta?.throwIfAborted()
+        sinalDoPedido?.throwIfAborted()
         // Como acima: se a sessão acabou enquanto a repetição voava, o
         // motivo que vale é o primeiro.
         if (sessao.estado() === 'autenticado' && podeRenovar(p.caminho, outro.code)) sessao.encerrar('expirou')
@@ -279,10 +277,58 @@ export function criarApi(sessao: Sessao, buscar: Buscar, o: OpcoesDaApi = {}) {
       }
     }
     if (!r.ok) throw await lerErro(r)
+    return r
+  }
+
+  function pedir(p: Omit<Pedido, 'token'>, esquema: null): Promise<void>
+  function pedir<T>(p: Omit<Pedido, 'token'>, esquema: z.ZodType<T>): Promise<T>
+  async function pedir<T>(p: Omit<Pedido, 'token'>, esquema: z.ZodType<T> | null): Promise<T | undefined> {
+    const r = await pedirResposta(p)
     if (esquema === null) return undefined
     // Com esquema, um 204 ou um corpo vazio não é um T: o lerCorpo falha com o
     // ApiError 'unexpected' de sempre, em vez de devolver undefined com tipo T.
     return lerCorpo(r, esquema)
+  }
+
+  // Uma resposta da conta anterior não pode produzir arquivo nem sucesso
+  // depois de sair e entrar de novo. O refresh do token não muda a conta.
+  async function naSessaoAtual<T>(operacao: (sinal: AbortSignal) => Promise<T>): Promise<T> {
+    let encerrada = sessao.estado() !== 'autenticado'
+    const vida = new AbortController()
+    const parar = sessao.assinar(() => {
+      if (sessao.estado() !== 'autenticado') {
+        encerrada = true
+        vida.abort(new DOMException('A sessão mudou.', 'AbortError'))
+      }
+    })
+    try {
+      const resultado = await operacao(vida.signal)
+      if (encerrada) throw new DOMException('A sessão mudou.', 'AbortError')
+      return resultado
+    } finally {
+      parar()
+    }
+  }
+
+  async function excluir(rota: string, corpo: unknown): Promise<void> {
+    await naSessaoAtual(async (sinal) => {
+      const r = await pedirResposta({ metodo: 'DELETE', caminho: rota, corpo, sinal: AbortSignal.any([sinal, prazoDoConfirm()]) })
+      if (r.status !== 204) throw new ApiError(r.status, 'unexpected', 'O servidor não confirmou a exclusão.')
+    })
+  }
+
+  async function exportarDados(): Promise<{ arquivo: Blob; nome: string }> {
+    return naSessaoAtual(async (sinal) => {
+      const r = await pedirResposta({ metodo: 'GET', caminho: '/me/export', sinal: AbortSignal.any([sinal, AbortSignal.timeout(10 * 60_000)]) })
+      if (r.status !== 200) throw new ApiError(r.status, 'unexpected', 'O servidor não enviou a exportação.')
+      let arquivo: Blob
+      try { arquivo = await r.blob() } catch { throw erroDeRede() }
+      // Aceita somente nomes simples de JSON. Caminhos, URLs e extensões
+      // executáveis nunca chegam ao atributo download.
+      const nome = /(?:^|;)\s*filename="([a-zA-Z0-9][a-zA-Z0-9_-]{0,100}\.json)"(?:;|$)/i
+        .exec(r.headers.get('Content-Disposition') ?? '')?.[1] ?? 'stillon-export.json'
+      return { arquivo, nome }
+    })
   }
 
   // As rotas públicas do cadastro dispensam o token de acesso e os cookies
@@ -338,6 +384,10 @@ export function criarApi(sessao: Sessao, buscar: Buscar, o: OpcoesDaApi = {}) {
 
   return {
     me: (sinal?: AbortSignal) => get('/me', Me, sinal),
+    previaDaExclusao: (sinal?: AbortSignal) => naSessaoAtual((vida) => get('/me/deletion-preview', PreviaDaExclusao, sinal ? AbortSignal.any([sinal, vida]) : vida)),
+    exportarDados,
+    excluirConta: (entrada: { password: string; totp_code?: string }) => excluir('/me', entrada),
+    excluirProjeto: (id: string, name: string) => excluir(caminho`/projects/${id}`, { name }),
 
     // Cadastro público (PR 3). O resend é o único com sessão: reenvia a
     // confirmação para o e-mail da conta logada.

@@ -15,6 +15,7 @@ import {
   me,
   membro,
   pagina,
+  previaDaExclusao,
   projeto,
   sessao,
   SITE_KEY_DO_TURNSTILE,
@@ -73,6 +74,7 @@ const heartbeats = [
 const respostas: Record<string, unknown> = {
   'POST /auth/refresh': { access_token: 'token-de-teste', expires_in: 900 },
   'GET /me': me({ created_at: agora }),
+  'GET /me/deletion-preview': previaDaExclusao({ projects_to_delete: [{ id: 'proj-padrao', name: 'Projeto padrão' }, { id: 'proj-clientes', name: 'Clientes' }] }),
   'GET /targets/summary': {
     items: [
       { ...item('a1', 'API', 'up'), tags: ['prod', 'api'] }, { ...item('a2', 'Site', 'degraded'), tags: ['prod'] },
@@ -250,9 +252,78 @@ export async function imitarApi(page: Page, o: { propostaEm?: string } = {}) {
         return route.fulfill({ status: 201, json: novo })
       }
     }
+    const exclusao = u.pathname.match(/^\/api\/v1\/projects\/([^/]+)$/)
+    if (exclusao && metodo === 'DELETE') {
+      const indice = projetos.findIndex((p) => p.id === exclusao[1])
+      const atual = projetos[indice]
+      if (!atual) return route.fulfill({ status: 404, json: erroDaApi('not_found') })
+      if (atual.role !== 'owner') return route.fulfill({ status: 403, json: erroDaApi('forbidden') })
+      if (atual.is_default) return route.fulfill({ status: 409, json: erroDaApi('default_project_protected') })
+      const { name } = route.request().postDataJSON() as { name: string }
+      if (name.trim() !== atual.name) return route.fulfill({ status: 400, json: {
+        error: { code: 'validation_failed', message: '', fields: [{ field: 'name', reason: 'mismatch' }] }, trace_id: 't',
+      } })
+      projetos.splice(indice, 1)
+      return route.fulfill({ status: 204 })
+    }
     const corpo = respostaDe(metodo, u, projetos)
     return corpo === undefined
       ? route.fulfill({ status: 404, json: { error: { code: 'not_found', message: '' }, trace_id: 't' } })
       : route.fulfill({ status: 200, json: corpo })
   })
+}
+
+// Estado sintético para a jornada de telas da conta. A pilha real ainda não
+// liga cadastro/Turnstile/entrega de e-mail; esta prova cobre as transições
+// no navegador, e não comprova a liberação do e-mail no banco do servidor.
+export async function imitarCicloDaConta(page: Page) {
+  await imitarApi(page)
+  await page.route('**/api/v1/projects/proj-cadastro-*/**', (route) =>
+    route.fulfill({ status: 200, json: { items: [] } }),
+  )
+  let conta: { id: string; email: string; password: string } | null = null
+  let autenticada = false
+  const estado = { contasCriadas: [] as string[], contasExcluidas: [] as string[] }
+  const token = { access_token: 'token-da-conta-sintetica', expires_in: 900 }
+  const semSessao = (route: Route) => route.fulfill({ status: 401, json: erroDaApi('invalid_session') })
+  const projetoAtual = () => projeto({ id: `proj-${conta!.id}`, name: 'Projeto padrão', created_at: agora })
+  await page.route(/\/api\/v1\/(me(?:\/deletion-preview)?|projects|auth\/(signup|login|refresh|logout))$/, (route) => {
+    const caminho = new URL(route.request().url()).pathname.replace('/api/v1', '')
+    const metodo = route.request().method()
+    if (caminho === '/auth/signup') {
+      const entrada = route.request().postDataJSON() as { email: string; password: string }
+      if (!conta) {
+        const id = `cadastro-${estado.contasCriadas.length + 1}`
+        conta = { id, email: entrada.email, password: entrada.password }
+        estado.contasCriadas.push(id)
+      }
+      return route.fulfill({ status: 202 })
+    }
+    if (caminho === '/auth/login') {
+      const entrada = route.request().postDataJSON() as { email: string; password: string }
+      if (!conta || entrada.email !== conta.email || entrada.password !== conta.password) {
+        return route.fulfill({ status: 401, json: erroDaApi('invalid_credentials') })
+      }
+      autenticada = true
+      return route.fulfill({ status: 200, json: token })
+    }
+    if (caminho === '/auth/refresh') return autenticada && conta ? route.fulfill({ status: 200, json: token }) : semSessao(route)
+    if (caminho === '/auth/logout') {
+      autenticada = false
+      return route.fulfill({ status: 204 })
+    }
+    if (!autenticada || !conta) return semSessao(route)
+    if (caminho === '/projects') return route.fulfill({ status: 200, json: { items: [projetoAtual()] } })
+    if (caminho === '/me/deletion-preview') return route.fulfill({ status: 200, json: previaDaExclusao({ projects_to_delete: [{ id: projetoAtual().id, name: 'Projeto padrão' }] }) })
+    if (caminho === '/me' && metodo === 'DELETE') {
+      const entrada = route.request().postDataJSON() as { password: string }
+      if (entrada.password !== conta.password) return route.fulfill({ status: 401, json: erroDaApi('invalid_credentials') })
+      estado.contasExcluidas.push(conta.id)
+      conta = null
+      autenticada = false
+      return route.fulfill({ status: 204 })
+    }
+    return route.fulfill({ status: 200, json: me({ id: conta.id, email: conta.email, created_at: agora, email_verified: false }) })
+  })
+  return estado
 }
