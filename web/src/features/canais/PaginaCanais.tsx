@@ -14,6 +14,7 @@ import { Botao, BotaoQueSome, TITULO_DA_TELA } from '@/components/ui/botao'
 import { Campo, Entrada, ErroDoFormulario, Opcao } from '@/components/ui/campo'
 import { estiloDeCartao } from '@/components/ui/cartao'
 import { Confirmar, Dialogo } from '@/components/ui/dialogo'
+import { EstadoVazio } from '@/components/ui/estado-vazio'
 import { useCanais, useChavesDoProjeto } from '@/lib/api/consultas'
 import { ApiError } from '@/lib/api/http'
 import { mensagemDe, mensagemDoCampo, textoDoErroDeCanal } from '@/lib/api/mensagens'
@@ -279,7 +280,7 @@ export function PaginaCanais() {
   }
 
   return (
-    <>
+    <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <Titulo aba="Canais">Canais de notificação</Titulo>
         {/* Vazio é o que o servidor respondeu: carregando ou com erro, o botão
@@ -295,17 +296,18 @@ export function PaginaCanais() {
       <EstadoDaConsulta consulta={consulta}>
         {(d) =>
           d.items.length === 0 ? (
-            <div className={cn(estiloDeCartao, 'flex flex-col items-center gap-4 text-center')}>
-              <span className="inline-flex size-12 items-center justify-center rounded-full bg-primaria-100 text-primaria">
-                <Bell aria-hidden="true" className="size-6" />
-              </span>
-              <p className="text-suave">Nenhum canal. Sem canal verificado, os incidentes não notificam ninguém.</p>
-              {podeGerir && (
-                <BotaoQueSome reserva={TITULO_DA_TELA} onClick={() => setCriando(true)}>
-                  Novo canal
-                </BotaoQueSome>
-              )}
-            </div>
+            <EstadoVazio
+              icone={<Bell className="size-6" />}
+              titulo={<h2 className="font-display text-xl font-semibold">Nenhum canal.</h2>}
+              descricao="Sem canal verificado, os incidentes não notificam ninguém."
+              acao={
+                podeGerir ? (
+                  <BotaoQueSome reserva={TITULO_DA_TELA} onClick={() => setCriando(true)}>
+                    Novo canal
+                  </BotaoQueSome>
+                ) : undefined
+              }
+            />
           ) : (
             <ul className="space-y-3">
               {d.items.map((c) => (
@@ -398,6 +400,6 @@ export function PaginaCanais() {
         ocupado={apagando}
         aoConfirmar={() => void confirmarApagar()}
       />
-    </>
+    </div>
   )
 }

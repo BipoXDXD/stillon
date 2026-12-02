@@ -7,6 +7,7 @@ import { EstadoDaConsulta, Esqueleto } from '@/components/EstadoDaConsulta'
 import { Titulo } from '@/components/Titulo'
 import { useAvisar } from '@/components/ui/avisos'
 import { Botao } from '@/components/ui/botao'
+import { estiloDeCartao } from '@/components/ui/cartao'
 import { Confirmar } from '@/components/ui/dialogo'
 import { chaves, useConvites, useMembros } from '@/lib/api/consultas'
 import { mensagemDe } from '@/lib/api/mensagens'
@@ -34,7 +35,7 @@ export function PaginaMembros() {
         <Titulo aba="Equipe e projeto">Equipe e projeto</Titulo>
         <p className="text-suave">{nome}</p>
       </header>
-      <section aria-labelledby="secao-equipe" aria-busy={membros.isPending || undefined} className="space-y-4">
+      <section aria-labelledby="secao-equipe" aria-busy={membros.isPending || undefined} className={cn(estiloDeCartao, 'space-y-4')}>
         <h2 id="secao-equipe" className="font-display text-xl font-semibold">
           Equipe
         </h2>
@@ -172,7 +173,7 @@ function SairDoProjeto({ membros }: { membros: Membro[] }) {
   }
 
   return (
-    <section aria-labelledby="secao-sair" className="space-y-4">
+    <section aria-labelledby="secao-sair" className={cn(estiloDeCartao, 'max-w-2xl space-y-4')}>
       <h2 id="secao-sair" className="font-display text-xl font-semibold">
         Sair do projeto
       </h2>

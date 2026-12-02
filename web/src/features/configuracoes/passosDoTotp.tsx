@@ -81,7 +81,7 @@ export function CodigosDeRecuperacao({ codigos, aoTerminar }: { codigos: string[
       <p className="text-sm">
         Guarde estes códigos de recuperação num lugar seguro. Cada um vale uma vez, e eles não aparecem de novo.
       </p>
-      <ul className="grid grid-cols-2 gap-1 font-mono text-sm">
+      <ul className="grid grid-cols-2 gap-1 rounded-padrao bg-painel p-4 font-mono text-sm">
         {codigos.map((c) => (
           <li key={c}>{c}</li>
         ))}

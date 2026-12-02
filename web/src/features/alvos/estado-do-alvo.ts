@@ -34,7 +34,7 @@ export function faixaDoEstado(item: ItemDoResumo, aberto: Incidente | null, agor
   }
 }
 
-// As quatro formas de um KPI. O número grande e a unidade à parte (spec: Inter
+// As quatro formas de um KPI. O número grande e a unidade à parte (spec: Source Sans 3
 // 600 de 28 px, unidade em 13 px); sem número, a forma diz por quê: ainda não
 // veio, a consulta falhou, ou a resposta veio e não há o que medir.
 export type ValorDoIndicador =

@@ -4,9 +4,11 @@ import { useState } from 'react'
 import { useApiDoProjeto, useProjeto } from '@/app/projeto'
 import { useAvisar } from '@/components/ui/avisos'
 import { BotaoQueSome, TITULO_DA_TELA } from '@/components/ui/botao'
+import { estiloDeCartao } from '@/components/ui/cartao'
 import { chaves, useChavesDoProjeto } from '@/lib/api/consultas'
 import { ApiError } from '@/lib/api/http'
 import { mensagemDe } from '@/lib/api/mensagens'
+import { cn } from '@/lib/utils'
 import { useEnvioUnico } from './comum'
 
 // Os tetos no aceite, ditos a quem recebe: a cota que estoura é a dele. O
@@ -37,8 +39,8 @@ function mensagemDoAceite(e: unknown): string {
 }
 
 // A faixa da D6-6: a titularidade foi proposta a quem vê. Fica no topo de
-// toda tela do projeto, em superfície com acento índigo (o fundo primaria-100
-// reprova o contraste da borda no escuro), e não rouba o foco ao aparecer.
+// toda tela do projeto, em superfície limpa com emblema circular da marca, e
+// não rouba o foco ao aparecer.
 export function PedidoDeTransferencia() {
   const { nome, transferenciaPendente } = useProjeto()
   const api = useApiDoProjeto()
@@ -103,12 +105,17 @@ export function PedidoDeTransferencia() {
   return (
     <section
       aria-label="Proposta de titularidade"
-      className="flex flex-col gap-3 rounded-padrao border border-borda border-l-4 border-l-primaria bg-superficie p-4 sombra-nivel-1 sm:flex-row sm:items-start"
+      className={cn(estiloDeCartao, 'flex flex-col gap-4 sm:flex-row sm:items-start')}
     >
-      <KeyRound aria-hidden="true" className="size-5 shrink-0 text-primaria" />
+      <span
+        aria-hidden="true"
+        className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-primaria-100 text-primaria"
+      >
+        <KeyRound className="size-5" />
+      </span>
       <div className="min-w-0 flex-1 space-y-3">
         <p>
-          <strong>A titularidade de {nome} foi proposta a você.</strong> Ao aceitar, os monitores, heartbeats e canais deste
+          <strong className="font-semibold">A titularidade de {nome} foi proposta a você.</strong> Ao aceitar, os monitores, heartbeats e canais deste
           projeto passam a contar na sua cota.
         </p>
         {erro && (

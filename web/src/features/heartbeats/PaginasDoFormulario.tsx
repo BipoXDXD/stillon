@@ -1,4 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
+import { ShieldAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useApiDoProjeto, useRotaDoProjeto } from '@/app/projeto'
@@ -6,6 +7,7 @@ import { SemPermissao } from '@/app/SemPermissao'
 import { EstadoDaConsulta } from '@/components/EstadoDaConsulta'
 import { Titulo } from '@/components/Titulo'
 import { useAvisar } from '@/components/ui/avisos'
+import { EstadoVazio } from '@/components/ui/estado-vazio'
 import { useChavesDoProjeto, useHeartbeat } from '@/lib/api/consultas'
 import { usePode } from '@/lib/permissoes'
 import { DialogoDaUrlDePing } from './DialogoDaUrlDePing'
@@ -83,15 +85,19 @@ function EditarHeartbeat() {
 function SemEdicao({ id }: { id: string }) {
   const noProjeto = useRotaDoProjeto()
   return (
-    <div className="space-y-4">
-      <p>{`${AGENDAMENTO_NAO_SUPORTADO}.`}</p>
-      <Link
-        to={noProjeto(`/heartbeats/${id}`)}
-        className="alvo-de-toque inline-flex items-center gap-1 text-sm font-semibold text-primaria underline-offset-4 hover:underline"
-      >
-        Voltar ao heartbeat
-      </Link>
-    </div>
+    <EstadoVazio
+      icone={<ShieldAlert className="size-6" />}
+      titulo={<h2 className="text-xl">{`${AGENDAMENTO_NAO_SUPORTADO}.`}</h2>}
+      descricao="Esta versão do painel não sabe editar este tipo de agendamento."
+      acao={
+        <Link
+          to={noProjeto(`/heartbeats/${id}`)}
+          className="alvo-de-toque inline-flex items-center gap-1 text-sm font-semibold text-primaria underline-offset-4 hover:underline"
+        >
+          Voltar ao heartbeat
+        </Link>
+      }
+    />
   )
 }
 

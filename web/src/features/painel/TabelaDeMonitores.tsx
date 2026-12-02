@@ -86,7 +86,7 @@ function LinhaDaTabela({ linha, daLista, agora }: { linha: LinhaDeMonitor; daLis
   const situacaoAbaixo = situacaoNaLinhaDoNome(linha)
   const zona = ZONAS[zonaDoEstado(linha.estado)]
   return (
-    <tr className={zona.linha}>
+    <tr className={cn(zona.linha, 'transition-colors duration-150 hover:bg-painel')}>
       <td className={cn(SO_DESKTOP, CELULA, acento)}>
         <SeloDeEstado estado={linha.estado} texto={linha.textoDoEstado} />
       </td>

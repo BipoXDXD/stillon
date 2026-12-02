@@ -1,3 +1,4 @@
+import { Circle, CircleDashed, Triangle, X, type LucideIcon } from 'lucide-react'
 import { SeloDeEstado } from '@/components/SeloDeEstado'
 import type { EstadoAlvo } from '@/lib/api/schemas'
 import { estadoExibido } from '@/lib/estado'
@@ -17,16 +18,16 @@ export type ItemDaPrevia = {
 // "sem dados recentes" nos dois casos seria falso.
 export type EstadoDoResumo = 'carregando' | 'erro' | 'pronto'
 
-// A faixa com o fundo 100 do estado, o texto na cor dele (pares do
-// tokens.test.ts) e a borda de acento, como na página pública.
-const TONS_DA_FAIXA: Record<EstadoAlvo, string> = {
-  up: 'border-l-no-ar bg-no-ar-100 text-no-ar',
-  degraded: 'border-l-degradado bg-degradado-100 text-degradado',
-  down: 'border-l-fora bg-fora-100 text-fora',
-  unknown: 'border-l-sem-dados bg-sem-dados-100 text-sem-dados',
+// Alinhado a FaixaDeEstado.tsx: fundo 100, ícone em círculo superfície,
+// título em texto e detalhe no tom 700 do mesmo matiz (tokens.test.ts).
+const VISUAL_DA_FAIXA: Record<EstadoAlvo, { Icone: LucideIcon; fundo: string; cor: string; secundario: string }> = {
+  up: { Icone: Circle, fundo: 'bg-no-ar-100', cor: 'text-no-ar', secundario: 'text-no-ar-700' },
+  degraded: { Icone: Triangle, fundo: 'bg-degradado-100', cor: 'text-degradado', secundario: 'text-degradado-700' },
+  down: { Icone: X, fundo: 'bg-fora-100', cor: 'text-fora', secundario: 'text-fora-700' },
+  unknown: { Icone: CircleDashed, fundo: 'bg-sem-dados-100', cor: 'text-sem-dados', secundario: 'text-sem-dados-700' },
 }
 
-// Prévia da página pública: o papel, o
+// Prévia da página pública: o papel rebaixado (sem borda externa), o
 // título em Fraunces, a mesma faixa de estado e um cartão por alvo. A página
 // real é HTML do servidor, só acessível depois de publicada, e o painel não
 // tem os 90 dias de cada alvo: a barra vira um contorno, e a nota diz o que
@@ -45,16 +46,22 @@ export function PreviaDaPagina({
   const faixa = faixaDaPagina(
     itens.map((it) => ({ nome: it.nome || '—', estado: it.ativo && it.estado ? it.estado : 'unknown' })),
   )
+  const { Icone, fundo, cor, secundario } = VISUAL_DA_FAIXA[faixa.estado]
   return (
-    <section aria-labelledby="titulo-previa" className="space-y-4 rounded-padrao border border-borda bg-fundo p-4 sm:p-6">
+    <section aria-labelledby="titulo-previa" className="space-y-4 rounded-padrao bg-painel p-4 sm:p-6">
       <h2 id="titulo-previa" className="rotulo-de-grupo font-sans text-apagado">
         Prévia aproximada
       </h2>
       <p className="font-display text-2xl font-semibold">{titulo.trim() || 'Título da página'}</p>
       {resumo === 'pronto' && (
-        <div className={cn('space-y-1 rounded-padrao border-l-4 p-4', TONS_DA_FAIXA[faixa.estado])}>
-          <p className="font-display text-xl font-semibold">{faixa.frase}</p>
-          {faixa.detalhe && <p className="text-sm">{faixa.detalhe}</p>}
+        <div className={cn('flex items-start gap-3 rounded-padrao border border-borda p-4', fundo)}>
+          <span className={cn('inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-superficie', cor)}>
+            <Icone aria-hidden="true" className="size-4" strokeWidth={2.5} />
+          </span>
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="font-display text-xl font-semibold text-texto">{faixa.frase}</p>
+            {faixa.detalhe && <p className={cn('text-sm', secundario)}>{faixa.detalhe}</p>}
+          </div>
         </div>
       )}
       {resumo === 'erro' && (
@@ -64,7 +71,7 @@ export function PreviaDaPagina({
       )}
       <ul className="space-y-3">
         {itens.map((it) => (
-          <li key={it.id} className="space-y-3 rounded-padrao border border-borda bg-superficie p-4">
+          <li key={it.id} className="space-y-3 rounded-padrao border border-borda bg-superficie p-4 sombra-nivel-1">
             <div className="flex items-start justify-between gap-4">
               {/* <p>, e não <span>: o overflow-wrap do index.css quebra o
                   nome de 100 caracteres sem espaço (e2e/a11y.spec.ts). */}

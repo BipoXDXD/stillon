@@ -23,7 +23,7 @@ const TRACO_DO_P95 = '4 3'
 // demanda. As cores são variáveis CSS do index.css, e não um <style> gerado
 // em runtime, que a CSP bloquearia sem nonce.
 //
-// O desenho da spec do redesign (Telas > 2): a linha da mediana em índigo, a
+// O desenho da spec do redesign (Telas > 2): a linha da mediana na cor primária (verde floresta), a
 // faixa p50–p95 em primária 100, o "fora do ar" hachurado (forma + cor), as
 // marcas do eixo X em horas redondas e a escala Y robusta, com o pico fora
 // dela anotado na legenda. O que decide o desenho está em escala.ts e

@@ -1,4 +1,4 @@
-import { Bell, Check, Plus } from 'lucide-react'
+import { Activity, Bell, Check, CircleAlert, CircleDashed, CircleHelp, Pause, Plus, Search, Triangle, WifiOff, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, type RefObject } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { usePrefixoDoProjeto, useRotaDoProjeto } from '@/app/projeto'
@@ -6,9 +6,11 @@ import { useAnunciar } from '@/components/Anunciador'
 import { EstadoDaConsulta } from '@/components/EstadoDaConsulta'
 import { Titulo } from '@/components/Titulo'
 import { Botao, BotaoQueSome, TITULO_DA_TELA } from '@/components/ui/botao'
-import { estiloDeCartao } from '@/components/ui/cartao'
+import { EstadoVazio } from '@/components/ui/estado-vazio'
+import { pedeAtencao } from '@/features/heartbeats/estado'
 import { useCanais, useHeartbeats, useIncidentesAbertos, useResolvidosRecentes, useResumo, useResumoFiltrado, useSemRede } from '@/lib/api/consultas'
 import { mensagemDe } from '@/lib/api/mensagens'
+import { estadoExibido } from '@/lib/estado'
 import { usePode } from '@/lib/permissoes'
 import type { ItemDoResumo } from '@/lib/api/schemas'
 import { cn } from '@/lib/utils'
@@ -27,7 +29,7 @@ import {
 import { separarEmZonas } from './grupos'
 import { buscaDaLista, linhasDaLista } from './lista'
 import type { LinhaDeMonitor } from './linhas'
-import { detalheDaManchete, fraseDoUltimoResolvido, manchete, mancheteSemRede, metaDoPainel, textoDaManchete, type Tarefas } from './manchete'
+import { detalheDaManchete, fraseDoUltimoResolvido, manchete, mancheteSemRede, metaDoPainel, textoDaManchete, type Manchete as DadosDaManchete, type Tarefas } from './manchete'
 import { comOrdem, lerOrdem, type Ordem } from './ordem'
 import { TabelaDeMonitores } from './TabelaDeMonitores'
 import { anunciaveis, mapaDeEstados, transicoes } from './transicoes'
@@ -97,7 +99,8 @@ export function PaginaPainel() {
 // sabe. Dados velhos continuam na tabela (spec da tela, A manchete).
 function AvisoDasTarefas({ erro, aoTentar }: { erro: unknown; aoTentar: () => void }) {
   return (
-    <output className="flex flex-wrap items-center gap-3 rounded-padrao border border-perigo p-3 text-sm">
+    <output className="flex flex-wrap items-center gap-3 rounded-padrao border border-perigo bg-fora-100 p-3 text-sm text-fora-700">
+      <CircleAlert aria-hidden="true" className="size-4 shrink-0 text-perigo" />
       <span>Não foi possível conferir as tarefas agora ({mensagemDe(erro)}).</span>
       <BotaoQueSome tipo="secundario" tamanho="pequeno" reserva={TITULO_DA_TELA} onClick={aoTentar}>
         Tentar de novo
@@ -201,13 +204,16 @@ function ResultadoDosFiltros({
 }) {
   if (linhas.length === 0) {
     return (
-      <div className={cn(estiloDeCartao, 'space-y-2')}>
-        <p className="font-semibold">Nenhum monitor com esses filtros.</p>
-        <p className="text-sm text-suave">{descreverFiltros(filtros)}</p>
-        <BotaoQueSome tipo="terciario" tamanho="pequeno" reserva={reserva} onClick={() => aoMudar(SEM_FILTROS)}>
-          Limpar filtros
-        </BotaoQueSome>
-      </div>
+      <EstadoVazio
+        icone={<Search className="size-6" />}
+        titulo={<p className="font-semibold">Nenhum monitor com esses filtros.</p>}
+        descricao={descreverFiltros(filtros)}
+        acao={
+          <BotaoQueSome tipo="terciario" tamanho="pequeno" reserva={reserva} onClick={() => aoMudar(SEM_FILTROS)}>
+            Limpar filtros
+          </BotaoQueSome>
+        }
+      />
     )
   }
   // As zonas só fazem sentido na ordem por gravidade; nas outras, um bloco só.
@@ -220,6 +226,31 @@ function ResultadoDosFiltros({
   )
 }
 
+function emblemaDaManchete(
+  m: DadosDaManchete,
+  itens: readonly ItemDoResumo[],
+  tarefas: Tarefas,
+): { classe: string; Icone: LucideIcon } {
+  switch (m.tipo) {
+    case 'tudo-no-ar':
+      return { classe: 'bg-no-ar-100 text-no-ar', Icone: Check }
+    case 'problemas': {
+      const temFora = itens.some((it) => estadoExibido(it.state, it.enabled) === 'down') || tarefas.itens.some(pedeAtencao)
+      return temFora ? { classe: 'bg-fora-100 text-fora', Icone: X } : { classe: 'bg-degradado-100 text-degradado', Icone: Triangle }
+    }
+    case 'todos-pausados':
+      return { classe: 'bg-sem-dados-100 text-sem-dados', Icone: Pause }
+    case 'tarefas-sem-confirmacao':
+      return { classe: 'bg-sem-dados-100 text-sem-dados', Icone: CircleHelp }
+    case 'sem-rede':
+      return { classe: 'bg-sem-dados-100 text-sem-dados', Icone: WifiOff }
+    case 'aguardando':
+    case 'estado-desconhecido':
+    case 'sem-alvos':
+      return { classe: 'bg-sem-dados-100 text-sem-dados', Icone: CircleDashed }
+  }
+}
+
 // A frase de estado no topo (spec do redesign, Telas > 1), em Fraunces.
 function Manchete({ itens, tarefas, atualizadoEm }: PropsDosMonitores) {
   const noProjeto = useRotaDoProjeto()
@@ -229,29 +260,33 @@ function Manchete({ itens, tarefas, atualizadoEm }: PropsDosMonitores) {
   const resolvidos = useResolvidosRecentes(m.tipo === 'tudo-no-ar')
   if (m.tipo === 'sem-alvos') {
     return (
-      <div className="space-y-2">
-        <h2 className="text-2xl sm:text-3xl">{textoDaManchete(m)}</h2>
-        {podeCadastrar && (
-          <p className="text-suave">
-            Cadastre um endereço para o StillOn vigiar.{' '}
+      <EstadoVazio
+        icone={<Activity className="size-6" />}
+        titulo={<h2 className="text-2xl sm:text-3xl">{textoDaManchete(m)}</h2>}
+        descricao={
+          podeCadastrar
+            ? 'Cadastre um endereço para o StillOn vigiar.'
+            : 'Alvos e tarefas do projeto aparecem aqui assim que forem cadastrados.'
+        }
+        acao={
+          podeCadastrar ? (
             <Link to={noProjeto('/targets/new')} className="alvo-de-toque font-semibold text-primaria underline underline-offset-4">
               Cadastrar o primeiro alvo
             </Link>
-          </p>
-        )}
-      </div>
+          ) : undefined
+        }
+      />
     )
   }
   const detalhe =
     m.tipo === 'tudo-no-ar' ? fraseDoUltimoResolvido(resolvidos.data?.items, tarefas.itens.length > 0) : detalheDaManchete(itens, tarefas)
+  const { classe, Icone } = emblemaDaManchete(m, itens, tarefas)
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-3">
-        {m.tipo === 'tudo-no-ar' && (
-          <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-no-ar-100 text-no-ar">
-            <Check aria-hidden="true" className="size-6" strokeWidth={2.5} />
-          </span>
-        )}
+        <span className={cn('inline-flex size-10 shrink-0 items-center justify-center rounded-full', classe)}>
+          <Icone aria-hidden="true" className="size-6" strokeWidth={2.5} />
+        </span>
         <h2 className="text-2xl sm:text-3xl">{textoDaManchete(m)}</h2>
       </div>
       {detalhe && m.tipo !== 'sem-rede' && <p className="text-suave">{detalhe}</p>}

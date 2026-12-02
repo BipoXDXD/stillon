@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Esqueleto } from '@/components/ui/esqueleto'
 import { usePreviaDoCron } from '@/lib/api/consultas'
 import { ApiError } from '@/lib/api/http'
 import { mensagemDoCampo } from '@/lib/api/mensagens'
@@ -40,7 +41,13 @@ export function PreviaDoCron({ expr, timezone }: { expr: string; timezone: strin
   const consulta = usePreviaDoCron(exprAdiada, fusoAdiado)
   if (exprAdiada === '' || fusoAdiado === '') return null
   return (
-    <div aria-live="polite" className="text-sm sm:col-span-2">
+    <div aria-live="polite" className="space-y-1 rounded-padrao bg-painel p-3 text-sm sm:col-span-2">
+      {consulta.isPending && (
+        <>
+          <span className="sr-only">Calculando próximos disparos…</span>
+          <Esqueleto className="h-4 w-48 bg-superficie" />
+        </>
+      )}
       {consulta.isError && <p className="text-suave">{textoDoErro(consulta.error)}</p>}
       {consulta.data && (
         <>

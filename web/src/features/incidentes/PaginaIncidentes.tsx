@@ -1,4 +1,4 @@
-import { CircleCheck } from 'lucide-react'
+import { CircleAlert, CircleCheck } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useApiDoProjeto, useRotaDoProjeto } from '@/app/projeto'
@@ -8,7 +8,6 @@ import {
   periodoDoIncidente,
   SeloDoIncidente,
   situacaoDoIncidente,
-  type SituacaoDoIncidente,
 } from '@/components/SeloDoIncidente'
 import { SeloDeEstado } from '@/components/SeloDeEstado'
 import { Titulo } from '@/components/Titulo'
@@ -17,6 +16,8 @@ import { Botao } from '@/components/ui/botao'
 import { ErroDoFormulario } from '@/components/ui/campo'
 import { estiloDeCartao } from '@/components/ui/cartao'
 import { ControleSegmentado, type OpcaoSegmentada } from '@/components/ui/controle-segmentado'
+import { Esqueleto } from '@/components/ui/esqueleto'
+import { EstadoVazio } from '@/components/ui/estado-vazio'
 import { estadoDoHeartbeat, textoDoHeartbeat } from '@/features/heartbeats/estado'
 import { useTarefasQuePedemAtencao } from '@/features/heartbeats/tarefas-que-pedem-atencao'
 import { useChavesDoProjeto, useHeartbeats, useIncidentes, useIncidentesAbertos } from '@/lib/api/consultas'
@@ -39,15 +40,6 @@ const FILTROS: readonly OpcaoSegmentada<Filtro>[] = [
 // é idempotente no servidor e não resolve nada, só marca que você viu.
 const ID_AJUDA_ACK = 'ajuda-reconhecer'
 
-// Borda de acento (spec do redesign, Telas > 3): vermelha no aberto, índigo
-// no reconhecido. O resolvido tem a mesma largura na cor da borda, sem
-// acento visível, para o texto alinhar com o dos abertos.
-const ACENTO: Record<SituacaoDoIncidente, string> = {
-  'em-andamento': 'border-l-4 border-l-fora',
-  reconhecido: 'border-l-4 border-l-primaria',
-  resolvido: 'border-l-4 border-l-borda',
-}
-
 function Cartao({
   i,
   agora,
@@ -63,12 +55,14 @@ function Cartao({
   const noProjeto = useRotaDoProjeto()
   const situacao = situacaoDoIncidente(i)
   return (
+    // Cartão com borda uniforme de 1 px (Cohere Clean); a situação do incidente
+    // fica exclusivamente no SeloDoIncidente e no estilo do título resolvido.
     // sm:flex-nowrap: na tela larga, o texto encolhe (min-w-0) e o Reconhecer
     // fica na linha do nome; no celular, o botão desce para baixo do texto.
     <li
       className={cn(
-        'flex flex-wrap items-start justify-between gap-4 sm:flex-nowrap rounded-padrao border border-borda bg-superficie p-4 sombra-nivel-1 sm:p-6',
-        ACENTO[situacao],
+        estiloDeCartao,
+        'flex flex-wrap items-start justify-between gap-4 sm:flex-nowrap',
       )}
     >
       <div className="min-w-0 space-y-2">
@@ -128,21 +122,38 @@ function Grupo({ titulo, children }: { titulo: string; children: ReactNode }) {
   )
 }
 
-// O vazio dos abertos é o estado bom: check em círculo verde.
+// Estado vazio padronizado com emblema sereno e texto específico por filtro.
 function Vazio({ filtro, soDosAlvos }: { filtro: Filtro; soDosAlvos: boolean }) {
-  if (filtro === 'resolved') return <p className="text-suave">Nenhum incidente resolvido.</p>
-  // Com tarefa fora, ou sem saber das tarefas, dizer "nenhum" mentiria.
-  if (soDosAlvos) {
-    return <p className="text-suave">{filtro === 'open' ? 'Nenhum alvo com incidente aberto.' : 'Nenhum alvo com incidente.'}</p>
+  let titulo = 'Nenhum incidente aberto.'
+  let descricao = 'Quando um alvo cair, o incidente aparece aqui.'
+  if (filtro === 'resolved') {
+    titulo = 'Nenhum incidente resolvido.'
+    descricao = 'Os incidentes encerrados aparecem aqui.'
+  } else if (soDosAlvos) {
+    // Com tarefa fora, ou sem saber das tarefas, dizer "nenhum" mentiria.
+    titulo = filtro === 'open' ? 'Nenhum alvo com incidente aberto.' : 'Nenhum alvo com incidente.'
+    descricao = 'As tarefas que pedem atenção continuam listadas acima.'
+  } else if (filtro === 'all') {
+    titulo = 'Nenhum incidente.'
   }
-  if (filtro === 'all') return <p className="text-suave">Nenhum incidente.</p>
+  const icone =
+    filtro !== 'resolved' && soDosAlvos ? <CircleAlert className="size-6" /> : <CircleCheck className="size-6" />
   return (
-    <div className="flex flex-col items-center gap-3 rounded-padrao border border-borda bg-superficie p-8 text-center sombra-nivel-1">
-      <span className="inline-flex size-12 items-center justify-center rounded-full bg-no-ar-100 text-no-ar">
-        <CircleCheck aria-hidden="true" className="size-6" />
-      </span>
-      <p className="font-display text-xl font-semibold">Nenhum incidente aberto.</p>
-      <p className="text-sm text-suave">Quando um alvo cair, o incidente aparece aqui.</p>
+    <EstadoVazio
+      icone={icone}
+      titulo={<h2 className="font-display text-xl font-semibold">{titulo}</h2>}
+      descricao={descricao}
+    />
+  )
+}
+
+function EsqueletoDeIncidentes() {
+  return (
+    <div aria-busy="true" className="space-y-3">
+      <span className="sr-only">Carregando…</span>
+      <Esqueleto className="h-16" />
+      <Esqueleto className="h-16" />
+      <Esqueleto className="h-16" />
     </div>
   )
 }
@@ -156,7 +167,7 @@ function TarefasQuePedemAtencao({ tarefas }: { tarefas: readonly Heartbeat[] }) 
     <Grupo titulo="Tarefas que pedem atenção">
       <ul className="space-y-3">
         {tarefas.map((hb) => (
-          <li key={hb.id} className={cn(estiloDeCartao, 'flex flex-wrap items-center gap-x-3 gap-y-2 border-l-4 border-l-fora')}>
+          <li key={hb.id} className={cn(estiloDeCartao, 'flex flex-wrap items-center gap-x-3 gap-y-2')}>
             <Link to={noProjeto(`/heartbeats/${hb.id}`)} className="alvo-de-toque min-w-0 font-semibold underline-offset-4 hover:underline">
               {hb.name}
             </Link>
@@ -259,7 +270,7 @@ export function PaginaIncidentes() {
       {filtro !== 'resolved' && <TarefasQuePedemAtencao tarefas={tarefas} />}
       {/* Um poll ou um "Carregar mais" que falha mantém a lista, com o
           aviso de dados velhos; só sem dados nenhuns o erro toma a tela. */}
-      <EstadoDaConsulta consulta={consulta}>
+      <EstadoDaConsulta consulta={consulta} esqueleto={<EsqueletoDeIncidentes />}>
         {(d) => {
           const itens = d.pages.flatMap((pg) => pg.items)
           if (itens.length === 0) return <Vazio filtro={filtro} soDosAlvos={tarefas.length > 0 || !heartbeats.isSuccess} />

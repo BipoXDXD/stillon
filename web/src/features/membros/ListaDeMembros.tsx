@@ -37,16 +37,16 @@ export function ListaDeMembros({ membros }: { membros: Membro[] }) {
   const [confirmando, setConfirmando] = useState(false)
   return (
     <>
-      <div aria-hidden="true" className="hidden grid-cols-[1fr_9rem_11rem_2.75rem] gap-4 px-3 text-meta text-apagado sm:grid">
+      <div aria-hidden="true" className="hidden grid-cols-[1fr_9rem_11rem_2.75rem] gap-4 text-meta text-apagado sm:grid">
         <span>Pessoa</span>
         <span>Papel</span>
         <span>Na equipe</span>
       </div>
-      <ul aria-label="Pessoas da equipe" className="divide-y divide-borda rounded-padrao border border-borda">
+      <ul aria-label="Pessoas da equipe" className="divide-y divide-borda">
         {membros.map((m) => {
           const eu = m.user_id === meuId
           return (
-            <li key={m.user_id} className="grid gap-1 p-3 sm:grid-cols-[1fr_9rem_11rem_2.75rem] sm:items-center sm:gap-4">
+            <li key={m.user_id} className="grid gap-1 py-3 first:pt-0 last:pb-0 sm:grid-cols-[1fr_9rem_11rem_2.75rem] sm:items-center sm:gap-4">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className="min-w-0 break-all font-semibold">{m.email}</span>
                 {eu && <span className="text-sm text-suave">(você)</span>}

@@ -2,6 +2,7 @@ import { CircleHelp } from 'lucide-react'
 import { useEffect, useId } from 'react'
 import { useAnunciar } from '@/components/Anunciador'
 import { BotaoQueSome, TITULO_DA_TELA } from '@/components/ui/botao'
+import { Esqueleto } from '@/components/ui/esqueleto'
 import { useResumo, useSerie } from '@/lib/api/consultas'
 import { mensagemDe } from '@/lib/api/mensagens'
 import type { Incidente } from '@/lib/api/schemas'
@@ -68,13 +69,7 @@ export function TopoDoDetalhe({ id, incidentes, aoSumir, aoErrar }: Props) {
 }
 
 function EsqueletoDaFaixa() {
-  return (
-    <div
-      aria-hidden="true"
-      data-testid="esqueleto-da-faixa"
-      className="h-20 animate-pulse rounded-padrao bg-painel motion-reduce:animate-none sm:h-24"
-    />
-  )
+  return <Esqueleto data-testid="esqueleto-da-faixa" className="h-20 sm:h-24" />
 }
 
 // Neutro, no tom do estado "sem dados", e não vermelho: borda de perigo se

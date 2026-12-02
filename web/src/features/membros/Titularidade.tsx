@@ -5,10 +5,12 @@ import { useApiDoProjeto, useProjeto } from '@/app/projeto'
 import { useAvisar } from '@/components/ui/avisos'
 import { Botao, BotaoQueSome, TITULO_DA_TELA } from '@/components/ui/botao'
 import { Opcao } from '@/components/ui/campo'
+import { estiloDeCartao } from '@/components/ui/cartao'
 import { Dialogo } from '@/components/ui/dialogo'
 import { useChavesDoProjeto } from '@/lib/api/consultas'
 import { mensagemDe } from '@/lib/api/mensagens'
 import type { Membro } from '@/lib/api/schemas'
+import { cn } from '@/lib/utils'
 import { ErroNoDialogo, useEnvioUnico, useMeuId } from './comum'
 import { dataPorExtenso } from './rotulos'
 
@@ -48,7 +50,7 @@ export function Titularidade({ membros }: { membros: Membro[] }) {
   }
 
   return (
-    <section aria-labelledby="titularidade" className="space-y-4">
+    <section aria-labelledby="titularidade" className={cn(estiloDeCartao, 'max-w-2xl space-y-4')}>
       <h2 id="titularidade" className="font-display text-xl font-semibold">
         Titularidade
       </h2>
