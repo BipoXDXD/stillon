@@ -23,14 +23,14 @@ function arquivoDa(face: string): string {
   return `public/fonts/${url[1] ?? ''}`
 }
 
-// O subconjunto gerado tem 69.392 bytes (Fraunces) e 105.352 (Inter) com o
-// fonttools 4.63.0. O teto pega um arquivo que perdeu o corte de caracteres.
+// O subconjunto gerado tem ~70 KiB (Fraunces) e ~51 KiB (Source Sans 3) com o
+// fonttools. O teto pega um arquivo que perdeu o corte de caracteres.
 const TETO_EM_BYTES = 128 * 1024
 const POR_FAMILIA = faces.map((f) => [propriedade(f, 'font-family'), f] as const)
 
 describe('@font-face do index.css', () => {
-  it('declara a Fraunces e a Inter', () => {
-    expect(POR_FAMILIA.map(([familia]) => familia)).toEqual(["'Fraunces'", "'Inter'"])
+  it('declara a Fraunces e a Source Sans 3', () => {
+    expect(POR_FAMILIA.map(([familia]) => familia)).toEqual(["'Fraunces'", "'Source Sans 3'"])
   })
 
   it.each(POR_FAMILIA)('%s aponta para um woff2 de verdade em public/fonts, dentro do teto', (_familia, face) => {
@@ -39,8 +39,14 @@ describe('@font-face do index.css', () => {
     expect(statSync(caminho).size).toBeLessThanOrEqual(TETO_EM_BYTES)
   })
 
-  it.each(POR_FAMILIA)('%s é variável (100 a 900) e não esconde o texto enquanto carrega', (_familia, face) => {
-    expect(propriedade(face, 'font-weight')).toBe('100 900')
+  it.each([
+    ["'Fraunces'", '100 900'],
+    ["'Source Sans 3'", '200 900'],
+  ])('%s é variável (%s) e não esconde o texto enquanto carrega', (familia, peso) => {
+    const par = POR_FAMILIA.find(([f]) => f === familia)
+    expect(par).toBeDefined()
+    const face = par?.[1] ?? ''
+    expect(propriedade(face, 'font-weight')).toBe(peso)
     expect(propriedade(face, 'font-display')).toBe('swap')
   })
 
@@ -57,7 +63,7 @@ describe('pilhas de fonte do tema', () => {
   // Sem a família genérica no fim, um caractere fora do subconjunto não
   // teria para onde cair.
   it.each([
-    ['--font-sans', "'Inter', ui-sans-serif, system-ui, sans-serif"],
+    ['--font-sans', "'Source Sans 3', ui-sans-serif, system-ui, sans-serif"],
     ['--font-display', "'Fraunces', ui-serif, Georgia, serif"],
   ])('%s termina numa família genérica', (token, pilha) => {
     expect(css).toContain(`${token}: ${pilha};`)
@@ -67,7 +73,7 @@ describe('pilhas de fonte do tema', () => {
 describe('licenças', () => {
   it.each([
     ['OFL-Fraunces.txt', 'Copyright 2018 The Fraunces Project Authors'],
-    ['OFL-Inter.txt', 'Copyright 2020 The Inter Project Authors'],
+    ['OFL-SourceSans3.txt', 'Copyright 2010-2020 Adobe'],
   ])('public/fonts/%s acompanha a fonte', (arquivo, copyright) => {
     const texto = readFileSync(`public/fonts/${arquivo}`, 'utf8')
     expect(texto).toContain(copyright)

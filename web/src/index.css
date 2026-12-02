@@ -19,71 +19,63 @@
 }
 
 @font-face {
-  font-family: 'Inter';
-  src: url('/fonts/inter-latin.woff2') format('woff2');
-  font-weight: 100 900;
+  font-family: 'Source Sans 3';
+  src: url('/fonts/source-sans-3-latin.woff2') format('woff2');
+  font-weight: 200 900;
   font-style: normal;
   font-display: swap;
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-/* Tokens do painel em OKLCH (spec do redesign, "Sistema > Cor"). Os nomes
-   semânticos de antes ficam; entram o texto apagado, os tons 100 dos
-   estados e da primária, o texto sobre o perigo, a sobreposição e as duas
-   sombras. --borda é divisória decorativa; --borda-controle é o limite de
+/* Tokens do painel em OKLCH (direção Cohere Clean sem pedras + verde floresta
+   calmo). --borda é divisória decorativa; --borda-controle é o limite de
    campos e botões (WCAG 1.4.11). src/tokens.test.ts converte para sRGB e
    confere o contraste de cada par (4,5:1 texto, 3:1 componente e foco) nos
-   dois temas: um par reprovado ajusta a luminosidade, nunca o matiz. O
-   apagado do claro saiu de 0.58 (spec) para 0.53, que passa sobre o fundo.
-   Cada estado tem três tons: o 100 (fundo tintado), a base (selo, ícone,
-   gráfico) e o 700, o texto do mesmo matiz sobre o 100 (RUI: sobre fundo
-   colorido, nada de cinza). Só os tons com uso: 200 e 300 entram quando
-   houver o que pintar com eles. No escuro a escala se inverte: o 100 é
-   escuro, e o 700, claro. */
+   dois temas: um par reprovado ajusta a luminosidade, nunca o matiz. */
 :root {
   color-scheme: light;
-  --fundo: oklch(0.98 0.008 85);
+  --fundo: oklch(0.975 0.004 135);
   --superficie: oklch(1 0 0);
   /* O que flutua acima do cartão (diálogo, aviso, tooltip). No claro, a
      sombra de nível 2 já o separa; no escuro, que não tem sombra, é um tom
      mais claro que o cartão (PUI: superfície mais alta, mais clara). */
   --superficie-elevada: var(--superficie);
-  --painel: oklch(0.95 0.01 80);
-  --texto: oklch(0.22 0.015 60);
-  --suave: oklch(0.45 0.015 60);
-  --apagado: oklch(0.53 0.012 60);
-  --borda: oklch(0.9 0.01 80);
-  --borda-controle: oklch(0.62 0.015 60);
-  --primaria: oklch(0.47 0.15 270);
-  --primaria-texto: oklch(1 0 0);
-  --primaria-100: oklch(0.95 0.03 270);
+  --painel: oklch(0.945 0.006 135);
+  --texto: oklch(0.2 0.012 145);
+  --suave: oklch(0.44 0.012 145);
+  --apagado: oklch(0.52 0.01 145);
+  --borda: oklch(0.895 0.008 135);
+  --borda-controle: oklch(0.61 0.012 145);
+  --primaria: oklch(0.39 0.065 156);
+  --primaria-texto: oklch(0.99 0.004 145);
+  --primaria-100: oklch(0.955 0.02 156);
   --realce: var(--primaria);
   --foco: var(--primaria);
   --perigo: var(--estado-fora);
   --perigo-texto: oklch(1 0 0);
-  --estado-no-ar: oklch(0.48 0.11 150);
-  --estado-no-ar-100: oklch(0.96 0.03 150);
-  --estado-no-ar-700: oklch(0.38 0.09 150);
-  --estado-degradado: oklch(0.52 0.12 70);
-  --estado-degradado-100: oklch(0.97 0.035 85);
+  --estado-no-ar: oklch(0.46 0.105 152);
+  --estado-no-ar-100: oklch(0.96 0.026 152);
+  --estado-no-ar-700: oklch(0.36 0.085 152);
+  --estado-degradado: oklch(0.51 0.12 70);
+  --estado-degradado-100: oklch(0.965 0.03 85);
   --estado-degradado-700: oklch(0.38 0.08 85);
   --estado-fora: oklch(0.5 0.17 30);
   --estado-fora-100: oklch(0.96 0.025 30);
   --estado-fora-700: oklch(0.38 0.13 30);
   --estado-sem-dados: var(--suave);
   --estado-sem-dados-100: var(--painel);
-  --estado-sem-dados-700: oklch(0.38 0.015 80);
+  --estado-sem-dados-700: oklch(0.36 0.012 135);
   --grafico-linha: var(--primaria);
   --grafico-faixa: var(--primaria-100);
-  --sobreposicao: oklch(0.22 0.015 60 / 0.6);
+  --sobreposicao: oklch(0.2 0.012 145 / 0.6);
   /* Duas camadas (sombras em duas partes): uma grande e suave, outra
      pequena e escura, que marca a borda de baixo. No nível 1 a pequena é a
      mais escura; no 2, a grande domina. */
-  --sombra-nivel-1: 0 1px 3px oklch(0.22 0.015 60 / 0.1), 0 1px 2px oklch(0.22 0.015 60 / 0.2);
-  --sombra-nivel-2: 0 12px 24px oklch(0.22 0.015 60 / 0.14), 0 4px 8px oklch(0.22 0.015 60 / 0.08);
+  --sombra-nivel-1: 0 1px 3px oklch(0.2 0.012 145 / 0.06), 0 1px 2px oklch(0.2 0.012 145 / 0.12);
+  --sombra-nivel-2: 0 12px 24px oklch(0.2 0.012 145 / 0.08), 0 2px 6px oklch(0.2 0.012 145 / 0.05);
   /* Baixo-relevo (RUI): a sombra interna no alto do trilho de um seletor,
      como se ele fosse cavado na superfície. */
-  --sombra-interna: inset 0 1px 2px oklch(0.22 0.015 60 / 0.12);
+  --sombra-interna: inset 0 1px 2px oklch(0.2 0.012 145 / 0.09);
 }
 
 /* O escuro não usa sombra: a superfície mais clara que o fundo faz o papel,
@@ -92,32 +84,31 @@
    none invalida a declaração. */
 .dark {
   color-scheme: dark;
-  --fundo: oklch(0.2 0.01 60);
-  --superficie: oklch(0.25 0.01 60);
-  /* 0.28: o mais claro em que o apagado (4,5:1) e a borda de controle (3:1)
-     ainda passam; src/tokens.test.ts confere. */
-  --superficie-elevada: oklch(0.28 0.01 60);
-  --painel: oklch(0.16 0.01 60);
-  --texto: oklch(0.93 0.01 80);
-  --suave: oklch(0.75 0.012 70);
-  --apagado: oklch(0.65 0.012 70);
-  --borda: oklch(0.32 0.01 60);
-  --borda-controle: oklch(0.55 0.012 70);
-  --primaria: oklch(0.76 0.11 270);
-  --primaria-texto: oklch(0.2 0.03 270);
-  --primaria-100: oklch(0.3 0.05 270);
+  --fundo: oklch(0.175 0.007 150);
+  --superficie: oklch(0.225 0.008 150);
+  /* 0.26: preserva níveis claros no escuro mantendo apagado (>=4,5:1) e borda de controle (>=3:1). */
+  --superficie-elevada: oklch(0.26 0.009 150);
+  --painel: oklch(0.145 0.006 150);
+  --texto: oklch(0.935 0.006 135);
+  --suave: oklch(0.75 0.01 140);
+  --apagado: oklch(0.65 0.01 140);
+  --borda: oklch(0.31 0.009 150);
+  --borda-controle: oklch(0.55 0.01 145);
+  --primaria: oklch(0.76 0.095 156);
+  --primaria-texto: oklch(0.18 0.025 156);
+  --primaria-100: oklch(0.28 0.036 156);
   --perigo-texto: oklch(0.2 0.03 30);
-  --estado-no-ar: oklch(0.78 0.13 150);
-  --estado-no-ar-100: oklch(0.3 0.05 150);
-  --estado-no-ar-700: oklch(0.85 0.08 150);
+  --estado-no-ar: oklch(0.78 0.125 152);
+  --estado-no-ar-100: oklch(0.28 0.045 152);
+  --estado-no-ar-700: oklch(0.86 0.075 152);
   --estado-degradado: oklch(0.82 0.13 80);
-  --estado-degradado-100: oklch(0.31 0.05 80);
+  --estado-degradado-100: oklch(0.3 0.05 80);
   --estado-degradado-700: oklch(0.86 0.08 80);
   --estado-fora: oklch(0.72 0.17 30);
-  --estado-fora-100: oklch(0.3 0.06 30);
+  --estado-fora-100: oklch(0.29 0.06 30);
   --estado-fora-700: oklch(0.85 0.08 30);
-  --estado-sem-dados-100: oklch(0.3 0.01 60);
-  --estado-sem-dados-700: oklch(0.85 0.012 60);
+  --estado-sem-dados-100: oklch(0.28 0.008 145);
+  --estado-sem-dados-700: oklch(0.85 0.01 145);
   --sobreposicao: oklch(0 0 0 / 0.6);
   --sombra-nivel-1: 0 0 transparent;
   --sombra-nivel-2: 0 0 transparent;
@@ -162,7 +153,7 @@
    12 (xs), 14 (sm), 16 (base), 18 (lg), 20 (xl), 24 (2xl) e 36 (4xl); entram
    o 13 (meta) e o 28 no lugar do 30 do text-3xl. Um raio só: 8 px. */
 @theme static {
-  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Source Sans 3', ui-sans-serif, system-ui, sans-serif;
   --font-display: 'Fraunces', ui-serif, Georgia, serif;
   --text-meta: 0.8125rem;
   --text-meta--line-height: 1.125rem;
@@ -225,6 +216,27 @@ body {
   background: var(--fundo);
   color: var(--texto);
   font-variant-numeric: tabular-nums;
+}
+
+::selection {
+  background: var(--primaria-100);
+  color: var(--texto);
+}
+
+/* Bloco de campos agrupados (Cohere Clean): um limite único e divisória
+   interna sutil, sem cortar o contorno de :focus-visible do campo ativo. */
+.grupo-de-campos {
+  border: 1px solid var(--borda-controle);
+  border-radius: var(--radius-padrao);
+  background: var(--superficie);
+}
+.grupo-de-campos-item + .grupo-de-campos-item {
+  border-top: 1px solid var(--borda);
+}
+.grupo-de-campos-item input:focus-visible {
+  position: relative;
+  z-index: 1;
+  border-radius: var(--radius-padrao);
 }
 
 /* Checkbox e radio na cor da marca, não no azul do navegador. */

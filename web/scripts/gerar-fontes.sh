@@ -29,8 +29,8 @@ baixar() {
 
 baixar 'fraunces/Fraunces%5BSOFT%2CWONK%2Copsz%2Cwght%5D.ttf' Fraunces.ttf 8210f9488d3c732359a9292dd09aca3f2bae830e
 baixar 'fraunces/OFL.txt' OFL-Fraunces.txt 22fa7ce5733434d0c634f6e55116f410858e938c
-baixar 'inter/Inter%5Bopsz%2Cwght%5D.ttf' Inter.ttf 047c92f6e2212473dc436020afed689527076d44
-baixar 'inter/OFL.txt' OFL-Inter.txt 21f6aff961064c2e429f570995e446bcdd555422
+baixar 'sourcesans3/SourceSans3%5Bwght%5D.ttf' SourceSans3.ttf d259aa494fe7117141a2752a998a52c172bbd42b
+baixar 'sourcesans3/OFL.txt' OFL-SourceSans3.txt 80b9a8b6e7ef0a0a9e8e41525e933e48542c8b1b
 
 # A Fraunces sai sem os eixos SOFT e WONK (fixos em 0, o desenho padrão): o
 # painel não os usa, e o arquivo cai a menos da metade. Ficam opsz e wght.
@@ -39,7 +39,7 @@ fonttools varLib.instancer "$TMP/Fraunces.ttf" SOFT=0 WONK=0 -o "$TMP/Fraunces-f
 mkdir -p "$DESTINO"
 pyftsubset "$TMP/Fraunces-fixa.ttf" --unicodes="$UNICODES" --layout-features='*' \
   --flavor=woff2 --output-file="$DESTINO/fraunces-latin.woff2"
-pyftsubset "$TMP/Inter.ttf" --unicodes="$UNICODES" --layout-features='*' \
-  --flavor=woff2 --output-file="$DESTINO/inter-latin.woff2"
-cp "$TMP/OFL-Fraunces.txt" "$TMP/OFL-Inter.txt" "$DESTINO/"
+pyftsubset "$TMP/SourceSans3.ttf" --unicodes="$UNICODES" --layout-features='*' \
+  --flavor=woff2 --output-file="$DESTINO/source-sans-3-latin.woff2"
+cp "$TMP/OFL-Fraunces.txt" "$TMP/OFL-SourceSans3.txt" "$DESTINO/"
 ls -l "$DESTINO"
