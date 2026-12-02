@@ -479,11 +479,12 @@ describe('a tela de entrada no sistema visual', () => {
     expect(grupo).not.toBeNull()
     expect(grupo).toContainElement(senha)
 
-    const mostrar = screen.getByRole('button', { name: 'Mostrar senha' })
+    const mostrar = screen.getByRole('button', { name: 'Mostrar caracteres' })
     expect(mostrar).toHaveAttribute('aria-pressed', 'false')
     expect(senha).toHaveAttribute('type', 'password')
     await usuario.click(mostrar)
     expect(mostrar).toHaveAttribute('aria-pressed', 'true')
+    expect(mostrar).toHaveAccessibleName('Ocultar caracteres')
     expect(senha).toHaveAttribute('type', 'text')
   })
 })

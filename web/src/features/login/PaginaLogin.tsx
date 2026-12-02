@@ -219,7 +219,7 @@ export function PaginaLogin() {
                     tipo="terciario"
                     tamanho="icone"
                     className="shrink-0"
-                    aria-label="Mostrar senha"
+                    aria-label={senhaVisivel ? 'Ocultar caracteres' : 'Mostrar caracteres'}
                     aria-pressed={senhaVisivel}
                     onClick={() => setSenhaVisivel((v) => !v)}
                   >
