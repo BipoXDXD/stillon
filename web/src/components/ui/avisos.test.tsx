@@ -77,10 +77,12 @@ describe('o tempo de cada aviso', () => {
     expect(aviso).toHaveClass('border-perigo')
   })
 
-  it('sucesso não tem "X": some sozinho', () => {
+  it('sucesso não tem "X" e traz ícone de confirmação: some sozinho', () => {
     const { avisar } = montar()
     avisar('Alvo salvo.')
     expect(regiao().queryByRole('button', { name: 'Dispensar aviso' })).not.toBeInTheDocument()
+    const aviso = regiao().getByText('Alvo salvo.').closest('li')
+    expect(aviso?.querySelector('svg.lucide-check')).toHaveAttribute('aria-hidden', 'true')
   })
 })
 

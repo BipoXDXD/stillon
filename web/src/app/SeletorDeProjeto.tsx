@@ -3,6 +3,7 @@ import { useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useAnunciar } from '@/components/Anunciador'
 import { Botao } from '@/components/ui/botao'
+import { Esqueleto } from '@/components/ui/esqueleto'
 import {
   ConteudoDoMenu,
   GatilhoDoMenu,
@@ -19,7 +20,7 @@ import { mensagemDe } from '@/lib/api/mensagens'
 import { ATRASO_DO_SINAL_MS, useAposUmTempo } from '@/lib/atraso'
 import { caminhoNoProjeto, useProjetoDaMoldura } from './projeto'
 
-// O projeto da moldura e a troca de projeto. O botão mostra o nome (Inter
+// O projeto da moldura e a troca de projeto. O botão mostra o nome (Source Sans 3
 // 600, truncado em 12 rem no desktop) e o menu lista os projetos na ordem do
 // servidor, com o atual marcado e o papel de cada um, o "Equipe e projeto"
 // (D6-1) e o "Novo projeto".
@@ -88,7 +89,16 @@ export function SeletorDeProjeto() {
             aria-disabled={carregando || undefined}
             className="w-full min-w-32 justify-between px-3 lg:w-auto"
           >
-            <span className={carregando ? 'truncate text-apagado' : 'truncate lg:max-w-48'}>{texto}</span>
+            <span className={carregando ? 'inline-flex items-center text-apagado' : 'truncate lg:max-w-48'}>
+              {carregando && mostrarCarregando ? (
+                <>
+                  <Esqueleto className="h-4 w-24" />
+                  <span className="sr-only">{texto}</span>
+                </>
+              ) : (
+                texto
+              )}
+            </span>
             <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
           </Botao>
         </GatilhoDoMenu>

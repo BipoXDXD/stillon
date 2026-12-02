@@ -400,12 +400,13 @@ describe('incidentes', () => {
       expect(await screen.findByText('100 ou mais incidentes abertos.')).toBeInTheDocument()
     })
 
-    // I4 da auditoria: o vazio dos abertos é o estado bom. Sabotagem: voltar
-    // ao parágrafo "Nenhum incidente aberto." sem o ícone.
-    it('sem abertos, o vazio é positivo: check em círculo verde, sem frase de resumo', async () => {
+    // O vazio dos abertos usa o EstadoVazio padrão com emblema decorativo, sem frase de resumo.
+    it('sem abertos, o vazio mostra emblema decorativo e frase, sem frase de resumo', async () => {
       await renderizarPainel('/incidents')
       const frase = await screen.findByText('Nenhum incidente aberto.')
-      expect(frase.previousElementSibling).toHaveClass('bg-no-ar-100')
+      const bloco = frase.closest('[data-slot="estado-vazio"]')
+      expect(bloco).not.toBeNull()
+      expect(bloco?.querySelector('[aria-hidden="true"]')).toHaveClass('bg-primaria-100', 'text-primaria')
       expect(screen.queryByText(/em andamento[,.]/)).not.toBeInTheDocument()
     })
 
@@ -435,17 +436,15 @@ describe('incidentes', () => {
       const cartao = (regiao: HTMLElement, nome: string) => within(regiao).getByRole('link', { name: nome }).closest('li') as HTMLElement
       expect(within(abertos).getAllByRole('listitem')).toHaveLength(2)
 
-      expect(cartao(abertos, 'API')).toHaveClass('border-l-fora')
+      expect(cartao(abertos, 'API')).not.toHaveClass('border-l-4')
       expect(within(cartao(abertos, 'API')).getByText('Em andamento')).toBeInTheDocument()
       expect(within(cartao(abertos, 'API')).getByRole('button', { name: 'Reconhecer o incidente de API' })).toBeInTheDocument()
 
-      expect(cartao(abertos, 'Site')).toHaveClass('border-l-primaria')
+      expect(cartao(abertos, 'Site')).not.toHaveClass('border-l-4')
       expect(within(cartao(abertos, 'Site')).getByText(/· lembretes parados$/)).toBeInTheDocument()
       expect(within(cartao(abertos, 'Site')).queryByRole('button')).not.toBeInTheDocument()
 
-      // A borda de 4 px também no resolvido, na cor da borda: sem ela, o texto
-      // começaria 3 px à esquerda dos cartões abertos.
-      expect(cartao(resolvidos, 'Banco')).toHaveClass('border-l-4', 'border-l-borda')
+      expect(cartao(resolvidos, 'Banco')).not.toHaveClass('border-l-4')
       expect(within(resolvidos).getByRole('link', { name: 'Banco' })).toHaveClass('text-apagado')
       expect(within(cartao(resolvidos, 'Banco')).getByText('Resolvido')).toBeInTheDocument()
     })

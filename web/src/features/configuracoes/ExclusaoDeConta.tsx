@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useApi, useSessao } from '@/app/contexto'
 import { Esqueleto } from '@/components/EstadoDaConsulta'
@@ -32,6 +32,7 @@ function ConfirmacaoDaExclusao({ fechar }: { fechar: () => void }) {
   const ativo = useRef(true)
   const cancelar = useRef<HTMLButtonElement>(null)
   const alerta = useRef<HTMLParagraphElement>(null)
+  const formId = useId()
   useEffect(() => { if (erro) alerta.current?.focus() }, [erro])
   useEffect(() => {
     ativo.current = true
@@ -126,14 +127,18 @@ function ConfirmacaoDaExclusao({ fechar }: { fechar: () => void }) {
       {semRede && <output className="block text-sm">Conecte-se à internet para conferir a prévia e excluir sua conta.</output>}
       {erro && <p ref={alerta} tabIndex={-1} role="alert" className="rounded-padrao border border-perigo bg-fora-100 p-3 text-sm text-perigo outline-none">{erro}</p>}
       {permitida && (
-        <form className="space-y-4" noValidate onSubmit={(e) => { e.preventDefault(); void excluir() }}>
+        <form id={formId} className="space-y-4" noValidate onSubmit={(e) => { e.preventDefault(); void excluir() }}>
           <p className="text-sm text-suave">Sua conta e os projetos listados serão excluídos. Você sairá dos demais projetos, que continuarão existindo.</p>
           <Campo rotulo="Senha da conta">{(a11y) => <Entrada {...a11y} name="password" type="password" autoComplete="current-password" value={senha} disabled={ocupado} onChange={(e) => setSenha(e.target.value)} />}</Campo>
           {comTotp && <Campo rotulo="Código do autenticador" ajuda="Use o código do aplicativo ou um código de recuperação.">{(a11y) => <Entrada {...a11y} name="totp_code" autoComplete="one-time-code" value={codigo} disabled={ocupado} onChange={(e) => setCodigo(e.target.value)} />}</Campo>}
-          <Botao tipo="perigo" type="submit" aria-disabled={ocupado || !senha || (comTotp && codigo.trim().length < 6) || undefined}>{ocupado ? 'Excluindo conta…' : 'Excluir minha conta'}</Botao>
         </form>
       )}
-      <Botao ref={cancelar} tipo="secundario" aria-disabled={ocupado || undefined} onClick={() => { if (!emVoo.current) fechar() }}>Cancelar</Botao>
+      <div className="flex flex-wrap justify-end gap-2">
+        <Botao ref={cancelar} tipo="secundario" aria-disabled={ocupado || undefined} onClick={() => { if (!emVoo.current) fechar() }}>Cancelar</Botao>
+        {permitida && (
+          <Botao form={formId} tipo="perigo" type="submit" aria-disabled={ocupado || !senha || (comTotp && codigo.trim().length < 6) || undefined}>{ocupado ? 'Excluindo conta…' : 'Excluir minha conta'}</Botao>
+        )}
+      </div>
     </Dialogo>
   )
 }

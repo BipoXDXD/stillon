@@ -1,4 +1,6 @@
+import { ShieldCheck, ShieldOff } from 'lucide-react'
 import { EstadoDaConsulta } from '@/components/EstadoDaConsulta'
+import { Selo } from '@/components/SeloDeEstado'
 import { Titulo } from '@/components/Titulo'
 import { Botao, BotaoQueSome } from '@/components/ui/botao'
 import { estiloDeCartao } from '@/components/ui/cartao'
@@ -40,7 +42,11 @@ export function PaginaConfiguracoes() {
               <h2 id="t-2fa" className="text-xl">
                 Verificação em duas etapas
               </h2>
-              <p className="text-sm">{eu.totp_enabled ? 'Ativada.' : 'Desativada.'}</p>
+              <div>
+                <Selo tom={eu.totp_enabled ? 'no-ar' : 'sem-dados'} Icone={eu.totp_enabled ? ShieldCheck : ShieldOff}>
+                  {eu.totp_enabled ? 'Ativada.' : 'Desativada.'}
+                </Selo>
+              </div>
               <div className="flex flex-wrap gap-2">
                 <Botao
                   ref={botao2fa}

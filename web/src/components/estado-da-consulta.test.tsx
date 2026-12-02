@@ -43,6 +43,7 @@ it('404 com dados na tela é terminal, e não "dados velhos"', () => {
     </EstadoDaConsulta>,
   )
   expect(screen.getByRole('alert')).toHaveTextContent('Não encontrado.')
+  expect(screen.getByRole('alert').querySelector('svg.lucide-circle-alert')).toHaveAttribute('aria-hidden', 'true')
   expect(screen.queryByText('os dados')).not.toBeInTheDocument()
   expect(screen.queryByRole('status')).not.toBeInTheDocument()
 })

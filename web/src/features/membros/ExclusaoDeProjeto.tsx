@@ -7,11 +7,13 @@ import { useProjeto } from '@/app/projeto'
 import { useAvisar } from '@/components/ui/avisos'
 import { Botao } from '@/components/ui/botao'
 import { Campo, Entrada } from '@/components/ui/campo'
+import { estiloDeCartao } from '@/components/ui/cartao'
 import { Dialogo } from '@/components/ui/dialogo'
 import { chaves } from '@/lib/api/consultas'
 import { ApiError } from '@/lib/api/http'
 import { mensagemDe } from '@/lib/api/mensagens'
 import type { ListaDeProjetos } from '@/lib/api/schemas'
+import { cn } from '@/lib/utils'
 import { ErroNoDialogo, useEnvioUnico } from './comum'
 
 // O papel limita a oferta da ação; a autorização e a confirmação do nome são
@@ -140,7 +142,7 @@ export function ExclusaoDeProjeto() {
   })
 
   return (
-    <section aria-labelledby="secao-excluir-projeto" className="max-w-2xl space-y-4">
+    <section aria-labelledby="secao-excluir-projeto" className={cn(estiloDeCartao, 'max-w-2xl space-y-4')}>
       <h2 id="secao-excluir-projeto" className="font-display text-xl font-semibold">Excluir projeto</h2>
       <p>Exclua {nome} e seus recursos de forma permanente. Todas as pessoas da equipe perdem o acesso.</p>
       <Botao tipo="terciario" onClick={() => mudar(true)}>Excluir projeto</Botao>

@@ -209,6 +209,10 @@
     font-family: var(--font-display);
     font-weight: 600;
   }
+
+  strong {
+    font-weight: 600;
+  }
 }
 
 /* Números sempre em cifras tabulares (spec, Tipografia): colunas de latência e uptime alinham. */

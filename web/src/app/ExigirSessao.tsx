@@ -1,7 +1,11 @@
 import { useRef } from 'react'
 import { Navigate, Outlet, useLocation } from 'react-router'
 import { AvisoDeContexto } from '@/components/AvisoDeContexto'
+import { Marca } from '@/components/Marca'
 import { BotaoQueSome, TITULO_DA_TELA, useReservaDeFoco } from '@/components/ui/botao'
+import { estiloDeCartao } from '@/components/ui/cartao'
+import { Esqueleto } from '@/components/ui/esqueleto'
+import { cn } from '@/lib/utils'
 import { useSessao } from './contexto'
 
 // O splash da verificação do boot e do chunk de uma rota sob demanda. É o
@@ -16,8 +20,15 @@ export function SplashDoPainel() {
       <AvisoDeContexto />
       {/* Sem aria-busy no <main>: ele recebe o foco, e o leitor de tela
           calaria o que está nele. O texto é um status (<output>). */}
-      <main ref={eu} tabIndex={-1} className="grid min-h-screen place-items-center outline-none">
-        <output className="text-suave">Carregando o StillOn…</output>
+      <main ref={eu} tabIndex={-1} className="grid min-h-screen place-items-center px-4 outline-none">
+        <div className="flex w-full max-w-xs flex-col items-center gap-4 text-center">
+          <Marca tamanho="grande" />
+          <div className="w-full space-y-2">
+            <Esqueleto className="h-3 w-full" />
+            <Esqueleto className="mx-auto h-3 w-2/3" />
+          </div>
+          <output className="text-sm text-suave">Carregando o StillOn…</output>
+        </div>
       </main>
     </>
   )
@@ -34,8 +45,11 @@ export function ExigirSessao() {
     return (
       <>
         <AvisoDeContexto />
-        <main className="mx-auto mt-16 max-w-md p-4">
-          <div className="space-y-4 text-center">
+        <main className="mx-auto mt-16 max-w-[27rem] px-4">
+          <div className={cn(estiloDeCartao, 'space-y-4 text-center')}>
+            <div className="flex justify-center">
+              <Marca />
+            </div>
             {/* tabIndex -1: a reserva do foco quando o splash da nova tentativa some
                 e a rede falhou de novo. */}
             <h1 tabIndex={-1} className="text-xl font-semibold outline-none">
@@ -43,7 +57,7 @@ export function ExigirSessao() {
             </h1>
             {/* O alerta é só a mensagem: envolvendo o <h1> focado, o título
                 seria lido duas vezes. */}
-            <p role="alert" className="text-suave">
+            <p role="alert" className="text-sm text-suave">
               Sua sessão pode estar ativa; tente de novo em instantes.
             </p>
             <BotaoQueSome reserva={TITULO_DA_TELA} onClick={() => void sessao.tentarDeNovo()}>

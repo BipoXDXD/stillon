@@ -68,9 +68,14 @@ describe('status page', () => {
     const previa = await screen.findByRole('region', { name: 'Prévia aproximada' })
     expect(within(previa).getByText('Minha')).toHaveClass('font-display')
     const frase = await within(previa).findByText('1 serviço fora do ar.')
-    // A faixa tem a cor do pior estado, como na página pública.
-    expect(frase.parentElement).toHaveClass('bg-fora-100', 'border-l-fora')
-    expect(within(previa).getByText('Fora do ar: API pública.')).toBeInTheDocument()
+    // A faixa tem a cor do pior estado, como na página pública, sem border-l-4.
+    const faixa = frase.parentElement?.parentElement
+    expect(faixa).toHaveClass('bg-fora-100', 'border', 'border-borda')
+    expect(faixa).not.toHaveClass('border-l-4', 'border-l-fora')
+    expect(frase).toHaveClass('text-texto')
+    const detalhe = within(previa).getByText('Fora do ar: API pública.')
+    expect(detalhe).toHaveClass('text-fora-700')
+    expect(previa.closest('form')).toBeNull()
     expect(within(previa).getByText('Fora do ar')).toHaveClass('rounded-full')
     await r.usuario.clear(screen.getByLabelText('Título'))
     await r.usuario.type(screen.getByLabelText('Título'), 'Loja')
@@ -87,7 +92,10 @@ describe('status page', () => {
     await r.cliente.refetchQueries()
     const previa = await screen.findByRole('region', { name: 'Prévia aproximada' })
     const frase = await within(previa).findByText('Sem dados recentes de 1 serviço.')
-    expect(frase.parentElement).toHaveClass('bg-sem-dados-100', 'border-l-sem-dados')
+    const faixa = frase.parentElement?.parentElement
+    expect(faixa).toHaveClass('bg-sem-dados-100', 'border', 'border-borda')
+    expect(faixa).not.toHaveClass('border-l-4', 'border-l-sem-dados')
+    expect(within(previa).getByText('Sem dados: API pública.')).toHaveClass('text-sem-dados-700')
   })
 
   // O alvo que não está no resumo (apagado entre as duas leituras) também

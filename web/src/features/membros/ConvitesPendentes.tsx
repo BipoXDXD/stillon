@@ -64,11 +64,11 @@ export function ConvitesPendentes({ convites, agora }: { convites: Convite[]; ag
 
   if (convites.length === 0) return null
   return (
-    <div className="space-y-3">
+    <div className="space-y-3 border-t border-borda pt-4">
       <h3 className="font-semibold">Convites pendentes</h3>
-      <ul aria-label="Convites pendentes" className="divide-y divide-borda rounded-padrao border border-borda">
+      <ul aria-label="Convites pendentes" className="divide-y divide-borda">
         {convites.map((c) => (
-          <li key={c.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 p-3">
+          <li key={c.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-3 first:pt-0 last:pb-0">
             <span className="min-w-0 flex-1 break-all font-semibold">{c.email}</span>
             <span className="text-sm">{rotuloDoPapel(c.role)}</span>
             <span className="text-sm text-suave">

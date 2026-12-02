@@ -212,7 +212,7 @@ export function FormularioAlvo({
       <details
         open={avancadoAberto}
         onToggle={(ev) => setAvancadoAberto(ev.currentTarget.open)}
-        className="rounded-padrao border border-borda p-4"
+        className="border-t border-borda pt-4"
       >
         {/* min-h-12, e não 11: com a seção aberta, o conteúdo encosta no
             summary, e o hit-test do Chromium arredonda o ponto da borda de
@@ -301,7 +301,7 @@ export function FormularioAlvo({
             {modoHeaders === 'substituir' && (
               <div className="space-y-2">
                 {headers.fields.map((h, i) => (
-                  <div key={h.id} className="grid grid-cols-1 items-end gap-3 rounded-padrao border border-borda p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+                  <div key={h.id} className="grid grid-cols-1 items-end gap-3 rounded-padrao bg-painel p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
                     <Campo rotulo={`Nome do header ${i + 1}`} erro={e.headers?.[i]?.nome?.message}>
                       {(a) => <Entrada {...a} {...f.register(`headers.${i}.nome`)} />}
                     </Campo>

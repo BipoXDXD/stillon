@@ -69,7 +69,7 @@ export function ControleSegmentado<V extends string>({ rotulo, opcoes, valor, ao
             // o trilho dá 1,2:1, e o escuro não tem sombra. Os demais a reservam
             // transparente, para escolher não mexer na largura.
             className={cn(
-              'min-h-11 min-w-11 rounded-padrao border border-transparent px-3 text-sm text-suave hover:text-texto',
+              'min-h-11 min-w-11 rounded-padrao border border-transparent px-3 text-sm text-suave transition-colors duration-150 hover:text-texto',
               ativo && 'border-borda-controle bg-superficie font-semibold text-texto sombra-nivel-1',
             )}
           >

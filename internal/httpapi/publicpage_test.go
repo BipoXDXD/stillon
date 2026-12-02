@@ -69,7 +69,7 @@ func TestPublicPageFitsInTenKilobytes(t *testing.T) {
 	if n := len(pior); n >= 16*1024 {
 		t.Errorf("pior caso sem compressão: %d bytes, queria menos de 16 KB", n)
 	}
-	if c, quer := strings.Count(pior, "<li"), 5*statuspage.Days+5+statuspage.MaxIncidents+itensDaLegenda; c != quer {
+	if c, quer := strings.Count(pior, "<li>")+strings.Count(pior, "<li "), 5*statuspage.Days+5+statuspage.MaxIncidents+itensDaLegenda; c != quer {
 		t.Errorf("%d <li>, queria %d (dias, serviços, incidentes e legenda)", c, quer)
 	}
 	cheia := renderizar(t, paginaDeTeste(statuspage.MaxItems, espalhado))
@@ -166,14 +166,30 @@ func TestBandPhraseFollowsTheSharedCases(t *testing.T) {
 	}
 }
 
-// A página carrega as fontes de /fonts/, no próprio host. A CSP abre font-src
-// 'self' e nada além: a string inteira é conferida, para uma diretiva a mais
-// (script, imagem, outro host) também quebrar o teste.
+// A página carrega as fontes de /fonts/ e o favicon de /favicon-stillon.svg,
+// no próprio host. A CSP abre font-src 'self' e img-src 'self' e nada além:
+// a string inteira é conferida, para uma diretiva a mais (script, outro host)
+// também quebrar o teste.
 func TestPublicPagePolicyOpensOnlyTheOwnFonts(t *testing.T) {
-	const quer = "default-src 'none'; style-src 'nonce-abc'; font-src 'self'; " +
+	const quer = "default-src 'none'; style-src 'nonce-abc'; font-src 'self'; img-src 'self'; " +
 		"frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 	if got := politicaDaPagina("abc"); got != quer {
 		t.Errorf("CSP da página pública:\n got %q\nwant %q", got, quer)
+	}
+}
+
+// Cohere Clean na página pública: sem border-left e com o favicon StillOn.
+func TestPublicPageTemplateFollowsCohereClean(t *testing.T) {
+	fonte, err := templatesFS.ReadFile("templates/status.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := string(fonte)
+	if strings.Contains(html, "border-left") {
+		t.Error("status.html ainda contém border-left; a faixa usa borda uniforme de 1 px")
+	}
+	if !strings.Contains(html, "href=/favicon-stillon.svg") {
+		t.Error("status.html não referencia href=/favicon-stillon.svg")
 	}
 }
 
@@ -232,7 +248,8 @@ func TestTemplateRendersBandLegendAndDayClasses(t *testing.T) {
 	it.Days[0].Uptime, it.Days[1].Uptime, it.Days[2].Uptime = nil, ptr(0.995), ptr(0.5)
 	html := renderizar(t, statuspage.View{Title: "Empresa", Items: []statuspage.PublicItem{it}})
 	contem(t, html,
-		`<div class="b degraded"><strong>Instabilidade em 1 serviço.</strong><p>Lento: API.</div>`,
+		`<div class="b degraded">`,
+		`<strong>Instabilidade em 1 serviço.</strong><p>Lento: API.</div></div>`,
 		`<span class=degraded>Lento</span>`,
 		"<ul class=l>", "No ar (99,9% ou mais)", "Instável (99% a 99,9%)", "Fora do ar (menos de 99%)", "Sem dados</ul>",
 		"Cada barra é um dia, de 90 dias atrás até hoje.",
@@ -250,7 +267,8 @@ func TestTemplateRendersBandLegendAndDayClasses(t *testing.T) {
 func TestPublicPageWithoutItems(t *testing.T) {
 	html := renderizar(t, statuspage.View{Title: "Empresa"})
 	contem(t, html,
-		`<div class="b unknown"><strong>Nenhum serviço nesta página.</strong></div>`,
+		`<div class="b unknown">`,
+		`<strong>Nenhum serviço nesta página.</strong></div></div>`,
 		"Nenhum incidente nos últimos 90 dias.",
 	)
 	for _, nao := range []string{"<ul class=s>", "<ul class=l>", "Cada barra é um dia"} {
@@ -269,7 +287,8 @@ func TestComponentWithoutDataIn90Days(t *testing.T) {
 		`<ol class="n" aria-hidden=true>`+strings.Repeat("<li>", statuspage.Days)+`</ol>`,
 		"Sem dados nos últimos 90 dias",
 		`<span class=unknown>Sem dados</span>`,
-		`<div class="b unknown"><strong>Sem dados recentes de 1 serviço.</strong><p>Sem dados: Novo.</div>`,
+		`<div class="b unknown">`,
+		`<strong>Sem dados recentes de 1 serviço.</strong><p>Sem dados: Novo.</div></div>`,
 	)
 }
 

@@ -1,5 +1,7 @@
+import { ShieldAlert } from 'lucide-react'
 import { Link } from 'react-router'
 import { Titulo } from '@/components/Titulo'
+import { EstadoVazio } from '@/components/ui/estado-vazio'
 import { rotuloDoPapel } from '@/features/membros/rotulos'
 import { usePrefixoDoProjeto, useProjeto } from './projeto'
 
@@ -11,15 +13,18 @@ export function SemPermissao() {
   const prefixo = usePrefixoDoProjeto()
   const { nome, papel } = useProjeto()
   return (
-    <div className="space-y-4">
-      <Titulo aba="Sem permissão">Sem permissão</Titulo>
-      <p>
-        Seu papel em {nome} é {rotuloDoPapel(papel)}, que não cadastra nem edita monitores.
-      </p>
-      <p className="text-suave">Para mudar o papel, fale com um Administrador do projeto.</p>
-      <Link to={`${prefixo}/`} className="alvo-de-toque text-realce underline">
-        Voltar ao painel
-      </Link>
-    </div>
+    <EstadoVazio
+      icone={<ShieldAlert className="size-6" />}
+      titulo={<Titulo aba="Sem permissão">Sem permissão</Titulo>}
+      descricao={`Seu papel em ${nome} é ${rotuloDoPapel(papel)}, que não cadastra nem edita monitores.`}
+      acao={
+        <div className="space-y-4">
+          <p className="text-sm text-suave">Para mudar o papel, fale com um Administrador do projeto.</p>
+          <Link to={`${prefixo}/`} className="alvo-de-toque font-semibold text-primaria underline underline-offset-4">
+            Voltar ao painel
+          </Link>
+        </div>
+      }
+    />
   )
 }

@@ -1,4 +1,4 @@
-import { CircleAlert, X } from 'lucide-react'
+import { Check, CircleAlert, X } from 'lucide-react'
 import { Toast } from 'radix-ui'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useSessao } from '@/app/contexto'
@@ -69,16 +69,22 @@ export function ProvedorDeAvisos({ children }: { children: ReactNode }) {
               setAvisos((l) => l.filter((x) => x.id !== a.id))
             }}
             className={`rounded-padrao border bg-superficie-elevada text-sm sombra-nivel-2 ${
-              a.tipo === 'erro' ? 'flex items-start gap-2 border-perigo py-1 pr-1 pl-3' : 'border-borda p-3'
+              a.tipo === 'erro'
+                ? 'flex items-start gap-2 border-perigo py-1 pr-1 pl-3'
+                : 'flex items-center gap-2 border-borda p-3'
             }`}
           >
-            {a.tipo === 'erro' && <CircleAlert aria-hidden="true" className="mt-2 size-4 shrink-0 text-perigo" />}
-            <Toast.Title className={a.tipo === 'erro' ? 'min-w-0 flex-1 py-2' : undefined}>{a.texto}</Toast.Title>
+            {a.tipo === 'erro' ? (
+              <CircleAlert aria-hidden="true" className="mt-2 size-4 shrink-0 text-perigo" />
+            ) : (
+              <Check aria-hidden="true" className="size-4 shrink-0 text-primaria" />
+            )}
+            <Toast.Title className={a.tipo === 'erro' ? 'min-w-0 flex-1 py-2' : 'min-w-0 flex-1'}>{a.texto}</Toast.Title>
             {a.tipo === 'erro' && (
               <Toast.Close
                 data-dispensar=""
                 aria-label="Dispensar aviso"
-                className="inline-flex size-11 shrink-0 items-center justify-center rounded-padrao text-suave hover:bg-painel"
+                className="inline-flex size-11 shrink-0 items-center justify-center rounded-padrao text-suave transition-colors duration-150 hover:bg-painel hover:text-texto"
               >
                 <X aria-hidden="true" className="size-4" />
               </Toast.Close>

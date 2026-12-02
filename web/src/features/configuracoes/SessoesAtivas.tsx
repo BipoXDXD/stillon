@@ -61,11 +61,11 @@ export function SessoesAtivas() {
       <ErroDoFormulario>{erro}</ErroDoFormulario>
       <EstadoDaConsulta consulta={consulta}>
         {(d) => (
-          <ul className="space-y-2">
+          <ul className="divide-y divide-borda">
             {d.items.map((s) => (
               <li
                 key={s.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-padrao border border-borda p-4"
+                className="flex flex-wrap items-center justify-between gap-3 py-4 first:pt-0 last:pb-0"
               >
                 <div className="text-sm">
                   <p className="font-semibold">

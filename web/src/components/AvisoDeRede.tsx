@@ -22,7 +22,7 @@ export function AvisoDeRede() {
       <div className="mx-auto flex max-w-6xl items-start gap-3">
         <WifiOff aria-hidden="true" className="mt-1 size-4 shrink-0 text-suave" />
         <p>
-          <strong>{PROBLEMA}</strong> {CONSEQUENCIA} O painel volta a atualizar sozinho quando a conexão voltar.
+          <strong className="font-semibold">{PROBLEMA}</strong> {CONSEQUENCIA} O painel volta a atualizar sozinho quando a conexão voltar.
         </p>
       </div>
     </div>

@@ -52,6 +52,10 @@ const REGRAS: Regra[] = [
   { nome: 'peso fora de 400 e 600', padrao: /(?<![\w-])font-(?:thin|extralight|light|medium|bold|extrabold|black)(?![\w-])/g },
   { nome: 'sombra do Tailwind', padrao: /(?<![\w-])shadow(?:-\w+)?(?![\w-])/g },
   {
+    nome: 'borda lateral de acento em cartão/aviso',
+    padrao: /(?<![\w-])border-[lr]-[248](?![\w-])/g,
+  },
+  {
     nome: 'cor fora dos tokens',
     padrao: new RegExp(String.raw`(?<![\w-])(?:bg|text|border|ring|outline|fill|stroke|accent)-(?:${CORES_DO_TAILWIND})(?:-\d+)?(?![\w-])`, 'g'),
   },
@@ -67,7 +71,7 @@ function violacoes(codigo: string): string[] {
 }
 
 describe('o detector do sistema', () => {
-  it.each(['p-5', 'space-y-1.5', 'py-0.5', 'text-[0.65rem]', 'px-[13px]', 'rounded-md', 'focus:rounded', 'font-bold', 'font-medium', 'shadow-lg', 'shadow', 'bg-black/60', 'text-6xl', 'bg-red-500', 'text-gray-500', 'border-blue-200', 'ring-indigo-400', 'bg-red-500/50'])(
+  it.each(['p-5', 'space-y-1.5', 'py-0.5', 'text-[0.65rem]', 'px-[13px]', 'rounded-md', 'focus:rounded', 'font-bold', 'font-medium', 'shadow-lg', 'shadow', 'border-l-4', 'border-r-2', 'bg-black/60', 'text-6xl', 'bg-red-500', 'text-gray-500', 'border-blue-200', 'ring-indigo-400', 'bg-red-500/50'])(
     'reprova %s',
     (classe) => {
       expect(violacoes(`className="${classe}"`)).not.toEqual([])

@@ -121,14 +121,16 @@ export function SecaoDiscord() {
         }}
       </EstadoDaConsulta>
       {erro && <p role="alert" className="text-sm text-perigo">{erro}</p>}
-      <p className="border-t border-borda pt-4 text-sm text-suave">
-        Os avisos de incidentes são configurados separadamente.{' '}
-        {projeto ? (
-          <Link to={`/projects/${encodeURIComponent(projeto.id)}/channels`} className="text-primaria underline underline-offset-4">Configurar alertas em Canais</Link>
-        ) : (
-          <Link to="/" className="text-primaria underline underline-offset-4">Escolher ou criar projeto</Link>
-        )}
-      </p>
+      <div className="space-y-2 border-t border-borda pt-4 text-sm text-suave">
+        <p>Os avisos de incidentes são configurados separadamente.</p>
+        <p>
+          {projeto ? (
+            <Link to={`/projects/${encodeURIComponent(projeto.id)}/channels`} className="alvo-de-toque inline-block text-primaria underline underline-offset-4">Configurar alertas em Canais</Link>
+          ) : (
+            <Link to="/" className="alvo-de-toque inline-block text-primaria underline underline-offset-4">Escolher ou criar projeto</Link>
+          )}
+        </p>
+      </div>
       <Confirmar aberto={confirmando} aoMudar={setConfirmando} titulo="Desvincular Discord?"
         descricao="O cargo será removido do servidor. Aguarde a remoção terminar antes de vincular novamente, mesmo que seja a mesma conta."
         acao="Desvincular" ocupado={enviando} reserva={titulo}

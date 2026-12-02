@@ -1,3 +1,4 @@
+import { Esqueleto } from '@/components/ui/esqueleto'
 import type { ValorDoIndicador } from './estado-do-alvo'
 
 export type LinhaDoIndicador = { rotulo: string; valor: ValorDoIndicador }
@@ -41,7 +42,7 @@ function ConteudoDoIndicador({ valor }: { valor: ValorDoIndicador }) {
       )
     case 'carregando':
       // O leitor de tela ouve um "carregando" só, o do grupo.
-      return <div aria-hidden="true" className="h-9 w-20 animate-pulse rounded-padrao bg-painel motion-reduce:animate-none" />
+      return <Esqueleto className="h-9 w-20" />
     case 'indisponivel':
       return <span className={TEXTO_NO_LUGAR_DO_NUMERO}>Indisponível</span>
     case 'sem-dados':

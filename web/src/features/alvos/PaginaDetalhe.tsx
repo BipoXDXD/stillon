@@ -61,7 +61,7 @@ function Tabela({ serie }: { serie: Serie }) {
         </thead>
         <tbody className="divide-y divide-borda">
           {linhas.map((h) => (
-            <tr key={h.bucket}>
+            <tr key={h.bucket} className="transition-colors duration-150 hover:bg-painel">
               <td className="py-2">{dataHora(h.bucket)}</td>
               <td className="py-2 text-right">{h.total}</td>
               <td className="py-2 text-right">{h.total ? porcento(h.ok / h.total) : '—'}</td>
@@ -87,7 +87,7 @@ function Tabela({ serie }: { serie: Serie }) {
       </thead>
       <tbody className="divide-y divide-borda">
         {linhas.map((c) => (
-          <tr key={c.checked_at}>
+          <tr key={c.checked_at} className="transition-colors duration-150 hover:bg-painel">
             <td className="py-2">{dataHora(c.checked_at)}</td>
             <td className="py-2">
               <SeloDeEstado estado={c.status} />
@@ -296,7 +296,9 @@ function DetalheDoAlvo({ id }: { id: string }) {
                     <>
                       <GraficoDeLatencia serie={s} descritoPor={idDoResumo} />
                       <details>
-                        <summary className="alvo-de-toque cursor-pointer text-sm">Ver dados em tabela (até os 200 mais recentes)</summary>
+                        <summary className="alvo-de-toque cursor-pointer text-sm font-semibold text-primaria">
+                          Ver dados em tabela (até os 200 mais recentes)
+                        </summary>
                         <Tabela serie={s} />
                       </details>
                     </>

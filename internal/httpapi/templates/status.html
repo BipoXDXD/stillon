@@ -1,28 +1,36 @@
-<!doctype html><html lang=pt-BR><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>{{.Title}}</title><style nonce="{{.Nonce}}">
+<!doctype html><html lang=pt-BR><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>{{.Title}}</title><link rel=icon type=image/svg+xml href=/favicon-stillon.svg><style nonce="{{.Nonce}}">
 @font-face{font-family:Fraunces;src:url(/fonts/fraunces-latin.woff2)format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:'Source Sans 3';src:url(/fonts/source-sans-3-latin.woff2)format("woff2");font-weight:200 900;font-display:swap}
-:root{color-scheme:light dark;--fundo:oklch(.975 .004 135);--superficie:oklch(1 0 0);--texto:oklch(.2 .012 145);--suave:oklch(.44 .012 145);--apagado:oklch(.52 .01 145);--borda:oklch(.895 .008 135);--borda-controle:oklch(.61 .012 145);--estado-no-ar:oklch(.46 .105 152);--estado-no-ar-100:oklch(.96 .026 152);--estado-degradado:oklch(.51 .12 70);--estado-degradado-100:oklch(.965 .03 85);--estado-fora:oklch(.5 .17 30);--estado-fora-100:oklch(.96 .025 30);--estado-sem-dados:var(--suave);--estado-sem-dados-100:oklch(.945 .006 135)}
-@media(prefers-color-scheme:dark){:root{--fundo:oklch(.175 .007 150);--superficie:oklch(.225 .008 150);--texto:oklch(.935 .006 135);--suave:oklch(.75 .01 140);--apagado:oklch(.65 .01 140);--borda:oklch(.31 .009 150);--borda-controle:oklch(.55 .01 145);--estado-no-ar:oklch(.78 .125 152);--estado-no-ar-100:oklch(.28 .045 152);--estado-degradado:oklch(.82 .13 80);--estado-degradado-100:oklch(.3 .05 80);--estado-fora:oklch(.72 .17 30);--estado-fora-100:oklch(.29 .06 30);--estado-sem-dados-100:oklch(.28 .008 145)}}
+:root{color-scheme:light dark;--fundo:oklch(.975 .004 135);--superficie:oklch(1 0 0);--texto:oklch(.2 .012 145);--suave:oklch(.44 .012 145);--apagado:oklch(.52 .01 145);--borda:oklch(.895 .008 135);--borda-controle:oklch(.61 .012 145);--primaria:oklch(.39 .065 156);--primaria-texto:oklch(.99 .004 145);--primaria-100:oklch(.955 .02 156);--estado-no-ar:oklch(.46 .105 152);--estado-no-ar-100:oklch(.96 .026 152);--estado-no-ar-700:oklch(.36 .085 152);--estado-degradado:oklch(.51 .12 70);--estado-degradado-100:oklch(.965 .03 85);--estado-degradado-700:oklch(.38 .08 85);--estado-fora:oklch(.5 .17 30);--estado-fora-100:oklch(.96 .025 30);--estado-fora-700:oklch(.38 .13 30);--estado-sem-dados:var(--suave);--estado-sem-dados-100:oklch(.945 .006 135);--estado-sem-dados-700:oklch(.36 .012 135)}
+@media(prefers-color-scheme:dark){:root{--fundo:oklch(.175 .007 150);--superficie:oklch(.225 .008 150);--texto:oklch(.935 .006 135);--suave:oklch(.75 .01 140);--apagado:oklch(.65 .01 140);--borda:oklch(.31 .009 150);--borda-controle:oklch(.55 .01 145);--primaria:oklch(.76 .095 156);--primaria-texto:oklch(.18 .025 156);--primaria-100:oklch(.28 .036 156);--estado-no-ar:oklch(.78 .125 152);--estado-no-ar-100:oklch(.28 .045 152);--estado-no-ar-700:oklch(.86 .075 152);--estado-degradado:oklch(.82 .13 80);--estado-degradado-100:oklch(.3 .05 80);--estado-degradado-700:oklch(.86 .08 80);--estado-fora:oklch(.72 .17 30);--estado-fora-100:oklch(.29 .06 30);--estado-fora-700:oklch(.85 .08 30);--estado-sem-dados-100:oklch(.28 .008 145);--estado-sem-dados-700:oklch(.85 .01 145)}}
 body{margin:0 auto;max-width:46rem;padding:32px 16px 48px;font:16px/1.5 'Source Sans 3',ui-sans-serif,system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--texto);background:var(--fundo)}
+::selection{background:var(--primaria-100);color:var(--texto)}
 h1,h2,.b strong{font-family:Fraunces,ui-serif,Georgia,serif;font-weight:600}
 h1{margin:0;font-size:28px;line-height:1.25;overflow-wrap:anywhere}
 @media(min-width:40rem){h1{font-size:36px}}
 h2{margin:48px 0 12px;font-size:20px}
-.b{margin:24px 0 32px;padding:16px;border-left:4px solid;border-radius:8px}
-.b strong{display:block;font-size:20px;line-height:1.4}
+.b{margin:24px 0 32px;padding:16px;border:1px solid var(--borda);border-radius:8px;display:flex;align-items:flex-start;gap:12px}
+.b>div{min-width:0;flex:1}
+.bi{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:9999px;background:var(--superficie);flex-shrink:0}
+.b strong{display:block;font-size:20px;line-height:1.4;color:var(--texto)}
 .b p{margin:4px 0 0;overflow-wrap:anywhere}
 .b.up{background:var(--estado-no-ar-100)}
 .b.degraded{background:var(--estado-degradado-100)}
 .b.down{background:var(--estado-fora-100)}
 .b.unknown{background:var(--estado-sem-dados-100)}
+.b.up p{color:var(--estado-no-ar-700)}
+.b.degraded p{color:var(--estado-degradado-700)}
+.b.down p{color:var(--estado-fora-700)}
+.b.unknown p{color:var(--estado-sem-dados-700)}
 .up{color:var(--estado-no-ar)}
 .degraded{color:var(--estado-degradado)}
 .down{color:var(--estado-fora)}
 .unknown{color:var(--estado-sem-dados)}
 ul{margin:0;padding:0;list-style:none}
-.s>li{margin:12px 0;padding:16px;border:1px solid var(--borda);border-radius:8px;background:var(--superficie)}
+.s>li{margin:12px 0;padding:16px;border:1px solid var(--borda);border-radius:8px;background:var(--superficie);box-shadow:0 1px 3px oklch(.2 .012 145/.06),0 1px 2px oklch(.2 .012 145/.12)}
+@media(prefers-color-scheme:dark){.s>li{box-shadow:none}}
 .h{display:flex;justify-content:space-between;gap:16px}
-.h strong{min-width:0;overflow-wrap:anywhere}
+.h strong{min-width:0;overflow-wrap:anywhere;font-weight:600}
 .h span{font-size:14px;font-weight:600;white-space:nowrap}
 ol{display:flex;align-items:flex-end;gap:1px;height:32px;margin:12px 0 8px;padding:0;list-style:none}
 ol li{flex:1;box-sizing:border-box;height:100%;border-radius:1px;background:var(--estado-no-ar)}
@@ -41,5 +49,7 @@ li.n{height:12%;background:var(--borda-controle)}
 .m,.l{font-size:14px;color:var(--suave)}
 .m{margin:0}
 .i li{margin:8px 0;overflow-wrap:anywhere}
-footer{margin-top:48px;font-size:13px;color:var(--apagado)}
-</style><main><h1>{{.Title}}</h1><div class="b {{.Band.State}}"><strong>{{.Band.Text}}</strong>{{with .Band.Detail}}<p>{{.}}{{end}}</div>{{if .Items}}<ul class=s>{{range .Items}}<li><div class=h><strong>{{.Name}}</strong><span class={{.State}}>{{.Label}}</span></div><ol{{with .Bar}} class="{{.}}"{{end}} aria-hidden=true>{{range .Days}}<li{{with .}} class="{{.}}"{{end}}>{{end}}</ol><p class=m>{{.Uptime}}{{with .Latency}} · {{.}}{{end}}{{end}}</ul><ul class=l><li><ol aria-hidden=true><li></ol>No ar (99,9% ou mais)<li><ol class=d aria-hidden=true><li></ol>Instável (99% a 99,9%)<li><ol class=f aria-hidden=true><li></ol>Fora do ar (menos de 99%)<li><ol class=n aria-hidden=true><li></ol>Sem dados</ul><p class=m>Cada barra é um dia, de 90 dias atrás até hoje.{{end}}<h2>Incidentes resolvidos (90 dias)</h2>{{if .Incidents}}<ul class=i>{{range .Incidents}}<li>{{.}}{{end}}</ul>{{else}}<p class=m>Nenhum incidente nos últimos 90 dias.{{end}}</main><footer>Atualizado em {{.Generated}} (UTC) · Monitorado pelo StillOn</footer></html>
+footer{margin-top:48px;font-size:13px;color:var(--apagado);display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.fb{display:inline-flex;align-items:center;gap:6px}
+.fi{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:9999px;background:var(--primaria);flex-shrink:0}
+</style><main><h1>{{.Title}}</h1><div class="b {{.Band.State}}"><span class="bi {{.Band.State}}" aria-hidden=true><svg width=16 height=16 viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2.5 stroke-linecap=round stroke-linejoin=round>{{if eq .Band.State "up"}}<circle cx=12 cy=12 r=10></circle>{{else if eq .Band.State "degraded"}}<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path>{{else if eq .Band.State "down"}}<path d="M18 6 6 18M6 6l12 12"></path>{{else}}<circle cx=12 cy=12 r=10 stroke-dasharray="4 4"></circle>{{end}}</svg></span><div><strong>{{.Band.Text}}</strong>{{with .Band.Detail}}<p>{{.}}{{end}}</div></div>{{if .Items}}<ul class=s>{{range .Items}}<li><div class=h><strong>{{.Name}}</strong><span class={{.State}}>{{.Label}}</span></div><ol{{with .Bar}} class="{{.}}"{{end}} aria-hidden=true>{{range .Days}}<li{{with .}} class="{{.}}"{{end}}>{{end}}</ol><p class=m>{{.Uptime}}{{with .Latency}} · {{.}}{{end}}{{end}}</ul><ul class=l><li><ol aria-hidden=true><li></ol>No ar (99,9% ou mais)<li><ol class=d aria-hidden=true><li></ol>Instável (99% a 99,9%)<li><ol class=f aria-hidden=true><li></ol>Fora do ar (menos de 99%)<li><ol class=n aria-hidden=true><li></ol>Sem dados</ul><p class=m>Cada barra é um dia, de 90 dias atrás até hoje.{{end}}<h2>Incidentes resolvidos (90 dias)</h2>{{if .Incidents}}<ul class=i>{{range .Incidents}}<li>{{.}}{{end}}</ul>{{else}}<p class=m>Nenhum incidente nos últimos 90 dias.{{end}}</main><footer>Atualizado em {{.Generated}} (UTC) · <span class=fb><span class=fi aria-hidden=true><svg width=12 height=12 viewBox="0 0 24 24" fill=none stroke="var(--primaria-texto)" stroke-width=2.4 stroke-linecap=round stroke-linejoin=round><path d="M22 12h-4l-3 9L9 3l-3 9H2"></path></svg></span>Monitorado pelo StillOn</span></footer></html>

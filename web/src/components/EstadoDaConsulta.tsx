@@ -1,10 +1,12 @@
 import type { UseQueryResult } from '@tanstack/react-query'
+import { CircleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useSemRede } from '@/lib/api/consultas'
 import { naoEncontrado } from '@/lib/api/http'
 import { mensagemDe } from '@/lib/api/mensagens'
 import { dataHora } from '@/lib/format'
 import { BotaoQueSome, TITULO_DA_TELA } from './ui/botao'
+import { Esqueleto as EsqueletoBase } from './ui/esqueleto'
 
 // O esqueleto da spec §4: blocos no lugar do conteúdo, nunca um spinner
 // solto. A animação para com prefers-reduced-motion (motion-reduce, e a regra
@@ -14,11 +16,7 @@ export function Esqueleto({ linhas = 3 }: { linhas?: number }) {
     <div aria-busy="true" className="space-y-3">
       <span className="sr-only">Carregando…</span>
       {Array.from({ length: linhas }, (_, i) => (
-        <div
-          key={i}
-          aria-hidden="true"
-          className="h-16 animate-pulse rounded-padrao bg-painel motion-reduce:animate-none"
-        />
+        <EsqueletoBase key={i} className="h-16" />
       ))}
     </div>
   )
@@ -49,7 +47,9 @@ export function EstadoDaConsulta<T>({
   const semRede = useSemRede()
   if (consulta.isPending) {
     // Sem rede, a consulta fica pausada e o esqueleto não terminaria.
-    if (semRede) return <p className="rounded-padrao border border-borda p-4 text-sm">Esta tela carrega quando a conexão voltar.</p>
+    if (semRede) {
+      return <p className="rounded-padrao border border-borda bg-superficie p-4 text-sm text-suave sombra-nivel-1">Esta tela carrega quando a conexão voltar.</p>
+    }
     return esqueleto ?? <Esqueleto />
   }
   const tentar = !refeitaNoAviso && (
@@ -61,8 +61,11 @@ export function EstadoDaConsulta<T>({
   // "dados velhos" diria que ele ainda existe.
   if (consulta.data === undefined || naoEncontrado(consulta.error)) {
     return (
-      <div role="alert" className="space-y-2 rounded-padrao border border-perigo p-4">
-        <p>{(!naoEncontrado(consulta.error) && mensagemDoErro) || mensagemDe(consulta.error)}</p>
+      <div role="alert" className="space-y-3 rounded-padrao border border-perigo bg-fora-100 p-4 text-sm text-fora-700">
+        <div className="flex items-start gap-2">
+          <CircleAlert aria-hidden="true" className="mt-1 size-4 shrink-0 text-perigo" />
+          <p className="min-w-0 flex-1">{(!naoEncontrado(consulta.error) && mensagemDoErro) || mensagemDe(consulta.error)}</p>
+        </div>
         {tentar}
       </div>
     )
@@ -72,7 +75,7 @@ export function EstadoDaConsulta<T>({
       {consulta.error && (
         // <output>: a região de status (role implícito), anunciada sem o foco
         // sair do lugar. Só conteúdo de frase dentro dela, daí o <span>.
-        <output className="flex flex-wrap items-center gap-3 rounded-padrao border border-borda p-3 text-sm">
+        <output className="flex flex-wrap items-center gap-3 rounded-padrao border border-borda bg-superficie p-3 text-sm sombra-nivel-1">
           <span>
             Não foi possível atualizar agora ({mensagemDe(consulta.error)}). Mostrando os dados de{' '}
             {dataHora(new Date(consulta.dataUpdatedAt).toISOString())}.

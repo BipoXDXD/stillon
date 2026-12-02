@@ -34,10 +34,11 @@ export function MolduraLegal({ titulo, children }: { titulo: string; children: R
     <MolduraPublica
       larga
       rodape={
-        <>
-          <LinkTerciario para="/signup">Criar conta</LinkTerciario> ·{' '}
+        <span className="flex flex-wrap items-center justify-center gap-4">
+          <LinkTerciario para="/signup">Criar conta</LinkTerciario>
+          <span aria-hidden="true">{' · '}</span>
           <LinkTerciario para="/login">Entrar</LinkTerciario>
-        </>
+        </span>
       }
     >
       <div className="space-y-2">

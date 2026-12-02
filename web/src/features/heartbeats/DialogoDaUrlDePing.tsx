@@ -98,7 +98,7 @@ function ExemplosDeUso({ url }: { url: string }) {
   const [aba, setAba] = useState<Aba>('curl')
   return (
     <div className="space-y-3">
-      <h3 className="text-sm font-semibold">Exemplos de uso</h3>
+      <h3 className="font-sans text-sm font-semibold">Exemplos de uso</h3>
       <fieldset className="flex min-w-0 flex-wrap gap-2">
         <legend className="sr-only">Escolha onde chamar a URL</legend>
         {ABAS.map((a) => (
@@ -108,7 +108,10 @@ function ExemplosDeUso({ url }: { url: string }) {
             tamanho="pequeno"
             aria-pressed={a === aba}
             onClick={() => setAba(a)}
-            className={cn(a === aba && 'border-primaria bg-primaria-100 text-primaria hover:bg-primaria-100')}
+            className={cn(
+              'transition-colors duration-150',
+              a === aba && 'border-primaria bg-primaria-100 text-primaria hover:bg-primaria-100',
+            )}
           >
             {a === aba && <Check aria-hidden="true" className="size-3.5" strokeWidth={2.5} />}
             {a}

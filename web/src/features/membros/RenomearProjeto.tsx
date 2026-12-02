@@ -4,6 +4,7 @@ import { useApiDoProjeto, useProjeto } from '@/app/projeto'
 import { useAvisar } from '@/components/ui/avisos'
 import { Botao } from '@/components/ui/botao'
 import { Campo, Entrada, ErroDoFormulario } from '@/components/ui/campo'
+import { estiloDeCartao } from '@/components/ui/cartao'
 import { MAX_NOME, mensagemDoNome } from '@/features/projetos/esquema'
 import { chaves } from '@/lib/api/consultas'
 import { errosDosCampos } from '@/lib/api/erros-de-campo'
@@ -11,6 +12,7 @@ import { mensagemDe } from '@/lib/api/mensagens'
 import type { ListaDeProjetos } from '@/lib/api/schemas'
 import { pontosDeCodigo } from '@/lib/format'
 import { usePode } from '@/lib/permissoes'
+import { cn } from '@/lib/utils'
 import { useEnvioUnico } from './comum'
 
 const LONGO = `Use até ${MAX_NOME} caracteres.`
@@ -40,7 +42,7 @@ export function RenomearProjeto() {
   }
 
   return (
-    <section aria-labelledby="secao-projeto" className="space-y-4">
+    <section aria-labelledby="secao-projeto" className={cn(estiloDeCartao, 'max-w-2xl space-y-4')}>
       <h2 id="secao-projeto" className="font-display text-xl font-semibold">
         Projeto
       </h2>

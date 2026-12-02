@@ -49,8 +49,8 @@ describe('canais: lista vazia', () => {
     const r = await renderizarPainel('/channels')
     await r.cliente.refetchQueries()
     const frase = await screen.findByText(/Nenhum canal/)
-    const bloco = frase.parentElement
-    if (bloco === null) throw new Error('a frase está solta')
+    const bloco = frase.closest('[data-slot="estado-vazio"]')
+    if (!(bloco instanceof HTMLElement)) throw new Error('a frase está solta')
     expect(screen.getAllByRole('button', { name: 'Novo canal' })).toHaveLength(1)
     expect(within(bloco).getByRole('button', { name: 'Novo canal' })).toHaveClass('bg-primaria')
     expect(bloco.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
