@@ -174,9 +174,9 @@ function Abas({ rota, contador }: { rota: (para: `/${string}`) => string; contad
                   aba.contador && contador ? `${aba.texto}, ${contador} ${contador === '1' ? 'aberto' : 'abertos'}` : undefined
                 }
                 className={cn(
-                  'flex min-h-11 flex-col items-center justify-center gap-1 rounded-padrao px-2 text-xs text-suave hover:text-texto',
+                  'flex min-h-11 flex-col items-center justify-center gap-1 rounded-padrao px-2 text-xs text-suave transition-colors duration-150',
                   'lg:flex-row lg:gap-2 lg:px-3 lg:text-sm',
-                  marcada && 'bg-primaria-100 font-semibold text-primaria hover:text-primaria',
+                  marcada ? 'bg-primaria-100 font-semibold text-primaria' : 'hover:bg-painel hover:text-texto',
                 )}
               >
                 {/* No celular, o contador fica na linha do ícone, ao lado
