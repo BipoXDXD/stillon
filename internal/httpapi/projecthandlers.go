@@ -50,7 +50,7 @@ type limitsResponse struct {
 }
 
 // List é GET /api/v1/projects: os projetos de que o usuário é membro, o
-// padrão primeiro, no envelope de lista de GET /api/v1/channels. Projeto de
+// padrão primeiro, no envelope de lista com items. Projeto de
 // titular suspenso não aparece (tenancy.Service.List).
 func (h *ProjectHandlers) List(w http.ResponseWriter, r *http.Request) {
 	userID, ok := usuario(w, r)

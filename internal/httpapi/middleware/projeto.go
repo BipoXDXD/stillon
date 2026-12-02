@@ -51,21 +51,17 @@ func ProjetoDoCaminho(res ResolvedorDeProjeto) func(http.Handler) http.Handler {
 				return
 			}
 			sc, err := res.Scope(r.Context(), userID, projectID)
-			seguirComEscopo(w, r, next, sc, err, "resolver projeto da rota")
+			// Sem pertença é 404; outra falha é 500 com o erro real só no log
+			// (o envelope nunca leva o motivo).
+			switch {
+			case errors.Is(err, tenancy.ErrProjectNotFound):
+				apierr.WriteError(w, r, apierr.CodeNotFound)
+			case err != nil:
+				slog.Error("resolver projeto da rota", "erro", err, "trace_id", observability.TraceID(r.Context()))
+				apierr.WriteError(w, r, apierr.CodeInternal)
+			default:
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), projectKey{}, sc)))
+			}
 		})
-	}
-}
-
-// seguirComEscopo traduz o resultado do resolvedor: sem pertença é 404, outra
-// falha é 500 com o erro real só no log (o envelope nunca leva o motivo).
-func seguirComEscopo(w http.ResponseWriter, r *http.Request, next http.Handler, sc tenancy.ProjectScope, err error, op string) {
-	switch {
-	case errors.Is(err, tenancy.ErrProjectNotFound):
-		apierr.WriteError(w, r, apierr.CodeNotFound)
-	case err != nil:
-		slog.Error(op, "erro", err, "trace_id", observability.TraceID(r.Context()))
-		apierr.WriteError(w, r, apierr.CodeInternal)
-	default:
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), projectKey{}, sc)))
 	}
 }
