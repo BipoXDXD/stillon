@@ -56,17 +56,29 @@ async function apagarPeloNome(request: APIRequestContext, email: string, senha: 
   const { access_token: token } = (await login.json()) as { access_token: string }
   const autorizado = { Authorization: `Bearer ${token}` }
   try {
-    const lista = await comRecuo(`a lista de ${rota}`, () => request.get(`/api/v1/${rota}?limit=100`, { headers: autorizado }))
-    expect(lista.status(), 'lista da limpeza').toBe(200)
-    const { items } = (await lista.json()) as { items: { id: string; name: string }[] }
-    const sobras = items.filter((a) => nomes.includes(a.name))
-    for (const a of sobras) {
-      const r = await comRecuo(`o DELETE de ${a.id}`, () =>
-        request.delete(`/api/v1/${rota}/${a.id}`, { headers: { ...autorizado, ...mutacao } }),
+    const rProjetos = await comRecuo('os projetos da limpeza', () =>
+      request.get('/api/v1/projects', { headers: autorizado }),
+    )
+    expect(rProjetos.status(), 'projetos da limpeza').toBe(200)
+    const { items: projetos } = (await rProjetos.json()) as { items: { id: string }[] }
+    expect(projetos.length, 'ao menos um projeto na limpeza').toBeGreaterThan(0)
+    let apagados = 0
+    for (const projeto of projetos) {
+      const lista = await comRecuo(`a lista de ${rota} em ${projeto.id}`, () =>
+        request.get(`/api/v1/projects/${projeto.id}/${rota}?limit=100`, { headers: autorizado }),
       )
-      expect([204, 404], `apagar ${a.id}`).toContain(r.status())
+      expect(lista.status(), 'lista da limpeza').toBe(200)
+      const { items } = (await lista.json()) as { items: { id: string; name: string }[] }
+      const sobras = items.filter((a) => nomes.includes(a.name))
+      for (const a of sobras) {
+        const r = await comRecuo(`o DELETE de ${a.id}`, () =>
+          request.delete(`/api/v1/projects/${projeto.id}/${rota}/${a.id}`, { headers: { ...autorizado, ...mutacao } }),
+        )
+        expect([204, 404], `apagar ${a.id}`).toContain(r.status())
+        apagados++
+      }
     }
-    console.log(`limpeza do E2E: ${sobras.length} item(ns) "${nomeEmLimpeza}" apagado(s) de ${rota}`)
+    console.log(`limpeza do E2E: ${apagados} item(ns) "${nomeEmLimpeza}" apagado(s) de ${rota}`)
   } finally {
     // O cookie de refresh do login da limpeza ficou no contexto do request:
     // o logout encerra essa sessão também. Com recuo: um 429 aqui deixaria a
