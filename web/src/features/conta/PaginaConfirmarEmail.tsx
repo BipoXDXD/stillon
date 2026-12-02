@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQueryClient } from '@tanstack/react-query'
+import { CheckCircle2, ClockAlert } from 'lucide-react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link } from 'react-router'
@@ -11,7 +12,7 @@ import { Campo, Entrada, ErroDoFormulario } from '@/components/ui/campo'
 import { chaves } from '@/lib/api/consultas'
 import { ApiError } from '@/lib/api/http'
 import { mensagemDe } from '@/lib/api/mensagens'
-import { MolduraPublica, TextoDeApoio, useEnvioDoFormulario, useTokenDoFragmento } from './comum'
+import { MolduraPublica, SeloDeFluxo, TextoDeApoio, useEnvioDoFormulario, useTokenDoFragmento } from './comum'
 
 const esquema = z.object({ senha: z.string().min(1, 'Informe a senha do cadastro.') })
 
@@ -32,6 +33,7 @@ export function PaginaConfirmarEmail() {
   if (invalido || token === null) {
     return (
       <MolduraPublica>
+        <SeloDeFluxo icone={<ClockAlert className="size-6" />} tom="alerta" />
         <Titulo key="invalido" aba="Link inválido ou vencido">
           Link inválido ou vencido
         </Titulo>
@@ -49,6 +51,7 @@ export function PaginaConfirmarEmail() {
   if (confirmado) {
     return (
       <MolduraPublica>
+        <SeloDeFluxo icone={<CheckCircle2 className="size-6" />} />
         <Titulo key="confirmado" aba="E-mail confirmado">
           E-mail confirmado
         </Titulo>

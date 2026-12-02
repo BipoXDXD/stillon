@@ -1,4 +1,4 @@
-import { Eye, EyeOff } from 'lucide-react'
+import { Eye, EyeOff, MailCheck } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type SubmitEventHandler } from 'react'
 import type { FieldValues, Path, UseFormRegisterReturn, UseFormReturn } from 'react-hook-form'
 import { Link, useLocation, useNavigate } from 'react-router'
@@ -8,6 +8,7 @@ import { Marca } from '@/components/Marca'
 import { Titulo } from '@/components/Titulo'
 import { Botao } from '@/components/ui/botao'
 import { Campo, Entrada, ErroDoFormulario } from '@/components/ui/campo'
+import { Esqueleto } from '@/components/ui/esqueleto'
 import { errosDosCampos } from '@/lib/api/erros-de-campo'
 import { mensagemDe, mensagemDoCampo } from '@/lib/api/mensagens'
 import { useTema } from '@/lib/tema'
@@ -20,8 +21,10 @@ import { ID_DA_FALHA_DO_TURNSTILE, temaDoTurnstile, type ResultadoDoTurnstile } 
 // A mesma frase de tom do login (spec do redesign, Telas 5).
 const FRASE = 'Seus serviços, vigiados de perto.'
 
-// O cartão do login. rodape: o link de volta, abaixo do cartão. larga: para
-// texto longo (os textos legais), com a mesma moldura.
+// O cartão da entrada (Cohere Clean sem pedras): fundo limpo, marca centralizada
+// fora do cartão e cartão branco/obsidiana de até 432 px (max-w-[27rem]).
+// rodape: o link de volta, abaixo do cartão. larga: para texto longo (termos
+// legais), com a mesma moldura.
 export function MolduraPublica({
   children,
   rodape,
@@ -32,19 +35,24 @@ export function MolduraPublica({
   larga?: boolean
 }) {
   return (
-    <>
+    <div className="flex min-h-dvh flex-col bg-fundo">
       <AvisoDeContexto />
-      <main className={cn('mx-auto space-y-8 px-4 py-12 sm:py-16', larga ? 'max-w-2xl' : 'max-w-md')}>
-        <div className="space-y-2">
+      <main
+        className={cn(
+          'mx-auto flex w-full flex-1 flex-col justify-center gap-8 px-4 py-12 sm:py-16',
+          larga ? 'max-w-2xl' : 'max-w-[27rem]',
+        )}
+      >
+        <div className={cn('flex flex-col gap-2', !larga && 'items-center text-center')}>
           <Marca tamanho="grande" />
-          <p className="font-display text-xl text-suave">{FRASE}</p>
+          <p className="font-display text-lg text-suave">{FRASE}</p>
         </div>
         <div className="space-y-6 rounded-padrao border border-borda bg-superficie p-6 sombra-nivel-2 sm:p-8">
           {children}
         </div>
         {rodape && <p className="text-center text-sm text-suave">{rodape}</p>}
       </main>
-    </>
+    </div>
   )
 }
 
@@ -70,12 +78,16 @@ export function LinkEmProsa({ para, children }: { para: string; children: ReactN
   )
 }
 
-// Enquanto a config do cadastro não chega, o cartão mostra só o título.
+// Enquanto a config do cadastro não chega, o cartão mostra esqueletos de
+// carregamento sem esconder o texto para leitores de tela.
 export function CarregandoConfig() {
   return (
-    <p aria-busy="true" className="text-sm text-suave">
-      Carregando…
-    </p>
+    <div aria-busy="true" className="space-y-4">
+      <span className="sr-only">Carregando…</span>
+      <Esqueleto className="h-11 w-full" />
+      <Esqueleto className="h-11 w-full" />
+      <Esqueleto className="h-11 w-full" />
+    </div>
   )
 }
 
@@ -247,6 +259,27 @@ export function EsperaDaVerificacao({ visivel }: { visivel: boolean }) {
   )
 }
 
+// Emblema circular discreto para estados de confirmação ou encerramento de fluxo.
+export function SeloDeFluxo({
+  icone,
+  tom = 'primaria',
+}: {
+  icone: ReactNode
+  tom?: 'primaria' | 'alerta'
+}) {
+  return (
+    <div
+      aria-hidden="true"
+      className={cn(
+        'inline-flex size-12 items-center justify-center rounded-full',
+        tom === 'alerta' ? 'bg-degradado-100 text-degradado-700' : 'bg-primaria-100 text-primaria',
+      )}
+    >
+      {icone}
+    </div>
+  )
+}
+
 // "Confira seu e-mail", depois do signup e do forgot. O texto é o mesmo com e
 // sem conta (anti-enumeração); só a frase do fluxo muda entre os dois.
 export function ConfiraSeuEmail({
@@ -260,6 +293,7 @@ export function ConfiraSeuEmail({
 }) {
   return (
     <>
+      <SeloDeFluxo icone={<MailCheck className="size-6" />} />
       <Titulo aba="Confira seu e-mail">Confira seu e-mail</Titulo>
       <div className="space-y-3 text-sm">
         <p>

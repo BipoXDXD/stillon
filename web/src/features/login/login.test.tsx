@@ -470,6 +470,22 @@ describe('a tela de entrada no sistema visual', () => {
     expect(screen.getByRole('button', { name: 'Entrar' })).toHaveClass('min-h-11')
     expect(screen.queryByText('Monitor de disponibilidade')).not.toBeInTheDocument()
   })
+
+  it('agrupa e-mail e senha no bloco Cohere Clean e alterna a visibilidade da senha', async () => {
+    const { usuario } = await renderizarPainel('/login', { logado: false })
+    const email = await screen.findByLabelText('E-mail')
+    const senha = screen.getByLabelText('Senha')
+    const grupo = email.closest('.grupo-de-campos')
+    expect(grupo).not.toBeNull()
+    expect(grupo).toContainElement(senha)
+
+    const mostrar = screen.getByRole('button', { name: 'Mostrar senha' })
+    expect(mostrar).toHaveAttribute('aria-pressed', 'false')
+    expect(senha).toHaveAttribute('type', 'password')
+    await usuario.click(mostrar)
+    expect(mostrar).toHaveAttribute('aria-pressed', 'true')
+    expect(senha).toHaveAttribute('type', 'text')
+  })
 })
 
 // Proposta da T11, §9 (posição escolhida pelo dono): "Esqueci a senha" logo

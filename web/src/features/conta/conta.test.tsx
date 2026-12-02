@@ -704,3 +704,24 @@ describe('cadastro desligado', () => {
     expect(turnstile.render).not.toHaveBeenCalled()
   })
 })
+
+describe('padrões visuais Cohere Clean nas telas de conta', () => {
+  it('mostra esqueletos decorativos enquanto carrega a configuração do cadastro', async () => {
+    const { sessao } = await renderizarPainel('/signup', { logado: false, atrasoDoBoot: 100 })
+    const caixaOcupada = screen.getByRole('main').querySelector('[aria-busy="true"]')
+    expect(caixaOcupada).not.toBeNull()
+    expect(caixaOcupada?.querySelectorAll('[data-slot="esqueleto"]').length).toBeGreaterThanOrEqual(3)
+    expect(screen.getByText('Carregando…')).toHaveClass('sr-only')
+    await waitFor(() => expect(sessao.estado()).toBe('anonimo'))
+  })
+
+  it('mostra emblema circular decorativo na confirmação de envio do e-mail', async () => {
+    const { usuario } = await renderizarPainel('/forgot-password', { logado: false })
+    await usuario.type(await screen.findByLabelText('E-mail'), NOVO)
+    await turnstile.resolver()
+    await usuario.click(screen.getByRole('button', { name: 'Enviar link' }))
+    await screen.findByRole('heading', { name: 'Confira seu e-mail' })
+    const emblema = screen.getByRole('main').querySelector('.rounded-full.bg-primaria-100')
+    expect(emblema).toHaveAttribute('aria-hidden', 'true')
+  })
+})
