@@ -3,7 +3,9 @@ package middleware_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -18,6 +20,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/crypto"
 	"github.com/BipoXDXD/stillon/internal/httpapi/middleware"
+	"github.com/BipoXDXD/stillon/internal/observability"
 )
 
 var chaveIPDeTeste = []byte("chave-de-ip-sintetica-so-para-teste-32b")
@@ -300,4 +303,233 @@ func TestSharedUserBucketFailsClosed(t *testing.T) {
 			t.Errorf("gastou %d fichas sem usuário", len(o.chaves))
 		}
 	})
+}
+
+// Reutilizar o mesmo balde em memória com regra idêntica não entra em pânico
+// e compartilha o mesmo orçamento entre chamadas.
+func TestInMemoryBudgetsAllowReuseWithIdenticalRuleAndShareBudget(t *testing.T) {
+	o := middleware.NovosOrcamentosEmMemoria(t.Context(), relogioParado())
+
+	for i := range 2 {
+		_, permitido, err := o.Gastar(t.Context(), "balde_identico", []byte("chave-1"), 10*time.Second, 2)
+		if err != nil {
+			t.Fatalf("chamada %d retornou erro inesperado: %v", i+1, err)
+		}
+		if !permitido {
+			t.Fatalf("chamada %d deveria ser permitida dentro da rajada 2", i+1)
+		}
+	}
+
+	_, permitido, err := o.Gastar(t.Context(), "balde_identico", []byte("chave-1"), 10*time.Second, 2)
+	if err != nil {
+		t.Fatalf("3ª chamada retornou erro inesperado: %v", err)
+	}
+	if permitido {
+		t.Error("3ª chamada deveria respeitar o orçamento compartilhado da rajada 2")
+	}
+}
+
+// Reutilizar o mesmo nome de balde em memória com intervalo ou rajada diferente
+// dispara panic imediato citando o nome do balde.
+func TestInMemoryBudgetsPanicOnDivergentRuleForSameBucket(t *testing.T) {
+	casos := []struct {
+		nome       string
+		balde      string
+		novaACada  time.Duration
+		novaRajada int
+	}{
+		{
+			nome:       "aCada diferente",
+			balde:      "balde_acada",
+			novaACada:  5 * time.Second,
+			novaRajada: 2,
+		},
+		{
+			nome:       "rajada diferente",
+			balde:      "balde_rajada",
+			novaACada:  10 * time.Second,
+			novaRajada: 3,
+		},
+	}
+
+	for _, tc := range casos {
+		t.Run(tc.nome, func(t *testing.T) {
+			o := middleware.NovosOrcamentosEmMemoria(t.Context(), relogioParado())
+			_, _, err := o.Gastar(t.Context(), tc.balde, []byte("chave"), 10*time.Second, 2)
+			if err != nil {
+				t.Fatalf("1ª chamada falhou: %v", err)
+			}
+
+			defer func() {
+				motivo := recover()
+				if motivo == nil {
+					t.Fatalf("esperava panic ao reutilizar balde %q com regra divergente", tc.balde)
+				}
+				if !strings.Contains(fmt.Sprint(motivo), tc.balde) {
+					t.Errorf("panic = %q, queria que citasse o nome do balde %q", motivo, tc.balde)
+				}
+			}()
+			_, _, _ = o.Gastar(t.Context(), tc.balde, []byte("chave"), tc.novaACada, tc.novaRajada)
+		})
+	}
+}
+
+// Balde em memória exige intervalo e rajada estritamente positivos.
+func TestInMemoryBudgetsPanicOnNonPositiveRule(t *testing.T) {
+	casos := []struct {
+		nome   string
+		aCada  time.Duration
+		rajada int
+	}{
+		{nome: "aCada zero", aCada: 0, rajada: 1},
+		{nome: "aCada negativo", aCada: -time.Second, rajada: 1},
+		{nome: "rajada zero", aCada: time.Second, rajada: 0},
+		{nome: "rajada negativa", aCada: time.Second, rajada: -1},
+	}
+
+	for _, tc := range casos {
+		t.Run(tc.nome, func(t *testing.T) {
+			o := middleware.NovosOrcamentosEmMemoria(t.Context(), relogioParado())
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("esperava panic para (%v, %d)", tc.aCada, tc.rajada)
+				}
+			}()
+			_, _, _ = o.Gastar(t.Context(), "balde_invalido", []byte("chave"), tc.aCada, tc.rajada)
+		})
+	}
+}
+
+// Erro context.Canceled com r.Context() cancelado desce para INFO sem vazar IP
+// ou UUID e mantém resposta 500 fechada; com r.Context() ativo continua ERROR.
+func TestSharedRateLimitLogsContextCanceledAsInfoOnlyWhenClientAborted(t *testing.T) {
+	const traceID = "trace-cancelamento-limite"
+	const ipCliente = "203.0.113.9"
+
+	type registroJSON struct {
+		Level   string `json:"level"`
+		Msg     string `json:"msg"`
+		Balde   string `json:"balde"`
+		TraceID string `json:"trace_id"`
+	}
+
+	executar := func(t *testing.T, porUsuario bool, cancelaCtx bool) (*httptest.ResponseRecorder, bool, bytes.Buffer) {
+		t.Helper()
+		var log bytes.Buffer
+		anterior := slog.Default()
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+		t.Cleanup(func() { slog.SetDefault(anterior) })
+
+		o := &orcamentoGravado{err: fmt.Errorf("consulta orçamento: %w", context.Canceled)}
+		chamado := false
+		proximo := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			chamado = true
+			w.WriteHeader(http.StatusNoContent)
+		})
+
+		ctx, cancela := context.WithCancel(observability.WithTraceID(t.Context(), traceID))
+		defer cancela()
+
+		var h http.Handler
+		var req *http.Request
+		if porUsuario {
+			h = middleware.Authn(chaveJWTDeTeste, relogioParado())(
+				middleware.RateLimitUserCompartilhado(o, baldeReenvio, chaveIPDeTeste)(proximo))
+			token, err := auth.NewAccessToken(chaveJWTDeTeste, usuarioAna, familiaDeTeste, relogioParado().Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			req = httptest.NewRequest(http.MethodPost, "/api/v1/auth/email/resend", nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+		} else {
+			h = middleware.RateLimitIPCompartilhado(o, baldeDeTeste, middleware.Proxies{}, chaveIPDeTeste)(proximo)
+			req = httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+		}
+		req.RemoteAddr = ipCliente + ":1234"
+		if cancelaCtx {
+			cancela()
+		}
+		req = req.WithContext(ctx)
+
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec, chamado, log
+	}
+
+	casos := []struct {
+		nome          string
+		porUsuario    bool
+		cancelaCtx    bool
+		baldeEsperado string
+		nivelEsperado string
+	}{
+		{
+			nome:          "IP com cliente cancelado grava INFO",
+			porUsuario:    false,
+			cancelaCtx:    true,
+			baldeEsperado: baldeDeTeste.Nome,
+			nivelEsperado: "INFO",
+		},
+		{
+			nome:          "IP com contexto ativo grava ERROR",
+			porUsuario:    false,
+			cancelaCtx:    false,
+			baldeEsperado: baldeDeTeste.Nome,
+			nivelEsperado: "ERROR",
+		},
+		{
+			nome:          "usuário com cliente cancelado grava INFO",
+			porUsuario:    true,
+			cancelaCtx:    true,
+			baldeEsperado: baldeReenvio.Nome,
+			nivelEsperado: "INFO",
+		},
+		{
+			nome:          "usuário com contexto ativo grava ERROR",
+			porUsuario:    true,
+			cancelaCtx:    false,
+			baldeEsperado: baldeReenvio.Nome,
+			nivelEsperado: "ERROR",
+		},
+	}
+
+	for _, tc := range casos {
+		t.Run(tc.nome, func(t *testing.T) {
+			rec, chamado, log := executar(t, tc.porUsuario, tc.cancelaCtx)
+
+			if chamado {
+				t.Error("o handler rodou apesar do erro no orçamento")
+			}
+			if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), `"internal_error"`) {
+				t.Errorf("resposta = %d %s, queria 500 internal_error", rec.Code, rec.Body.String())
+			}
+			if strings.Contains(log.String(), ipCliente) || strings.Contains(rec.Body.String(), ipCliente) {
+				t.Error("o IP vazou no log ou na resposta")
+			}
+			if strings.Contains(log.String(), usuarioAna.String()) || strings.Contains(rec.Body.String(), usuarioAna.String()) {
+				t.Error("o UUID do usuário vazou no log ou na resposta")
+			}
+
+			linhas := strings.Split(strings.TrimSpace(log.String()), "\n")
+			if len(linhas) != 1 || linhas[0] == "" {
+				t.Fatalf("esperava exatamente 1 registro de log, veio: %s", log.String())
+			}
+			var reg registroJSON
+			if err := json.Unmarshal([]byte(linhas[0]), &reg); err != nil {
+				t.Fatalf("log inválido %q: %v", linhas[0], err)
+			}
+			if reg.Level != tc.nivelEsperado {
+				t.Errorf("nível do log = %q, queria %q (linha: %s)", reg.Level, tc.nivelEsperado, linhas[0])
+			}
+			if reg.Balde != tc.baldeEsperado {
+				t.Errorf("balde no log = %q, queria %q", reg.Balde, tc.baldeEsperado)
+			}
+			if reg.TraceID != traceID {
+				t.Errorf("trace_id no log = %q, queria %q", reg.TraceID, traceID)
+			}
+			if tc.cancelaCtx && !strings.Contains(reg.Msg, "cliente desistiu") {
+				t.Errorf("mensagem = %q, esperava indicação de cliente desistiu", reg.Msg)
+			}
+		})
+	}
 }

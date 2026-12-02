@@ -2,6 +2,8 @@ package middleware
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -62,7 +64,7 @@ func RateLimitIPCompartilhado(o Orcamentos, b BaldeIP, px Proxies, chaveIP []byt
 			chave := crypto.HashIP(chaveIP, chaveDe(ClientIP(r, px)))
 			espera, permitido, err := o.Gastar(r.Context(), b.Nome, chave, aCada, b.Rajada)
 			if err != nil {
-				slog.Error("limite por IP", "balde", b.Nome, "erro", err, "trace_id", observability.TraceID(r.Context()))
+				logarErroLimite(r, "limite por IP", b.Nome, err)
 				apierr.WriteError(w, r, apierr.CodeInternal)
 				return
 			}
@@ -112,7 +114,7 @@ func RateLimitUserCompartilhado(o Orcamentos, b BaldeUsuario, chaveIP []byte) fu
 			chave := crypto.HashIP(chaveIP, "usuario:"+id.String())
 			espera, permitido, err := o.Gastar(r.Context(), b.Nome, chave, b.ACada, b.Rajada)
 			if err != nil {
-				slog.Error("limite por usuário", "balde", b.Nome, "erro", err, "trace_id", observability.TraceID(r.Context()))
+				logarErroLimite(r, "limite por usuário", b.Nome, err)
 				apierr.WriteError(w, r, apierr.CodeInternal)
 				return
 			}
@@ -125,6 +127,17 @@ func RateLimitUserCompartilhado(o Orcamentos, b BaldeUsuario, chaveIP []byte) fu
 	}
 }
 
+// logarErroLimite registra falhas do orçamento sem vazar IP ou UUID e rebaixa
+// para Info quando o próprio cliente cancelou a requisição.
+func logarErroLimite(r *http.Request, op, balde string, err error) {
+	traceID := observability.TraceID(r.Context())
+	if errors.Is(err, context.Canceled) && errors.Is(r.Context().Err(), context.Canceled) {
+		slog.Info(op+": cliente desistiu", "balde", balde, "erro", err, "trace_id", traceID)
+		return
+	}
+	slog.Error(op, "balde", balde, "erro", err, "trace_id", traceID)
+}
+
 // recusar é o 429 com Retry-After em segundos inteiros, arredondado para cima.
 // Sem prazo conhecido, o cabeçalho fica de fora.
 func recusar(w http.ResponseWriter, r *http.Request, espera time.Duration) {
@@ -134,18 +147,24 @@ func recusar(w http.ResponseWriter, r *http.Request, espera time.Duration) {
 	apierr.WriteError(w, r, apierr.CodeRateLimited)
 }
 
+type baldeEmMemoria struct {
+	estado *limiterState
+	aCada  time.Duration
+	rajada int
+}
+
 // orcamentosEmMemoria é um limiterState por balde, criado no primeiro uso.
 type orcamentosEmMemoria struct {
 	ctx    context.Context
 	clk    clock.Clock
 	mu     sync.Mutex
-	baldes map[string]*limiterState
+	baldes map[string]baldeEmMemoria
 }
 
 // NovosOrcamentosEmMemoria guarda os baldes na memória deste processo: cada
 // réplica teria o seu orçamento. ctx encerra as varreduras, como em RateLimit.
 func NovosOrcamentosEmMemoria(ctx context.Context, clk clock.Clock) Orcamentos {
-	return &orcamentosEmMemoria{ctx: ctx, clk: clk, baldes: map[string]*limiterState{}}
+	return &orcamentosEmMemoria{ctx: ctx, clk: clk, baldes: map[string]baldeEmMemoria{}}
 }
 
 func (o *orcamentosEmMemoria) Gastar(_ context.Context, balde string, chave []byte, aCada time.Duration, rajada int) (time.Duration, bool, error) {
@@ -157,12 +176,18 @@ func (o *orcamentosEmMemoria) Gastar(_ context.Context, balde string, chave []by
 }
 
 func (o *orcamentosEmMemoria) estado(balde string, aCada time.Duration, rajada int) *limiterState {
+	if aCada <= 0 || rajada <= 0 {
+		panic("middleware: balde em memória exige intervalo e rajada positivos")
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	st, ok := o.baldes[balde]
-	if !ok {
-		st = novoEstado(o.ctx, o.clk, rate.Every(aCada), rajada, nil, maxBuckets)
-		o.baldes[balde] = st
+	if b, ok := o.baldes[balde]; ok {
+		if b.aCada != aCada || b.rajada != rajada {
+			panic(fmt.Sprintf("middleware: balde %q já registrado com regra (%v, %d), não (%v, %d)", balde, b.aCada, b.rajada, aCada, rajada))
+		}
+		return b.estado
 	}
+	st := novoEstado(o.ctx, o.clk, rate.Every(aCada), rajada, nil, maxBuckets)
+	o.baldes[balde] = baldeEmMemoria{estado: st, aCada: aCada, rajada: rajada}
 	return st
 }
