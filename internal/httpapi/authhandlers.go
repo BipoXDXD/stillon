@@ -68,9 +68,10 @@ type tokenResponse struct {
 // do sistema (spec §5.2). O caminho de conta bloqueada paga o mesmo custo
 // pela mesma razão.
 //
-// A tentativa é reservada antes do Argon2id, no contador que h.tentativas
-// escolhe: o do cookie de dispositivo, se ele vale para esta conta, ou o
-// bloqueio da conta.
+// CheckPassword adquire primeiro a vaga do Argon2id e depois reserva a
+// tentativa antes de verificar a senha (para que um 429 do semáforo não gaste
+// tentativa do dono), no contador que h.tentativas escolhe: o do cookie de
+// dispositivo, se ele vale para esta conta, ou o bloqueio da conta.
 func (h *AuthHandlers) Login(w http.ResponseWriter, r *http.Request) {
 	var req loginRequest
 	if !decodeJSON(w, r, &req) {
@@ -130,18 +131,7 @@ func (h *AuthHandlers) Login(w http.ResponseWriter, r *http.Request) {
 	// for o hash do usuário.
 	verificado := user.PasswordHash
 	if needsRehash {
-		// O rehash é um compare-and-swap: se um set-password comitou depois da
-		// verificação, ele não grava, a prova continua sendo o hash antigo, e
-		// Issue recusa a sessão. Sem o CAS, o rehash desfazia a redefinição.
-		if novo, err := auth.HashPassword(r.Context(), req.Password); err == nil {
-			trocou, err := h.users.RehashPassword(r.Context(), user.ID, user.PasswordHash, novo)
-			if err != nil {
-				slog.Error("regravar hash de senha", "erro", err)
-			}
-			if trocou {
-				verificado = novo
-			}
-		}
+		verificado = h.tentarRehash(r.Context(), user.ID, user.PasswordHash, req.Password)
 	}
 
 	// Com segundo fator ativo, a senha correta sozinha não abre sessão
@@ -178,6 +168,47 @@ func (h *AuthHandlers) Login(w http.ResponseWriter, r *http.Request) {
 	// rehash, se houve): é ele o hash da conta daqui em diante. O contador
 	// zera dentro de issue, só se a sessão nascer.
 	h.issue(w, r, user.ID, auth.PasswordStamp(verificado), nil, auth.NewDeviceStamp(verificado, user.TOTPConfirmedAt), tentativas)
+}
+
+// tentarRehash recalcula o hash da senha com os parâmetros atuais e tenta
+// gravá-lo por compare-and-swap. Se falhar, registra o ocorrido (sem expor
+// senha nem hash) e devolve hashAtual para que o login prossiga.
+func (h *AuthHandlers) tentarRehash(ctx context.Context, userID uuid.UUID, hashAtual, senha string) string {
+	return h.tentarRehashCom(ctx, userID, hashAtual, senha, auth.HashPassword)
+}
+
+// tentarRehashCom separa a geração do hash para permitir testes unitários
+// determinísticos de erro e cancelamento. O rehash é um compare-and-swap: se
+// um set-password comitou depois da verificação, ele não grava, a prova
+// continua sendo o hash antigo, e Issue recusa a sessão. Sem o CAS, o rehash
+// desfazia a redefinição.
+func (h *AuthHandlers) tentarRehashCom(ctx context.Context, userID uuid.UUID, hashAtual, senha string, gerarHash func(context.Context, string) (string, error)) string {
+	novo, err := gerarHash(ctx, senha)
+	if err != nil {
+		logarFalhaRehash(ctx, "calcular novo hash de senha", userID, err)
+		return hashAtual
+	}
+	trocou, err := h.users.RehashPassword(ctx, userID, hashAtual, novo)
+	if err != nil {
+		logarFalhaRehash(ctx, "regravar hash de senha", userID, err)
+		return hashAtual
+	}
+	if trocou {
+		return novo
+	}
+	return hashAtual
+}
+
+// logarFalhaRehash segue o padrão de erroInterno: se o cliente cancelou a
+// requisição, a falha desce para Info; caso contrário, vai como Error com
+// user_id e trace_id.
+func logarFalhaRehash(ctx context.Context, op string, userID uuid.UUID, err error) {
+	traceID := observability.TraceID(ctx)
+	if errors.Is(err, context.Canceled) && errors.Is(ctx.Err(), context.Canceled) {
+		slog.Info(op+": cliente desistiu", "erro", err, "user_id", userID, "trace_id", traceID)
+		return
+	}
+	slog.Error(op, "erro", err, "user_id", userID, "trace_id", traceID)
 }
 
 // tentativas escolhe o contador do login: o do cookie de dispositivo, se ele
