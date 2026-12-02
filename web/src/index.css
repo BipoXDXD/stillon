@@ -286,7 +286,7 @@ input[type='radio'] {
    embaixo dela (WCAG 2.4.11): a rolagem deixa 4rem livres no pé. */
 @media (width < 64rem) {
   html {
-    scroll-padding-bottom: 4rem;
+    scroll-padding-bottom: 5rem;
   }
 }
 

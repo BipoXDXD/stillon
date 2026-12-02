@@ -87,11 +87,11 @@ export function Layout() {
           </div>
         </div>
       </header>
-      {/* pb-16 no celular: o fim do conteúdo fica acima da barra inferior
-          fixa (53 px). */}
+      {/* pb-16 + mb-4 no celular (80 px ao todo): o fim do conteúdo e alvos
+          de toque de 44 px no rodapé ficam acima da barra inferior fixa (53 px). */}
       {/* tabIndex -1: a última reserva de foco, para quando o que tinha o foco
           some e a tela ainda não tem <h1>. */}
-      <main id="conteudo" tabIndex={-1} className="mx-auto min-w-0 max-w-6xl space-y-8 px-4 pt-8 pb-16 outline-none sm:px-6 lg:pt-12 lg:pb-12">
+      <main id="conteudo" tabIndex={-1} className="mx-auto mb-4 min-w-0 max-w-6xl space-y-8 px-4 pt-8 pb-16 outline-none sm:px-6 lg:mb-0 lg:pt-12 lg:pb-12">
         {/* Só com o /me dizendo false: enquanto ele não chega, nada pisca. */}
         {me.data?.email_verified === false && <AvisoDeConfirmacao email={me.data.email} />}
         <Outlet />
