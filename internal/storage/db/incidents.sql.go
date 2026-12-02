@@ -161,18 +161,12 @@ SELECT c.id
   LEFT JOIN heartbeats h ON h.id = i.heartbeat_id
   JOIN notif_channels c
     ON c.project_id = COALESCE(t.project_id, h.project_id)
-    OR ((c.project_id IS NULL OR COALESCE(t.project_id, h.project_id) IS NULL)
-        AND c.user_id = COALESCE(t.user_id, h.user_id))
  WHERE i.id = $1 AND c.enabled AND c.verified_at IS NOT NULL
  ORDER BY c.id
 `
 
 // Fan-out (spec §8): canais habilitados E verificados do PROJETO do recurso
-// do incidente. Fallback legado (sai no PR 7, com o NOT NULL): recurso ou
-// canal sem project_id casa por user_id, a regra antiga.
-// Recurso ou canal sem criador (user_id NULL desde a 00055, quando ele
-// exclui a conta) não casa por esse ramo: NULL = NULL não é verdadeiro, e o
-// aviso não sai (fail closed). O ramo é inalcançável desde o backfill da 00044.
+// do incidente.
 //
 // Sem filtro de suspensão, de propósito: a marca de abertura/fechamento
 // avisado já foi gravada antes daqui, e uma suspensão que comitasse entre as

@@ -151,9 +151,10 @@ func (s *Store) AcceptTransfer(ctx context.Context, userID, projectID uuid.UUID,
 	return out, nil
 }
 
-// travarCotasDoReceptor toma as travas de cota do receptor na ordem das
-// criações: quem cria alvo, heartbeat ou canal em outro projeto dele espera o
-// aceite, e conta depois com o projeto já somado.
+// travarCotasDoReceptor toma as travas advisory de cota do receptor na ordem
+// global (projetos → alvos → heartbeats → canais): quem cria alvo, heartbeat
+// ou canal em outro projeto dele espera o aceite, e conta depois com o projeto
+// já somado.
 func travarCotasDoReceptor(ctx context.Context, q *db.Queries, receptor uuid.UUID) error {
 	if err := q.LockTitularProjects(ctx, receptor); err != nil {
 		return fmt.Errorf("travar projetos de quem recebe: %w", err)
@@ -163,9 +164,6 @@ func travarCotasDoReceptor(ctx context.Context, q *db.Queries, receptor uuid.UUI
 	}
 	if err := q.LockTitularHeartbeats(ctx, receptor); err != nil {
 		return fmt.Errorf("travar heartbeats de quem recebe: %w", err)
-	}
-	if err := q.LockUser(ctx, receptor); err != nil {
-		return fmt.Errorf("travar quem recebe: %w", err)
 	}
 	if err := q.LockTitularChannels(ctx, receptor); err != nil {
 		return fmt.Errorf("travar canais de quem recebe: %w", err)

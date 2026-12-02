@@ -227,7 +227,7 @@ func TestGetTargetReturnsProjectID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.ProjectID == nil || *row.ProjectID != projeto {
+	if row.ProjectID != projeto {
 		t.Errorf("GetTarget: ProjectID = %v, queria %s", row.ProjectID, projeto)
 	}
 }

@@ -92,7 +92,7 @@ func (s *Store) RemoveMember(ctx context.Context, actorID, projectID, targetID u
 				return err
 			}
 			if _, err := q.DisableEmailChannelsCreatedBy(ctx, db.DisableEmailChannelsCreatedByParams{
-				ProjectID: &projectID, UserID: targetID,
+				ProjectID: projectID, UserID: targetID,
 			}); err != nil {
 				return fmt.Errorf("desabilitar os canais de e-mail do membro: %w", err)
 			}

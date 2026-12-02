@@ -100,7 +100,8 @@ type DiscordOauthAttempt struct {
 }
 
 type Heartbeat struct {
-	ID             uuid.UUID
+	ID uuid.UUID
+	// Quem criou. NULL depois da exclusão da conta. Não concede acesso.
 	UserID         *uuid.UUID
 	Name           string
 	PingTokenHash  []byte
@@ -122,7 +123,7 @@ type Heartbeat struct {
 	Description    string
 	LastRunID      *uuid.UUID
 	PingResumes    bool
-	ProjectID      *uuid.UUID
+	ProjectID      uuid.UUID
 }
 
 type HeartbeatEvent struct {
@@ -163,7 +164,8 @@ type IpRateLimit struct {
 }
 
 type NotifChannel struct {
-	ID              uuid.UUID
+	ID uuid.UUID
+	// Quem criou. NULL depois da exclusão da conta. Não concede acesso.
 	UserID          *uuid.UUID
 	Kind            string
 	ConfigEnc       []byte
@@ -172,7 +174,7 @@ type NotifChannel struct {
 	VerifyExpiresAt *time.Time
 	Enabled         bool
 	CreatedAt       time.Time
-	ProjectID       *uuid.UUID
+	ProjectID       uuid.UUID
 }
 
 type Notification struct {
@@ -243,13 +245,14 @@ type SessionFamilyProof struct {
 }
 
 type StatusPage struct {
-	ID        uuid.UUID
+	ID uuid.UUID
+	// Quem criou. NULL depois da exclusão da conta. Não concede acesso.
 	UserID    *uuid.UUID
 	Slug      string
 	Title     string
 	Published bool
 	CreatedAt time.Time
-	ProjectID *uuid.UUID
+	ProjectID uuid.UUID
 }
 
 type StatusPageItem struct {
@@ -260,7 +263,8 @@ type StatusPageItem struct {
 }
 
 type Target struct {
-	ID                  uuid.UUID
+	ID uuid.UUID
+	// Quem criou. NULL depois da exclusão da conta. Não concede acesso.
 	UserID              *uuid.UUID
 	Name                string
 	URL                 string
@@ -277,7 +281,7 @@ type Target struct {
 	ContentMode         *string
 	ContentValue        *string
 	ContentJsonPointer  *string
-	ProjectID           *uuid.UUID
+	ProjectID           uuid.UUID
 }
 
 type TargetHealth struct {

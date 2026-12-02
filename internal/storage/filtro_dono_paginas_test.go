@@ -32,16 +32,15 @@ func itensDaPagina(t *testing.T, q *db.Queries, projeto, pagina uuid.UUID) []uui
 
 // mesmaPagina compara campo a campo, com CreatedAt por Equal: a documentação de
 // time desaconselha == entre instantes, que também compara Location e relógio
-// monotônico. ProjectID é ponteiro (a coluna ainda aceita nulo): compara o
-// valor, não o endereço.
+// monotônico. UserID é ponteiro (aceita nulo após exclusão do criador):
+// compara o valor, não o endereço.
 func mesmaPagina(x, y db.StatusPage) bool {
 	criadasJuntas := x.CreatedAt.Equal(y.CreatedAt)
-	mesmoProjeto := (x.ProjectID == nil) == (y.ProjectID == nil) &&
-		(x.ProjectID == nil || *x.ProjectID == *y.ProjectID)
+	mesmoProjeto := x.ProjectID == y.ProjectID
 	mesmoCriador := (x.UserID == nil) == (y.UserID == nil) &&
 		(x.UserID == nil || *x.UserID == *y.UserID)
 	x.CreatedAt, y.CreatedAt = time.Time{}, time.Time{}
-	x.ProjectID, y.ProjectID = nil, nil
+	x.ProjectID, y.ProjectID = uuid.Nil, uuid.Nil
 	x.UserID, y.UserID = nil, nil
 	return criadasJuntas && mesmoProjeto && mesmoCriador && x == y
 }

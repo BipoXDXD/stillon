@@ -10,9 +10,8 @@ SELECT id, user_id, slug, title, published, created_at, project_id FROM status_p
 -- name: LockStatusPage :one
 SELECT id FROM status_pages WHERE project_id = sqlc.arg(project_id)::uuid FOR UPDATE;
 
--- user_id é quem criou a página; project_id, o projeto em que ela vive, e
--- sempre vem: no escopo de projeto o gatilho preencher_project_id_padrao não
--- preenche, e a RLS recusaria o nulo.
+-- user_id é quem criou a página; project_id é NOT NULL e obrigatório no
+-- escopo de projeto (a RLS também recusa outro projeto).
 -- name: InsertStatusPage :exec
 INSERT INTO status_pages (id, user_id, slug, title, published, created_at, project_id)
 VALUES (sqlc.arg(id), sqlc.arg(user_id)::uuid, sqlc.arg(slug), sqlc.arg(title), sqlc.arg(published),

@@ -1,13 +1,7 @@
 -- Canais (spec §8, §5.8). As do dono rodam sob InProjectTx e filtram por
--- project_id; as exceções são as travas da cota do titular do projeto
--- (LockUser, LockTitularChannels). FindChannelByVerification e
--- ConfirmChannel rodam sob InVerifyTx.
-
--- A trava do binário anterior, que serializava as criações de canal pelo
--- usuário (o titular, único membro): fica para os dois binários contarem em
--- fila durante a release. users não tem RLS.
--- name: LockUser :exec
-SELECT id FROM users WHERE id = $1 FOR UPDATE;
+-- project_id; a exceção é a trava da cota do titular do projeto
+-- (LockTitularChannels). FindChannelByVerification e ConfirmChannel rodam sob
+-- InVerifyTx.
 
 -- Serializa as criações de canal do titular, em todos os projetos dele, para
 -- que o limite valha também contra duas requisições simultâneas. Chave
@@ -20,9 +14,8 @@ SELECT pg_advisory_xact_lock(hashtextextended('stillon.channels:' || sqlc.arg(ti
 -- name: CountProjectChannels :one
 SELECT count(*) FROM notif_channels WHERE project_id = sqlc.arg(project_id)::uuid;
 
--- user_id é quem criou o canal; project_id, o projeto em que ele vive, e
--- sempre vem: no escopo de projeto o gatilho preencher_project_id_padrao não
--- preenche, e a RLS recusaria o nulo.
+-- user_id é quem criou o canal; project_id é NOT NULL e obrigatório no escopo
+-- de projeto (a RLS também recusa outro projeto).
 -- name: InsertChannel :exec
 INSERT INTO notif_channels (id, user_id, kind, config_enc, verified_at,
                             verify_token_hash, verify_expires_at, enabled, created_at,

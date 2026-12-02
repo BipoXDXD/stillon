@@ -324,8 +324,8 @@ func TestChannelLimitIsCheckedBeforeSending(t *testing.T) {
 	}
 }
 
-// A segunda conferência do limite, a da gravação, é serializada pelas travas
-// do titular (LockUser e LockTitularChannels). Com o titular grátis um canal
+// A segunda conferência do limite, a da gravação, é serializada pela trava
+// advisory do titular (LockTitularChannels). Com o titular grátis um canal
 // abaixo do teto, duas criações simultâneas se encontram depois da contagem:
 // sem a trava, as duas contam e gravam, e o projeto passa do teto.
 func TestConcurrentCreatesDoNotPassTheChannelLimit(t *testing.T) {

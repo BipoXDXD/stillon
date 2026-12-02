@@ -2,9 +2,8 @@
 -- dono rodam sob InProjectTx e filtram por project_id (as cotas, pelo titular
 -- do projeto); as do ping, sob InPingTx; as do avaliador, sob InProberTx.
 
--- user_id é quem criou o heartbeat; project_id, o projeto em que ele vive, e
--- sempre vem: no escopo de projeto o gatilho preencher_project_id_padrao não
--- preenche, e a RLS recusaria o nulo.
+-- user_id é quem criou o heartbeat; project_id é NOT NULL e obrigatório no
+-- escopo de projeto (a RLS também recusa outro projeto).
 -- name: InsertHeartbeat :exec
 INSERT INTO heartbeats (id, user_id, name, ping_token_hash, period_sec, cron_expr, timezone,
                         grace_sec, enabled, created_at, deadline_at, description, ping_resumes,

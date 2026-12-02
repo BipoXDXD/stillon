@@ -61,9 +61,7 @@ func reivindicar(t *testing.T, pool *pgxpool.Pool, max int32) []db.ClaimDueTarge
 func porProjeto(lote []db.ClaimDueTargetsRow) map[uuid.UUID]int {
 	n := map[uuid.UUID]int{}
 	for _, a := range lote {
-		if a.ProjectID != nil {
-			n[*a.ProjectID]++
-		}
+		n[a.ProjectID]++
 	}
 	return n
 }
@@ -290,7 +288,7 @@ func TestClaimReturnsProjectID(t *testing.T) {
 
 	lote := reivindicar(t, pool, 1)
 
-	if len(lote) != 1 || lote[0].ProjectID == nil || *lote[0].ProjectID != projeto {
+	if len(lote) != 1 || lote[0].ProjectID != projeto {
 		t.Errorf("lote %+v; queria um alvo do projeto %s", lote, projeto)
 	}
 }
