@@ -66,12 +66,11 @@ func TestQuotaFunctionsCountEveryProjectOfTitular(t *testing.T) {
 	comRegra(t, ra.alvo, rb.alvo)
 
 	err := noEscopoDoProjeto(t, pool, u, a, func(tx pgx.Tx) error {
-		var alvos, heartbeats, canais int64
-		if err := tx.QueryRow(ctx, `SELECT cota_alvos_do_titular($1), cota_heartbeats_do_titular($1),
-		                                   cota_canais_do_titular($1)`, a).Scan(&alvos, &heartbeats, &canais); err != nil {
+		var alvos, heartbeats int64
+		if err := tx.QueryRow(ctx, `SELECT cota_alvos_do_titular($1), cota_heartbeats_do_titular($1)`, a).Scan(&alvos, &heartbeats); err != nil {
 			return err
 		}
-		for nome, n := range map[string]int64{"alvos": alvos, "heartbeats": heartbeats, "canais": canais} {
+		for nome, n := range map[string]int64{"alvos": alvos, "heartbeats": heartbeats} {
 			if n != 3 {
 				t.Errorf("a cota de %s no escopo de A deu %d, queria 3 (2 de A e 1 de B)", nome, n)
 			}
@@ -140,12 +139,11 @@ func TestQuotaFunctionsFilterTitularWithoutRLS(t *testing.T) {
 		{"U", a, 3, []uuid.UUID{ra.alvo, rb.alvo}},
 		{"V", pv, 1, []uuid.UUID{rv.alvo}},
 	} {
-		var alvos, heartbeats, canais int64
-		if err := admin.QueryRow(ctx, `SELECT cota_alvos_do_titular($1), cota_heartbeats_do_titular($1),
-		                                      cota_canais_do_titular($1)`, c.projeto).Scan(&alvos, &heartbeats, &canais); err != nil {
+		var alvos, heartbeats int64
+		if err := admin.QueryRow(ctx, `SELECT cota_alvos_do_titular($1), cota_heartbeats_do_titular($1)`, c.projeto).Scan(&alvos, &heartbeats); err != nil {
 			t.Fatal(err)
 		}
-		for nome, n := range map[string]int64{"alvos": alvos, "heartbeats": heartbeats, "canais": canais} {
+		for nome, n := range map[string]int64{"alvos": alvos, "heartbeats": heartbeats} {
 			if n != c.n {
 				t.Errorf("sem RLS, a cota de %s de %s deu %d, queria %d", nome, c.nome, n, c.n)
 			}
@@ -334,7 +332,7 @@ func TestQuotaPoliciesAndFunctionsAreContained(t *testing.T) {
 		}
 	}
 	// project_members e project_invitations (00054): os vínculos e os convites
-	// que uso_do_titular conta.
+	// que uso_do_titular conta; notif_channels_cota_select segue para uso_do_titular e cota_do_receptor.
 	quer := []string{"heartbeats_cota_select", "notif_channels_cota_select", "project_invitations_cota_select",
 		"project_members_cota_select", "projects_cota_select", "targets_cota_select"}
 	if !slices.Equal(nomes, quer) {
@@ -374,7 +372,7 @@ func TestQuotaPoliciesAndFunctionsAreContained(t *testing.T) {
 	}
 	// cota_do_receptor e cota_urls_com_regra_do_receptor (00051): a cota de
 	// quem recebe a titularidade; uso_do_titular (00054): o relatório de uso.
-	quer = []string{"cota_alvos_do_titular", "cota_canais_do_titular", "cota_do_receptor", "cota_heartbeats_do_titular",
+	quer = []string{"cota_alvos_do_titular", "cota_do_receptor", "cota_heartbeats_do_titular",
 		"cota_urls_com_regra_do_receptor", "cota_urls_com_regra_do_titular", "uso_do_titular"}
 	if !slices.Equal(nomes, quer) {
 		t.Errorf("funções que citam app.cota_: %v; queria exatamente %v", nomes, quer)

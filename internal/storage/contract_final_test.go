@@ -87,8 +87,8 @@ func TestContractCatalogo(t *testing.T) {
 			t.Error("cota_canais_do_titular ainda existe")
 		}
 		if n := contar(t, admin, `SELECT count(*) FROM pg_policy
-			WHERE polrelid = 'notif_channels'::regclass AND polname = 'notif_channels_cota_select'`); n != 0 {
-			t.Errorf("políticas de cota legada = %d, queria 0", n)
+			WHERE polrelid = 'notif_channels'::regclass AND polname = 'notif_channels_cota_select'`); n != 1 {
+			t.Errorf("políticas de cota em notif_channels = %d, queria 1 (usada por uso_do_titular e cota_do_receptor)", n)
 		}
 	})
 	t.Run("guarda somente por projeto", func(t *testing.T) {
