@@ -183,6 +183,13 @@ func TestMetricsAddrMustBeLoopback(t *testing.T) {
 		{"[::]:9090", "", false},
 		{"10.0.0.5:9090", "", false},
 		{"sem-porta", "", false},
+		{"127.0.0.1:", "", false},
+		{"127.0.0.1:0", "", false},
+		{"127.0.0.1:65536", "", false},
+		{"127.0.0.1:abc", "", false},
+		{"[::1]:0", "", false},
+		{"localhost:", "", false},
+		{"127.0.0.1:09090", "", false},
 	}
 	for _, c := range cases {
 		t.Run(c.valor, func(t *testing.T) {
@@ -202,6 +209,52 @@ func TestMetricsAddrMustBeLoopback(t *testing.T) {
 			}
 			if cfg.MetricsAddr != c.quer {
 				t.Errorf("MetricsAddr = %q, queria %q", cfg.MetricsAddr, c.quer)
+			}
+		})
+	}
+}
+
+func TestLoadValidatesHTTPAddr(t *testing.T) {
+	cases := []struct {
+		valor string
+		quer  string
+		ok    bool
+	}{
+		{"", ":8080", true},
+		{":8080", ":8080", true},
+		{"127.0.0.1:8080", "127.0.0.1:8080", true},
+		{"[::1]:8080", "[::1]:8080", true},
+		{"0.0.0.0:8080", "0.0.0.0:8080", true},
+		{"localhost:8080", "localhost:8080", true},
+		{"lixo", "", false},
+		{"127.0.0.1:", "", false},
+		{":0", "", false},
+		{"127.0.0.1:0", "", false},
+		{":65536", "", false},
+		{":abc", "", false},
+		{":+8080", "", false},
+		{":-1", "", false},
+		{":080", "", false},
+		{"host invalido:8080", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.valor, func(t *testing.T) {
+			env := validEnv()
+			if c.valor != "" {
+				env["HTTP_ADDR"] = c.valor
+			}
+			cfg, err := Load(getenvFrom(env))
+			if !c.ok {
+				if err == nil || !strings.Contains(err.Error(), "HTTP_ADDR") {
+					t.Fatalf("HTTP_ADDR=%q aceito (err = %v)", c.valor, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("HTTP_ADDR=%q recusado: %v", c.valor, err)
+			}
+			if cfg.HTTPAddr != c.quer {
+				t.Errorf("HTTPAddr = %q, queria %q", cfg.HTTPAddr, c.quer)
 			}
 		})
 	}
@@ -526,6 +579,62 @@ func TestLoadRejectsQueryAndFragmentInPublicBaseURL(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), "segredo") {
 			t.Errorf("a mensagem repete o valor configurado: %v", err)
+		}
+	}
+}
+
+func TestLoadRejectsMalformedCORSOrigin(t *testing.T) {
+	for _, v := range []string{
+		"null",
+		"*",
+		"ftp://app.stillon.example",
+		"https://",
+		"https://:443",
+		"https://[::1",
+		"https://exa mple.com",
+		"https://*",
+		"https://*.stillon.example",
+		"https://a.com,b.com",
+		"https://exa%20mple.com",
+		"https://app.stillon.example/",
+		"https://app.stillon.example/api",
+		"https://usuario:segredo@app.stillon.example",
+		"https://app.stillon.example?k=segredo",
+		"https://app.stillon.example#segredo",
+		"https://app.stillon.example:",
+		"https://app.stillon.example:0",
+		"https://app.stillon.example:99999",
+	} {
+		env := validEnv()
+		env["CORS_ORIGIN"] = v
+		_, err := Load(getenvFrom(env))
+		if err == nil || !strings.Contains(err.Error(), "CORS_ORIGIN") {
+			t.Errorf("CORS_ORIGIN=%q: erro = %v, queria recusa", v, err)
+			continue
+		}
+		if strings.Contains(err.Error(), "segredo") {
+			t.Errorf("CORS_ORIGIN=%q: a mensagem repete o valor configurado: %v", v, err)
+		}
+	}
+}
+
+func TestLoadAcceptsValidCORSOrigin(t *testing.T) {
+	for _, v := range []string{
+		"https://app.stillon.example",
+		"HTTPS://app.stillon.example",
+		"http://localhost:5173",
+		"http://127.0.0.1:5173",
+		"http://[::1]:5173",
+	} {
+		env := validEnv()
+		env["CORS_ORIGIN"] = v
+		cfg, err := Load(getenvFrom(env))
+		if err != nil {
+			t.Errorf("CORS_ORIGIN=%q: %v", v, err)
+			continue
+		}
+		if cfg.CORSOrigin != v {
+			t.Errorf("CORS_ORIGIN=%q guardado como %q", v, cfg.CORSOrigin)
 		}
 	}
 }

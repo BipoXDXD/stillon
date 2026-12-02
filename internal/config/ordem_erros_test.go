@@ -34,6 +34,7 @@ func confereOrdem(t *testing.T, linhas, prefixos []string) {
 func TestLoadReportsFieldErrorsInDeclarationOrder(t *testing.T) {
 	env := map[string]string{
 		"ROLE":                   "xyz",
+		"HTTP_ADDR":              "lixo",
 		"METRICS_ADDR":           "0.0.0.0:9090",
 		"PUBLIC_BASE_URL":        "ftp://exemplo.com",
 		"MASTER_KEY":             "@@@",
@@ -48,6 +49,7 @@ func TestLoadReportsFieldErrorsInDeclarationOrder(t *testing.T) {
 	}
 	confereOrdem(t, linhasDoErro(t, env), []string{
 		"ROLE inválido",
+		"HTTP_ADDR",
 		"METRICS_ADDR",
 		"variável obrigatória ausente: DATABASE_URL",
 		"PUBLIC_BASE_URL precisa",

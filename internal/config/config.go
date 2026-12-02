@@ -232,11 +232,11 @@ func Load(getenv func(string) string) (*Config, error) {
 
 	cfg := &Config{
 		Role:                role,
-		HTTPAddr:            l.opcional("HTTP_ADDR", ":8080"),
+		HTTPAddr:            l.httpAddr("HTTP_ADDR", ":8080"),
 		MetricsAddr:         l.metricsAddr("METRICS_ADDR", role),
 		DatabaseURL:         l.obrigatoria("DATABASE_URL"),
 		PublicBaseURL:       l.publicBaseURL("PUBLIC_BASE_URL"),
-		CORSOrigin:          l.obrigatoria("CORS_ORIGIN"),
+		CORSOrigin:          l.corsOrigin("CORS_ORIGIN"),
 		MasterKey:           l.chave("MASTER_KEY"),
 		JWTSecret:           l.chave("JWT_SECRET"),
 		IPHashKey:           l.chave("IP_HASH_KEY"),
@@ -400,6 +400,18 @@ func (l *leitor) hospedagem(name string) []netip.Prefix {
 	return out
 }
 
+// httpAddr lê o endereço de escuta da API: host opcional (IP ou hostname) e
+// porta obrigatória de 1 a 65535. Sem a variável, usa def.
+func (l *leitor) httpAddr(name, def string) string {
+	raw := l.opcional(name, def)
+	host, porta, err := net.SplitHostPort(raw)
+	if err == nil && portaValida(porta) && (host == "" || hostValido(host)) {
+		return raw
+	}
+	l.falha("%s %q precisa ser host:porta válido com porta de 1 a 65535", name, raw)
+	return ""
+}
+
 // metricsAddr lê o endereço de /metrics, que entrega o mapa operacional
 // (spec §5.7): quantos alvos, que latências, quanta conexão. Só escuta em
 // loopback; "off", em qualquer caixa, desliga. Um host vazio (":9090")
@@ -417,17 +429,99 @@ func (l *leitor) metricsAddr(name string, role Role) string {
 	if strings.EqualFold(raw, "off") {
 		return ""
 	}
-	host, _, err := net.SplitHostPort(raw)
-	if err == nil && host == "localhost" {
-		return raw
-	}
-	if err == nil {
+	host, porta, err := net.SplitHostPort(raw)
+	if err == nil && portaValida(porta) {
+		if strings.EqualFold(host, "localhost") {
+			return raw
+		}
 		if ip, perr := netip.ParseAddr(host); perr == nil && ip.IsLoopback() {
 			return raw
 		}
 	}
-	l.falha("%s %q precisa escutar em loopback (127.0.0.1, [::1] ou localhost) ou ser \"off\"", name, raw)
+	l.falha("%s %q precisa escutar em loopback (127.0.0.1, [::1] ou localhost) com porta de 1 a 65535 ou ser \"off\"", name, raw)
 	return ""
+}
+
+// urlHTTPBase lê uma variável obrigatória e garante esquema http(s), host não
+// vazio e ausência de credenciais na URL, sem repetir o valor configurado.
+func (l *leitor) urlHTTPBase(name, msgInvalida, msgCredenciais string) (*url.URL, string, bool) {
+	raw := l.obrigatoria(name)
+	if raw == "" {
+		return nil, "", false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" ||
+		!(strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")) {
+		l.falha(msgInvalida, name)
+		return nil, "", false
+	}
+	if u.User != nil {
+		l.falha(msgCredenciais, name)
+		return nil, "", false
+	}
+	return u, raw, true
+}
+
+// corsOrigin lê CORS_ORIGIN: esquema http(s), host válido e porta opcional
+// válida, sem credenciais, path, query ou fragmento. Omite o valor nos erros.
+func (l *leitor) corsOrigin(name string) string {
+	const msgInvalida = "%s precisa ser uma origem http(s) sem path, como https://app.exemplo.com"
+	u, raw, ok := l.urlHTTPBase(
+		name,
+		msgInvalida,
+		"%s não pode trazer credenciais na origem (a parte com @ antes do host)",
+	)
+	if !ok {
+		return ""
+	}
+	if !hostValido(u.Hostname()) {
+		l.falha(msgInvalida, name)
+		return ""
+	}
+	if strings.ContainsAny(raw, "?#") || u.Path != "" {
+		l.falha("%s deve conter só esquema, host e porta opcional, sem path, query ou fragmento", name)
+		return ""
+	}
+	if strings.HasSuffix(u.Host, ":") || (u.Port() != "" && !portaValida(u.Port())) {
+		l.falha("%s precisa ter porta válida de 1 a 65535", name)
+		return ""
+	}
+	return raw
+}
+
+func portaValida(porta string) bool {
+	if porta == "" || porta[0] == '0' {
+		return false
+	}
+	for i := 0; i < len(porta); i++ {
+		if porta[i] < '0' || porta[i] > '9' {
+			return false
+		}
+	}
+	n, err := strconv.Atoi(porta)
+	return err == nil && n >= 1 && n <= 65535
+}
+
+func hostValido(host string) bool {
+	if _, err := netip.ParseAddr(host); err == nil {
+		return true
+	}
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	for rotulo := range strings.SplitSeq(host, ".") {
+		if rotulo == "" || len(rotulo) > 63 || rotulo[0] == '-' || rotulo[len(rotulo)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(rotulo); i++ {
+			c := rotulo[i]
+			ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'
+			if !ok {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // publicBaseURL decide se o processo está em produção (https): recusa
@@ -437,18 +531,12 @@ func (l *leitor) metricsAddr(name string, role Role) string {
 // Credenciais, query e fragmento são recusados para montar links. As
 // mensagens omitem o valor, que pode conter segredos.
 func (l *leitor) publicBaseURL(name string) string {
-	raw := l.obrigatoria(name)
-	if raw == "" {
-		return ""
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" ||
-		!(strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")) {
-		l.falha("%s precisa ser uma URL http(s) absoluta com host, como https://status.exemplo.com", name)
-		return ""
-	}
-	if u.User != nil {
-		l.falha("%s não pode trazer credenciais na URL (a parte com @ antes do host)", name)
+	_, raw, ok := l.urlHTTPBase(
+		name,
+		"%s precisa ser uma URL http(s) absoluta com host, como https://status.exemplo.com",
+		"%s não pode trazer credenciais na URL (a parte com @ antes do host)",
+	)
+	if !ok {
 		return ""
 	}
 	if strings.ContainsAny(raw, "?#") {
@@ -819,8 +907,11 @@ func (c *Config) LogValue() slog.Value {
 		slog.String("metrics_addr", c.MetricsAddr),
 		slog.String("public_base_url", c.PublicBaseURL),
 		slog.String("cors_origin", c.CORSOrigin),
+		slog.Int("trusted_proxies", len(c.TrustedProxies)),
 		slog.String("client_ip_header", c.ClientIPHeader),
 		slog.Int("probe_blocked_cidrs", len(c.ProbeBlockedCIDRs)),
+		slog.Int("argon2_max_concurrent", c.Argon2MaxConcurrent),
+		slog.Int("content_rules_per_host", c.ContentRulesPerHost),
 		slog.String("log_level", c.LogLevel.String()),
 		slog.String("database_url", "[REDACTED]"),
 		slog.String("master_key", "[REDACTED]"),
