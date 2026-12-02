@@ -4,21 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
 
-// Cada campo sensível sai como o marcador, e nada além dele: procurar no log
-// só o base64 das chaves deixaria passar os bytes crus ou a string de conexão
-// inteira, com a senha do banco.
-func TestLogValueRedigeCadaCampoSensivel(t *testing.T) {
-	env := validEnv()
-	env["DATABASE_URL"] = "postgres://stillon:senha-canaria@banco.exemplo/stillon"
-	env["RESEND_API_KEY"], env["EMAIL_FROM"] = "re_chave_canaria", "a@b.dev"
-	for nome, valor := range discordCanarios {
-		env[nome] = valor
-	}
+func lerConfigDoLog(t *testing.T, env map[string]string) (map[string]any, string) {
+	t.Helper()
 	cfg, err := Load(getenvFrom(env))
 	if err != nil {
 		t.Fatal(err)
@@ -31,9 +24,23 @@ func TestLogValueRedigeCadaCampoSensivel(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &registro); err != nil {
 		t.Fatalf("log não é JSON: %v", err)
 	}
+	return registro.Cfg, buf.String()
+}
+
+// Cada campo sensível sai como o marcador, e nada além dele: procurar no log
+// só o base64 das chaves deixaria passar os bytes crus ou a string de conexão
+// inteira, com a senha do banco.
+func TestLogValueRedigeCadaCampoSensivel(t *testing.T) {
+	env := validEnv()
+	env["DATABASE_URL"] = "postgres://stillon:senha-canaria@banco.exemplo/stillon"
+	env["RESEND_API_KEY"], env["EMAIL_FROM"] = "re_chave_canaria", "a@b.dev"
+	for nome, valor := range discordCanarios {
+		env[nome] = valor
+	}
+	cfgLog, bruto := lerConfigDoLog(t, env)
 	for _, nome := range []string{"DISCORD_OAUTH_CLIENT_SECRET", "DISCORD_BOT_TOKEN"} {
-		if strings.Contains(buf.String(), discordCanarios[nome]) {
-			t.Errorf("o log contém o valor de %s: %s", nome, buf.String())
+		if strings.Contains(bruto, discordCanarios[nome]) {
+			t.Errorf("o log contém o valor de %s: %s", nome, bruto)
 		}
 	}
 	for _, campo := range []string{
@@ -41,7 +48,7 @@ func TestLogValueRedigeCadaCampoSensivel(t *testing.T) {
 		"discord_oauth_client_secret", "discord_bot_token",
 	} {
 		t.Run(campo, func(t *testing.T) {
-			if got := registro.Cfg[campo]; got != "[REDACTED]" {
+			if got := cfgLog[campo]; got != "[REDACTED]" {
 				t.Errorf("%s = %v, queria [REDACTED]", campo, got)
 			}
 		})
@@ -178,4 +185,37 @@ func TestHostLocalIgnoraEspacoNasPontas(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLogValueIncluiContagensOperacionais(t *testing.T) {
+	t.Run("padroes", func(t *testing.T) {
+		got, _ := lerConfigDoLog(t, validEnv())
+		if got["trusted_proxies"] != float64(0) {
+			t.Errorf("trusted_proxies = %v, queria 0", got["trusted_proxies"])
+		}
+		querArgon2 := float64(min(runtime.GOMAXPROCS(0), 4))
+		if got["argon2_max_concurrent"] != querArgon2 {
+			t.Errorf("argon2_max_concurrent = %v, queria %v", got["argon2_max_concurrent"], querArgon2)
+		}
+		if got["content_rules_per_host"] != float64(5) {
+			t.Errorf("content_rules_per_host = %v, queria 5", got["content_rules_per_host"])
+		}
+	})
+
+	t.Run("configurados", func(t *testing.T) {
+		env := validEnv()
+		env["TRUSTED_PROXIES"] = "10.0.0.0/8, 2001:db8::/32"
+		env["ARGON2_MAX_CONCURRENT"] = "7"
+		env["CONTENT_RULES_PER_HOST"] = "12"
+		got, _ := lerConfigDoLog(t, env)
+		if got["trusted_proxies"] != float64(2) {
+			t.Errorf("trusted_proxies = %v, queria 2", got["trusted_proxies"])
+		}
+		if got["argon2_max_concurrent"] != float64(7) {
+			t.Errorf("argon2_max_concurrent = %v, queria 7", got["argon2_max_concurrent"])
+		}
+		if got["content_rules_per_host"] != float64(12) {
+			t.Errorf("content_rules_per_host = %v, queria 12", got["content_rules_per_host"])
+		}
+	})
 }
