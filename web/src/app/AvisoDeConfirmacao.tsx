@@ -1,3 +1,4 @@
+import { Mail } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Botao } from '@/components/ui/botao'
 import { mensagemDe } from '@/lib/api/mensagens'
@@ -52,12 +53,15 @@ export function AvisoDeConfirmacao({ email }: { email: string }) {
   return (
     <aside
       aria-label="Confirmação de e-mail"
-      className="grid gap-3 rounded-padrao border-l-4 border-primaria bg-primaria-100 p-4 text-sm sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-y-1"
+      className="grid gap-3 rounded-padrao border border-borda bg-primaria-100 p-4 text-sm sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-y-1"
     >
-      <p>
-        Confirme seu e-mail para criar monitores, canais e páginas. Enviamos um link para{' '}
-        <strong className="font-semibold break-all">{email}</strong>.
-      </p>
+      <div className="flex items-start gap-3">
+        <Mail aria-hidden="true" className="mt-1 size-4 shrink-0 text-primaria" />
+        <p className="min-w-0 flex-1">
+          Confirme seu e-mail para criar monitores, canais e páginas. Enviamos um link para{' '}
+          <strong className="font-semibold break-all">{email}</strong>.
+        </p>
+      </div>
       <p
         ref={confirmacao}
         // A T12 pede um papel de status explícito para leitores de tela.

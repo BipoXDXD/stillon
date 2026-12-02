@@ -1,4 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
+import { ClockAlert, TriangleAlert, UserX } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useApi, useSessao } from '@/app/contexto'
@@ -11,7 +12,7 @@ import { ApiError } from '@/lib/api/http'
 import { mensagemDe } from '@/lib/api/mensagens'
 import type { ListaDeProjetos } from '@/lib/api/schemas'
 import { cn } from '@/lib/utils'
-import { ESTILO_DO_LINK, MolduraPublica, TextoDeApoio } from '@/features/conta/comum'
+import { ESTILO_DO_LINK, MolduraPublica, SeloDeFluxo, TextoDeApoio } from '@/features/conta/comum'
 import { useEnvioUnico } from '@/features/configuracoes/useEnvioUnico'
 import { conviteSoNaMemoria, esquecerConvite, lerConvite } from './CapturaDoConvite'
 
@@ -63,6 +64,7 @@ export function PaginaAceitarConvite() {
   if (tela === 'indisponivel' || token === null) {
     return (
       <MolduraPublica>
+        <SeloDeFluxo icone={<ClockAlert className="size-6" />} tom="alerta" />
         <Titulo key="indisponivel" aba="Convite indisponível">
           Convite indisponível
         </Titulo>
@@ -78,11 +80,12 @@ export function PaginaAceitarConvite() {
   if (tela === 'outra-conta') {
     return (
       <MolduraPublica>
+        <SeloDeFluxo icone={<UserX className="size-6" />} tom="alerta" />
         <Titulo key="outra-conta" aba="Convite de outro e-mail">
           Convite de outro e-mail
         </Titulo>
-        <p>
-          Você entrou como <strong>{email}</strong>, mas o convite foi enviado para outro endereço.
+        <p className="rounded-padrao border border-borda bg-painel p-3 text-sm">
+          Você entrou como <strong className="font-semibold break-all">{email}</strong>, mas o convite foi enviado para outro endereço.
         </p>
         <TextoDeApoio>Saia e entre com a conta do e-mail que recebeu o convite.</TextoDeApoio>
         <BotaoDeSair className="w-full">Sair e entrar com outra conta</BotaoDeSair>
@@ -101,14 +104,15 @@ export function PaginaAceitarConvite() {
         Aceitar convite
       </Titulo>
       {email && (
-        <p>
-          Você está entrando como <strong>{email}</strong>.
+        <p className="rounded-padrao border border-borda bg-painel p-3 text-sm">
+          Você está entrando como <strong className="font-semibold break-all">{email}</strong>.
         </p>
       )}
       {semArmazenamento && (
-        <p className="rounded-padrao bg-degradado-100 p-3 text-sm text-degradado-700">
-          Não recarregue esta página: o navegador não guardou o convite.
-        </p>
+        <div className="flex items-start gap-2 rounded-padrao border border-borda bg-degradado-100 p-3 text-sm text-degradado-700">
+          <TriangleAlert aria-hidden="true" className="mt-1 size-4 shrink-0" />
+          <p className="min-w-0 flex-1">Não recarregue esta página: o navegador não guardou o convite.</p>
+        </div>
       )}
       <TextoDeApoio>Ao aceitar, o projeto aparece no seu painel com o papel definido por quem convidou.</TextoDeApoio>
       <ErroDoFormulario>{erro}</ErroDoFormulario>

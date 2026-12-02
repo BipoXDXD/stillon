@@ -139,4 +139,12 @@ describe('aviso de e-mail não confirmado', () => {
     await screen.findByRole('heading', { name: 'Painel' })
     await waitFor(() => expect(aviso()).toBeNull())
   })
+
+  it('usa borda contida em toda a volta (sem listra lateral) e ícone decorativo de e-mail', async () => {
+    await painelNaoConfirmado()
+    const el = avisoNaTela()
+    expect(el).toHaveClass('rounded-padrao', 'border', 'border-borda', 'bg-primaria-100')
+    expect(el).not.toHaveClass('border-l-4')
+    expect(el.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+  })
 })
