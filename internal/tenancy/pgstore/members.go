@@ -188,10 +188,7 @@ func (s *Store) Delete(ctx context.Context, actorID, projectID uuid.UUID, nomeCo
 		if err != nil {
 			return fmt.Errorf("travar o projeto a excluir: %w", err)
 		}
-		if l.IsDefault {
-			return tenancy.ErrDefaultProjectProtected
-		}
-		if nomeConfirmado != l.Name {
+		if nomeConfirmado != l {
 			return tenancy.ErrConfirmationMismatch
 		}
 		n, err := q.DeleteProject(ctx, projectID)

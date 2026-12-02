@@ -58,9 +58,9 @@ type ProjectRepository interface {
 	// Rename troca o nome do projeto (name já normalizado).
 	Rename(ctx context.Context, actorID, projectID uuid.UUID, name string) (ProjectSummary, error)
 	// Delete exclui o projeto, com os recursos, vínculos e convites dele, e
-	// audita project.deleted com actorID. Excluir é de owner (ErrForbidden);
-	// o Projeto padrão dá ErrDefaultProjectProtected, e nomeConfirmado (já
-	// aparado) diferente do nome gravado dá ErrConfirmationMismatch.
+	// audita project.deleted com actorID. Excluir é de owner (ErrForbidden),
+	// e nomeConfirmado (já aparado) diferente do nome gravado dá
+	// ErrConfirmationMismatch.
 	Delete(ctx context.Context, actorID, projectID uuid.UUID, nomeConfirmado string, now time.Time) error
 
 	// A transferência de titularidade (decisão D2), sob a trava dos membros.

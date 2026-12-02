@@ -381,23 +381,18 @@ func (q *Queries) LockTitularProjects(ctx context.Context, titularID uuid.UUID) 
 }
 
 const projectForDeletion = `-- name: ProjectForDeletion :one
-SELECT name, is_default FROM projects WHERE id = $1 FOR UPDATE
+SELECT name FROM projects WHERE id = $1 FOR UPDATE
 `
-
-type ProjectForDeletionRow struct {
-	Name      string
-	IsDefault bool
-}
 
 // Exclusão do projeto (PR 6.2), sob InProjectTx e depois da trava
 // stillon.members (LockProjectMembers). O FOR UPDATE espera as criações em
-// voo (ProjectTitularPlan, FOR KEY SHARE) e o renomear, e devolve o que a exclusão
-// confere: o Projeto padrão não sai, e o nome confirmado tem de ser o gravado.
-func (q *Queries) ProjectForDeletion(ctx context.Context, projectID uuid.UUID) (ProjectForDeletionRow, error) {
+// voo (ProjectTitularPlan, FOR KEY SHARE) e o renomear, e devolve o nome
+// gravado que o nome confirmado tem de igualar.
+func (q *Queries) ProjectForDeletion(ctx context.Context, projectID uuid.UUID) (string, error) {
 	row := q.db.QueryRow(ctx, projectForDeletion, projectID)
-	var i ProjectForDeletionRow
-	err := row.Scan(&i.Name, &i.IsDefault)
-	return i, err
+	var name string
+	err := row.Scan(&name)
+	return name, err
 }
 
 const projectTitularPlan = `-- name: ProjectTitularPlan :one

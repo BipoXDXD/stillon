@@ -15,8 +15,8 @@ import (
 )
 
 // ProjectHandlers serve os projetos do usuário. A lista e a criação são da
-// conta, e não de um projeto: as rotas ficam sem ProjetoPadrao nem
-// ProjetoDoCaminho, e não criam o Projeto padrão de quem ainda não tem.
+// conta, e não de um projeto: as rotas ficam sem ProjetoDoCaminho, e não
+// criam o Projeto padrão de quem ainda não tem.
 type ProjectHandlers struct {
 	svc *tenancy.Service
 }
@@ -121,9 +121,9 @@ func (h *ProjectHandlers) Rename(w http.ResponseWriter, r *http.Request) {
 
 // Delete é DELETE /api/v1/projects/{projectID} com {"name": ...}, o nome do
 // projeto digitado como confirmação: excluir é de owner (403 para os outros
-// papéis), o Projeto padrão é 409, e o nome diferente do gravado (caixa e
-// acentos contam; o espaço das pontas não) é 400. Atrás de ProjetoDoCaminho,
-// como o renomear: o não membro recebe o 404 de projeto inexistente.
+// papéis), e o nome diferente do gravado (caixa e acentos contam; o espaço das
+// pontas não) é 400. Atrás de ProjetoDoCaminho, como o renomear: o não membro
+// recebe o 404 de projeto inexistente.
 func (h *ProjectHandlers) Delete(w http.ResponseWriter, r *http.Request) {
 	sc, ok := escopo(w, r)
 	if !ok {
@@ -141,8 +141,6 @@ func (h *ProjectHandlers) Delete(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteError(w, r, apierr.CodeForbidden)
 	case errors.Is(err, tenancy.ErrProjectNotFound):
 		apierr.WriteError(w, r, apierr.CodeNotFound)
-	case errors.Is(err, tenancy.ErrDefaultProjectProtected):
-		apierr.WriteError(w, r, apierr.CodeDefaultProjectProtected)
 	case errors.Is(err, tenancy.ErrConfirmationMismatch):
 		campoInvalido(w, r, "name", "mismatch")
 	default:

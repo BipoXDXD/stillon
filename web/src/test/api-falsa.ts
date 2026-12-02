@@ -102,8 +102,6 @@ export const ERROS_DO_SERVIDOR = {
   invitation_other_account: 403,
   // O código da transferência de titularidade (PR 4.3).
   titular_transfer_target: 409,
-  // O código da exclusão de projeto (PR 6.2).
-  default_project_protected: 409,
   // Os códigos da exclusão de conta (PR 6.3).
   account_deletion_blocked: 409,
   operator_account: 409,
@@ -1052,7 +1050,6 @@ export function criarApiFalsa() {
       })),
       rotaP('delete', '', estrita(['name'], ({ pf, papel, corpo }) => {
         if (papel !== 'owner') return erro(403, 'forbidden')
-        if (pf.projeto.is_default) return erro(409, 'default_project_protected')
         if (typeof corpo.name !== 'string' || corpo.name.trim() !== pf.projeto.name) {
           return erro(400, 'validation_failed', [{ field: 'name', reason: 'mismatch' }])
         }

@@ -65,10 +65,11 @@ describe('contratos dos dados e exclusão', () => {
     await expect(r.api.excluirConta({ password: SENHA, totp_code: '123456' })).rejects.toMatchObject({ code: 'unexpected' })
   })
 
-  it('excluir projeto envia nome e preserva proteção do padrão', async () => {
+  it('excluir projeto envia nome e apaga inclusive o padrão', async () => {
     const r = await logado()
-    await expect(r.api.excluirProjeto(PROJETO_PADRAO, 'Projeto padrão')).rejects.toMatchObject({ code: 'default_project_protected' })
-    expect(r.falsa.corpos('DELETE /projects/:projectId')).toEqual([{ name: 'Projeto padrão' }])
+    await expect(r.api.excluirProjeto(PROJETO_PADRAO, 'Padrão')).resolves.toBeUndefined()
+    expect(r.falsa.corpos('DELETE /projects/:projectId')).toEqual([{ name: 'Padrão' }])
+    await expect(r.api.projetos()).resolves.toEqual({ items: [] })
   })
 })
 

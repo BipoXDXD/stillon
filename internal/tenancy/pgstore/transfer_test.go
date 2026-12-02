@@ -141,9 +141,10 @@ func TestProposeTransferAuthorizedInTx(t *testing.T) {
 	}
 }
 
-// O Projeto padrão não é transferido. Esta é a barreira do domínio; a do
-// banco está em TestDefaultProjectTransferRefusedInDB. Pode ser revisto pela
-// D4 do PR 7.
+// O Projeto padrão não é transferido (quem recebe já tem o dele). Esta é a
+// barreira do domínio; a do banco está em
+// TestDefaultProjectTransferRefusedInDB. A D4 do PR 7 (28/11) liberou só a
+// exclusão.
 func TestDefaultProjectTransferRefusedInDomain(t *testing.T) {
 	pool := testdb.New(t)
 	c := novaCessao(t, pool)
