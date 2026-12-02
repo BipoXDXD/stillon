@@ -155,6 +155,7 @@ test('página pública: faixa, legenda, fontes sob a CSP, título longo a 400 px
     ] as const) {
       await page.emulateMedia({ colorScheme: tema })
       await page.goto(`/p/${nossa.slug}`)
+      await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/favicon-stillon.svg')
       await expect(page.getByRole('heading', { level: 1, name: TITULO })).toBeVisible()
       await expect(page.getByText(FRASES)).toBeVisible()
       await expect(page.getByText(NOME, { exact: true })).toBeVisible()

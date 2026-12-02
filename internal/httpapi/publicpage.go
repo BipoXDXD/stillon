@@ -137,11 +137,11 @@ func comprimida(b []byte) []byte {
 }
 
 // politicaDaPagina é a CSP da página pública: o <style> com o nonce desta
-// resposta e as fontes do próprio host (/fonts/, servidas pelo painel na
-// mesma origem). Nada de script, imagem nem conexão.
+// resposta e as fontes (/fonts/) e o favicon (/favicon-stillon.svg) do
+// próprio host. Nada de script nem conexão.
 func politicaDaPagina(nonce string) string {
 	return "default-src 'none'; style-src 'nonce-" + nonce + "'; font-src 'self'; " +
-		"frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+		"img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 }
 
 // As páginas de erro são texto fixo e saem com a CSP de /verify/ (sem

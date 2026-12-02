@@ -334,8 +334,18 @@ func TestPublicPageColorsAreAccessible(t *testing.T) {
 				}
 			}
 			for _, e := range []string{"up", "degraded", "down", "unknown"} {
-				if r := contraste(corDe("."+e, "color"), corDe(".b."+e, "background")); r < 4.5 {
+				fundoDaFaixa := corDe(".b."+e, "background")
+				if r := contraste(corDe("."+e, "color"), fundoDaFaixa); r < 4.5 {
 					t.Errorf("faixa %s: %.2f:1, queria 4,5:1", e, r)
+				}
+				if r := contraste(corDe("."+e, "color"), corDe(".bi", "background")); r < 4.5 {
+					t.Errorf("faixa %s (ícone em .bi): %.2f:1, queria 4,5:1", e, r)
+				}
+				if r := contraste(corDe(".b strong", "color"), fundoDaFaixa); r < 4.5 {
+					t.Errorf("faixa %s (título): %.2f:1, queria 4,5:1", e, r)
+				}
+				if r := contraste(corDe(".b."+e+" p", "color"), fundoDaFaixa); r < 4.5 {
+					t.Errorf("faixa %s (detalhe): %.2f:1, queria 4,5:1", e, r)
 				}
 			}
 		})
