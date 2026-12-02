@@ -150,8 +150,8 @@ test('página pública: faixa, legenda, fontes sob a CSP, título longo a 400 px
 
     await page.setViewportSize({ width: 400, height: 800 })
     for (const [tema, fundo] of [
-      ['light', 'oklch(0.98 0.008 85)'],
-      ['dark', 'oklch(0.2 0.01 60)'],
+      ['light', 'oklch(0.975 0.004 135)'],
+      ['dark', 'oklch(0.175 0.007 150)'],
     ] as const) {
       await page.emulateMedia({ colorScheme: tema })
       await page.goto(`/p/${nossa.slug}`)
@@ -172,7 +172,7 @@ test('página pública: faixa, legenda, fontes sob a CSP, título longo a 400 px
             }),
           `${tema}: as fontes de /fonts/ carregam sob a CSP`,
         )
-        .toEqual(['Fraunces loaded', 'Inter loaded'])
+        .toEqual(['Fraunces loaded', 'Source Sans 3 loaded'])
       const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
       expect(axe.violations.map((v) => `${tema}: ${v.id} (${v.nodes.map((n) => n.target.join(' ')).join(', ')})`)).toEqual([])
       await controlePositivo(page, `página pública, ${tema}`)

@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
+import { CheckCircle2, ClockAlert } from 'lucide-react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate } from 'react-router'
@@ -14,6 +15,7 @@ import {
   CampoDeSenhaNova,
   marcarCamposDoServidor,
   MolduraPublica,
+  SeloDeFluxo,
   TextoDeApoio,
   useEnvioDoFormulario,
   useTokenDoFragmento,
@@ -37,6 +39,7 @@ export function PaginaRedefinirSenha() {
   if (invalido || token === null) {
     return (
       <MolduraPublica>
+        <SeloDeFluxo icone={<ClockAlert className="size-6" />} tom="alerta" />
         <Titulo key="invalido" aba="Link inválido ou vencido">
           Link inválido ou vencido
         </Titulo>
@@ -51,6 +54,7 @@ export function PaginaRedefinirSenha() {
   if (concluida) {
     return (
       <MolduraPublica>
+        <SeloDeFluxo icone={<CheckCircle2 className="size-6" />} />
         <Titulo key="concluida" aba="Senha redefinida">Senha redefinida</Titulo>
         <Botao asChild className="w-full">
           <Link to="/">Ir para o painel</Link>

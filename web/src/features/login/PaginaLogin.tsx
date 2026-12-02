@@ -1,15 +1,14 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useState } from 'react'
+import { Eye, EyeOff } from 'lucide-react'
+import { useId, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { z } from 'zod'
 import { useSessao } from '@/app/contexto'
-import { AvisoDeContexto } from '@/components/AvisoDeContexto'
-import { Marca } from '@/components/Marca'
 import { Titulo } from '@/components/Titulo'
 import { Botao } from '@/components/ui/botao'
 import { Campo, Entrada, ErroDoFormulario } from '@/components/ui/campo'
-import { LinkTerciario } from '@/features/conta/comum'
+import { LinkTerciario, MolduraPublica } from '@/features/conta/comum'
 import { useConfigDoCadastro } from '@/lib/api/consultas'
 import { ApiError } from '@/lib/api/http'
 import { mensagemDe } from '@/lib/api/mensagens'
@@ -51,9 +50,6 @@ function textoDoMotivoEm(state: unknown): string | undefined {
 
 const ID_MOTIVO = 'motivo-do-fim-da-sessao'
 
-// A frase de tom do login (spec do redesign, Telas 5). O dono troca aqui.
-const FRASE_DO_LOGIN = 'Seus serviços, vigiados de perto.'
-
 const esquemaSenha = z.object({
   // O cliente nunca é mais estrito que o servidor. O login do servidor só
   // apara os espaços (auth.NormalizeEmail), e o cadastro aceita o que o
@@ -75,7 +71,12 @@ export function PaginaLogin() {
   const navegar = useNavigate()
   const [desafio, setDesafio] = useState<string | null>(null)
   const [recuperacao, setRecuperacao] = useState(false)
+  const [senhaVisivel, setSenhaVisivel] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
+  const idEmail = useId()
+  const idSenha = useId()
+  const idErroEmail = `${idEmail}-erro`
+  const idErroSenha = `${idSenha}-erro`
   // Os links do cadastro só com a config dizendo enabled: é o único sinal
   // público de que o servidor manda e-mail. Desligado, carregando ou com a
   // config falhando, o login fica como era.
@@ -148,105 +149,137 @@ export function PaginaLogin() {
     }
   }
 
+  const erroEmail = senha.formState.errors.email?.message
+  const erroSenha = senha.formState.errors.senha?.message
+
   return (
-    <>
-      <AvisoDeContexto />
-      <main className="mx-auto max-w-md space-y-8 px-4 py-12 sm:py-16">
-        <div className="space-y-2">
-          <Marca tamanho="grande" />
-          <p className="font-display text-xl text-suave">{FRASE_DO_LOGIN}</p>
-        </div>
-        <div className="space-y-6 rounded-padrao border border-borda bg-superficie p-6 sombra-nivel-2 sm:p-8">
-          {/* O foco vai ao <h1> depois de a sessão acabar (é uma navegação), e
-              o leitor de tela lê o motivo junto, pela descrição. */}
-          <Titulo aba="Entrar" descritoPor={textoDoMotivo ? ID_MOTIVO : undefined}>
-            Entrar no StillOn
-          </Titulo>
-          {textoDoMotivo && (
-            <p id={ID_MOTIVO} className="rounded-padrao bg-painel p-3 text-sm">
-              {textoDoMotivo}
-            </p>
-          )}
-          <ErroDoFormulario>{erro}</ErroDoFormulario>
-          {desafio === null ? (
-            // key nos dois formulários: trocar de passo monta campos novos, em vez
-            // de o React reaproveitar o <input> do e-mail para o código.
-            <form key="senha" noValidate className="space-y-4" onSubmit={senha.handleSubmit(entrar)}>
-              {/* type="text" com inputMode="email": o <input type="email"> do
-                  Chromium entrega o domínio internacional em punycode no value,
-                  e o texto que chegaria ao servidor não seria o cadastrado. */}
-              <Campo rotulo="E-mail" erro={senha.formState.errors.email?.message}>
-                {(a) => (
-                  <Entrada
-                    {...a}
-                    type="text"
-                    inputMode="email"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    autoComplete="username"
-                    {...senha.register('email')}
-                  />
-                )}
-              </Campo>
-              <Campo rotulo="Senha" erro={senha.formState.errors.senha?.message}>
-                {(a) => (
-                  <Entrada
-                    {...a}
-                    type="password"
+    <MolduraPublica
+      rodape={
+        cadastroLigado ? (
+          <>
+            Ainda não tem conta? <LinkTerciario para="/signup">Criar conta</LinkTerciario>
+          </>
+        ) : undefined
+      }
+    >
+      {/* O foco vai ao <h1> depois de a sessão acabar (é uma navegação), e
+          o leitor de tela lê o motivo junto, pela descrição. */}
+      <Titulo aba="Entrar" descritoPor={textoDoMotivo ? ID_MOTIVO : undefined}>
+        Entrar no StillOn
+      </Titulo>
+      {textoDoMotivo && (
+        <p id={ID_MOTIVO} className="rounded-padrao border border-borda bg-painel p-3 text-sm text-texto">
+          {textoDoMotivo}
+        </p>
+      )}
+      <ErroDoFormulario>{erro}</ErroDoFormulario>
+      {desafio === null ? (
+        // key nos dois formulários: trocar de passo monta campos novos, em vez
+        // de o React reaproveitar o <input> do e-mail para o código.
+        <form key="senha" noValidate className="space-y-4" onSubmit={senha.handleSubmit(entrar)}>
+          {/* type="text" com inputMode="email": o <input type="email"> do
+              Chromium entrega o domínio internacional em punycode no value,
+              e o texto que chegaria ao servidor não seria o cadastrado. */}
+          <div className="space-y-2">
+            <div className="grupo-de-campos">
+              <div className="grupo-de-campos-item px-3 py-2">
+                <label htmlFor={idEmail} className="block text-meta font-semibold text-suave">
+                  E-mail
+                </label>
+                <input
+                  id={idEmail}
+                  type="text"
+                  inputMode="email"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  autoComplete="username"
+                  placeholder="voce@empresa.com"
+                  aria-describedby={erroEmail ? idErroEmail : undefined}
+                  aria-invalid={erroEmail ? true : undefined}
+                  className="block min-h-11 w-full min-w-0 bg-superficie text-base text-texto placeholder:text-apagado sm:text-sm"
+                  {...senha.register('email')}
+                />
+              </div>
+              <div className="grupo-de-campos-item px-3 py-2">
+                <label htmlFor={idSenha} className="block text-meta font-semibold text-suave">
+                  Senha
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id={idSenha}
+                    type={senhaVisivel ? 'text' : 'password'}
                     autoComplete="current-password"
                     autoFocus={voltou}
+                    aria-describedby={erroSenha ? idErroSenha : undefined}
+                    aria-invalid={erroSenha ? true : undefined}
+                    className="block min-h-11 w-full min-w-0 flex-1 bg-superficie text-base text-texto placeholder:text-apagado sm:text-sm"
                     {...senha.register('senha')}
                   />
-                )}
-              </Campo>
-              {cadastroLigado && (
-                <p className="text-sm">
-                  <LinkTerciario para="/forgot-password">Esqueci a senha</LinkTerciario>
-                </p>
-              )}
-              <Botao type="submit" className="w-full" disabled={senha.formState.isSubmitting}>
-                Entrar
-              </Botao>
-            </form>
-          ) : (
-            <form key="codigo" noValidate className="space-y-4" onSubmit={codigo.handleSubmit(verificar)}>
-              <Campo
-                rotulo={recuperacao ? 'Código de recuperação' : 'Código do aplicativo autenticador'}
-                ajuda={
-                  recuperacao ? '16 caracteres, cada código vale uma vez.' : 'Os 6 dígitos que o aplicativo mostra agora.'
-                }
-                erro={codigo.formState.errors.codigo?.message}
-              >
-                {(a) => (
-                  <Entrada
-                    {...a}
-                    autoFocus
-                    autoComplete="one-time-code"
-                    inputMode={recuperacao ? 'text' : 'numeric'}
-                    {...codigo.register('codigo')}
-                  />
-                )}
-              </Campo>
-              <Botao type="submit" className="w-full" disabled={codigo.formState.isSubmitting}>
-                Verificar
-              </Botao>
-              <Botao tipo="terciario" className="w-full" onClick={() => setRecuperacao((r) => !r)}>
-                {recuperacao ? 'Usar o código do aplicativo' : 'Usar um código de recuperação'}
-              </Botao>
-              {/* A mensagem de invalid_credentials manda voltar; o Voltar do
-                  navegador sairia do /login, porque o passo é estado da tela. */}
-              <Botao tipo="terciario" className="w-full" onClick={() => voltarASenha(null)}>
-                Voltar
-              </Botao>
-            </form>
+                  <Botao
+                    tipo="terciario"
+                    tamanho="icone"
+                    className="shrink-0"
+                    aria-label={senhaVisivel ? 'Ocultar caracteres' : 'Mostrar caracteres'}
+                    aria-pressed={senhaVisivel}
+                    onClick={() => setSenhaVisivel((v) => !v)}
+                  >
+                    {senhaVisivel ? <EyeOff aria-hidden="true" className="size-4" /> : <Eye aria-hidden="true" className="size-4" />}
+                  </Botao>
+                </div>
+              </div>
+            </div>
+            {erroEmail && (
+              <p id={idErroEmail} className="text-sm text-perigo">
+                {erroEmail}
+              </p>
+            )}
+            {erroSenha && (
+              <p id={idErroSenha} className="text-sm text-perigo">
+                {erroSenha}
+              </p>
+            )}
+          </div>
+          {cadastroLigado && (
+            <p className="text-sm">
+              <LinkTerciario para="/forgot-password">Esqueci a senha</LinkTerciario>
+            </p>
           )}
-        </div>
-        {cadastroLigado && (
-          <p className="text-center text-sm text-suave">
-            Ainda não tem conta? <LinkTerciario para="/signup">Criar conta</LinkTerciario>
-          </p>
-        )}
-      </main>
-    </>
+          <Botao type="submit" className="w-full" disabled={senha.formState.isSubmitting}>
+            Entrar
+          </Botao>
+        </form>
+      ) : (
+        <form key="codigo" noValidate className="space-y-4" onSubmit={codigo.handleSubmit(verificar)}>
+          <Campo
+            rotulo={recuperacao ? 'Código de recuperação' : 'Código do aplicativo autenticador'}
+            ajuda={
+              recuperacao ? '16 caracteres, cada código vale uma vez.' : 'Os 6 dígitos que o aplicativo mostra agora.'
+            }
+            erro={codigo.formState.errors.codigo?.message}
+          >
+            {(a) => (
+              <Entrada
+                {...a}
+                autoFocus
+                autoComplete="one-time-code"
+                inputMode={recuperacao ? 'text' : 'numeric'}
+                {...codigo.register('codigo')}
+              />
+            )}
+          </Campo>
+          <Botao type="submit" className="w-full" disabled={codigo.formState.isSubmitting}>
+            Verificar
+          </Botao>
+          <Botao tipo="terciario" className="w-full" onClick={() => setRecuperacao((r) => !r)}>
+            {recuperacao ? 'Usar o código do aplicativo' : 'Usar um código de recuperação'}
+          </Botao>
+          {/* A mensagem de invalid_credentials manda voltar; o Voltar do
+              navegador sairia do /login, porque o passo é estado da tela. */}
+          <Botao tipo="terciario" className="w-full" onClick={() => voltarASenha(null)}>
+            Voltar
+          </Botao>
+        </form>
+      )}
+    </MolduraPublica>
   )
 }

@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
+import { Lock } from 'lucide-react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link } from 'react-router'
@@ -18,6 +19,7 @@ import {
   LinkTerciario,
   marcarCamposDoServidor,
   MolduraPublica,
+  SeloDeFluxo,
   TextoDeApoio,
   useDesafio,
   useEnvioDoFormulario,
@@ -43,6 +45,7 @@ export function PaginaEsqueciSenha() {
   if (config.data && !config.data.enabled) {
     return (
       <MolduraPublica>
+        <SeloDeFluxo icone={<Lock className="size-6" />} tom="alerta" />
         <Titulo key="fechado" aba={TITULO}>
           {TITULO}
         </Titulo>
@@ -119,6 +122,7 @@ export function PaginaEsqueciSenha() {
                     autoCapitalize="none"
                     spellCheck={false}
                     autoComplete="username"
+                    placeholder="voce@empresa.com"
                     {...form.register('email')}
                   />
                 )}

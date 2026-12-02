@@ -1,11 +1,12 @@
+import { CircleAlert } from 'lucide-react'
 import { useId, type ComponentProps, type ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
 // 44 px de altura (alvo de toque) e 16 px de fonte no celular: abaixo disso o
 // Safari do iPhone amplia a página ao focar o campo. A borda é a de controle
-// (3:1); o foco é o anel índigo de 3 px do :focus-visible global.
+// (3:1); o foco é o anel verde de 3 px do :focus-visible global.
 export const estiloDeEntrada =
-  'block min-h-11 w-full min-w-0 rounded-padrao border border-borda-controle bg-superficie px-3 py-2 text-base text-texto placeholder:text-apagado aria-invalid:border-perigo sm:text-sm'
+  'block min-h-11 w-full min-w-0 rounded-padrao border border-borda-controle bg-superficie px-3 py-2 text-base text-texto transition-[border-color,background-color] duration-150 ease-out placeholder:text-apagado aria-invalid:border-perigo sm:text-sm'
 
 export type AcessibilidadeDoCampo = { id: string; 'aria-describedby'?: string; 'aria-invalid'?: boolean }
 
@@ -97,8 +98,12 @@ export function Opcao({
 export function ErroDoFormulario({ children }: { children?: ReactNode }) {
   if (!children) return null
   return (
-    <p role="alert" className="rounded-padrao border border-perigo bg-fora-100 p-3 text-sm text-perigo">
-      {children}
-    </p>
+    <div
+      role="alert"
+      className="flex items-start gap-2 rounded-padrao border border-perigo bg-fora-100 p-3 text-sm text-perigo"
+    >
+      <CircleAlert aria-hidden="true" className="mt-1 size-4 shrink-0" />
+      <p className="min-w-0 flex-1">{children}</p>
+    </div>
   )
 }

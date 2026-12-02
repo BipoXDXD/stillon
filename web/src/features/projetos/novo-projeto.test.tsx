@@ -190,4 +190,12 @@ describe('sem projetos', () => {
     expect(within(menu).queryAllByRole('menuitemradio')).toEqual([])
     expect(within(menu).getByRole('menuitem', { name: 'Novo projeto' })).toBeInTheDocument()
   })
+
+  it('usa o componente EstadoVazio com emblema circular suave', async () => {
+    await renderizarPainel('/', { antes: semProjetos })
+    await screen.findByRole('heading', { level: 1, name: 'Nenhum projeto' })
+    const vazio = screen.getByRole('main').querySelector('[data-slot="estado-vazio"]')
+    expect(vazio).not.toBeNull()
+    expect(vazio?.querySelector('[aria-hidden="true"]')).toHaveClass('rounded-full', 'bg-primaria-100', 'text-primaria')
+  })
 })

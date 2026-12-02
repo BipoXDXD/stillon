@@ -13,7 +13,7 @@ export type TipoDeBotao = 'primario' | 'secundario' | 'terciario' | 'perigo'
 export type TamanhoDeBotao = 'normal' | 'pequeno' | 'icone'
 
 const variantes = cva(
-  'inline-flex min-h-11 items-center justify-center gap-2 rounded-padrao font-semibold whitespace-nowrap disabled:pointer-events-none disabled:opacity-60 aria-disabled:opacity-60',
+  'inline-flex min-h-11 items-center justify-center gap-2 rounded-padrao font-semibold whitespace-nowrap transition-[background-color,border-color,color,transform] duration-150 ease-out active:scale-[0.98] motion-reduce:active:scale-100 disabled:pointer-events-none disabled:opacity-60 aria-disabled:opacity-60',
   {
     variants: {
       tipo: {

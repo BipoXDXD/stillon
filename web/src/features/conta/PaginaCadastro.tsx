@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
+import { Lock } from 'lucide-react'
 import { useId, useState } from 'react'
 import { useForm, type UseFormRegisterReturn } from 'react-hook-form'
 import { Link } from 'react-router'
@@ -21,6 +22,7 @@ import {
   LinkTerciario,
   marcarCamposDoServidor,
   MolduraPublica,
+  SeloDeFluxo,
   TextoDeApoio,
   useDesafio,
   useEnvioDoFormulario,
@@ -48,6 +50,7 @@ export function PaginaCadastro() {
   if (config.data && !config.data.enabled) {
     return (
       <MolduraPublica>
+        <SeloDeFluxo icone={<Lock className="size-6" />} tom="alerta" />
         <Titulo key="fechado" aba="Cadastro fechado">
           Cadastro fechado
         </Titulo>
@@ -134,6 +137,7 @@ export function PaginaCadastro() {
                     autoCapitalize="none"
                     spellCheck={false}
                     autoComplete="email"
+                    placeholder="voce@empresa.com"
                     {...form.register('email')}
                   />
                 )}
