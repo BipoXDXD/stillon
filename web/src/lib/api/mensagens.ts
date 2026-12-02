@@ -28,7 +28,6 @@ const porCodigo: Record<string, string> = {
   heartbeat_limit_reached: 'Limite de heartbeats da conta atingido.',
   channel_limit_reached: 'Limite de canais deste projeto atingido.',
   project_limit_reached: 'Limite de projetos atingido.',
-  default_project_protected: 'O Projeto padrão não pode ser excluído.',
   // A exclusão de conta (PR 6.3).
   account_deletion_blocked: 'Transfira a titularidade ou remova os membros dos projetos compartilhados antes de excluir a conta.',
   operator_account: 'A conta do operador não pode ser excluída pela API.',

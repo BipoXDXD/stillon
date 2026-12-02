@@ -139,29 +139,117 @@ func TestExcluirProjetoSoOwner(t *testing.T) {
 	}
 }
 
-// O Projeto padrão não é excluído, nem pelo titular com o nome certo; a linha
-// e os recursos dele ficam.
-func TestExcluirProjetoPadraoRecusa409(t *testing.T) {
+// Depois do 7.3 (D4 = A), o Projeto padrão pode ser excluído pelo owner como
+// qualquer outro projeto: os recursos dele somem em cascata, os de outros
+// projetos ficam, e audit_log registra a exclusão.
+// Sabotagem: manter a checagem de is_default em pgstore.Store.Delete.
+func TestExcluirProjetoPadraoPermitido(t *testing.T) {
 	a := newAPI(t)
-	padrao := testdb.ProjetoPadrao(t, a.userID)
-	var nome string
-	if err := testdb.Admin(t).QueryRow(context.Background(),
-		`SELECT name FROM projects WHERE id = $1`, padrao).Scan(&nome); err != nil {
-		t.Fatal(err)
-	}
-	r := semearRecursos(t, a.userID, padrao, "padrao-"+padrao.String()[:8])
-	antes := contagemDoProjeto(t, padrao, r)
+	p0 := testdb.ProjetoPadrao(t, a.userID)
+	p1 := testdb.NovoProjeto(t, a.userID, "Outro")
+	r0 := semearRecursos(t, a.userID, p0, "padrao-"+p0.String()[:8])
+	r1 := semearRecursos(t, a.userID, p1, "outro-"+p1.String()[:8])
+	antesP1 := contagemDoProjeto(t, p1, r1)
 
 	conferirCasos(t, a, []casoDeRota{
-		{"titular exclui o padrão", http.MethodDelete, rotaDoProjeto(padrao), tokenDe(t, a, a.userID),
-			comNome(nome), http.StatusConflict, "default_project_protected", nil},
+		{"titular exclui o padrão", http.MethodDelete, rotaDoProjeto(p0), tokenDe(t, a, a.userID),
+			comNome(tenancy.DefaultProjectName), http.StatusNoContent, "", nil},
 	})
-	if !projetoExiste(t, padrao) {
-		t.Fatal("o Projeto padrão sumiu")
+	if projetoExiste(t, p0) {
+		t.Fatal("o Projeto padrão continua depois do 204")
 	}
-	if depois := contagemDoProjeto(t, padrao, r); !maps.Equal(antes, depois) {
-		t.Errorf("os recursos do padrão mudaram: antes %v, depois %v", antes, depois)
+	if n := contarComoAdmin(t, `SELECT count(*) FROM targets WHERE id = $1`, r0.alvo); n != 0 {
+		t.Errorf("alvo do Projeto padrão excluído ainda tem %d linha(s)", n)
 	}
+	if depoisP1 := contagemDoProjeto(t, p1, r1); !maps.Equal(antesP1, depoisP1) {
+		t.Errorf("os recursos de p1 mudaram: antes %v, depois %v", antesP1, depoisP1)
+	}
+	if n := contarComoAdmin(t, `SELECT count(*) FROM audit_log
+		 WHERE action = 'project.deleted' AND entity = 'project' AND entity_id = $1 AND user_id = $2`,
+		p0, a.userID); n != 1 {
+		t.Errorf("audit_log tem %d project.deleted do padrão, queria 1", n)
+	}
+}
+
+// Depois de excluir o Projeto padrão, nada o recria automaticamente: GET
+// /projects devolve só os restantes (ou lista vazia se era o único), e a vaga
+// na cota de projetos volta a ficar livre.
+// Sabotagem: chamar storage.CriarProjetoPadraoNaTx dentro de List.
+func TestSemProjetoPadraoNadaORecria(t *testing.T) {
+	t.Run("com outro projeto e no teto", func(t *testing.T) {
+		a := newAPI(t)
+		tok := tokenDe(t, a, a.userID)
+		p0 := testdb.ProjetoPadrao(t, a.userID)
+		p1 := testdb.NovoProjeto(t, a.userID, "Extra 1")
+		for i := 3; i <= tenancy.LimitesDe(false).Projetos; i++ {
+			testdb.NovoProjeto(t, a.userID, "Extra")
+		}
+
+		conferirCasos(t, a, []casoDeRota{
+			{"exclui o padrão", http.MethodDelete, rotaDoProjeto(p0), tok, comNome(tenancy.DefaultProjectName),
+				http.StatusNoContent, "", nil},
+		})
+		resp := chamar(t, a, http.MethodGet, rotaDeProjetos, tok, nil)
+		var lista struct {
+			Items []struct {
+				ID        string `json:"id"`
+				IsDefault bool   `json:"is_default"`
+			} `json:"items"`
+		}
+		lerCorpo(t, resp, &lista)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET /projects deu %d, queria 200", resp.StatusCode)
+		}
+		if len(lista.Items) != tenancy.LimitesDe(false).Projetos-1 {
+			t.Fatalf("GET /projects trouxe %d projetos, queria %d", len(lista.Items), tenancy.LimitesDe(false).Projetos-1)
+		}
+		for _, item := range lista.Items {
+			if item.ID == p0.String() || item.IsDefault {
+				t.Errorf("o Projeto padrão voltou em GET /projects: %+v", item)
+			}
+		}
+		if !slicesContainsID(lista.Items, p1.String()) {
+			t.Errorf("p1 (%s) sumiu de GET /projects", p1)
+		}
+		if n := contarComoAdmin(t, `SELECT count(*) FROM projects WHERE titular_id = $1 AND is_default`, a.userID); n != 0 {
+			t.Errorf("admin ainda conta %d Projeto padrão depois de excluir", n)
+		}
+		conferirCasos(t, a, []casoDeRota{
+			{"vaga do padrão liberada", http.MethodPost, rotaDeProjetos, tok, comNome("Novo após padrão"),
+				http.StatusCreated, "", nil},
+		})
+	})
+
+	t.Run("único projeto", func(t *testing.T) {
+		a := newAPI(t)
+		b := outroUsuario(t, a)
+		tokB := tokenDe(t, a, b)
+		p0 := testdb.ProjetoPadrao(t, b)
+
+		conferirCasos(t, a, []casoDeRota{
+			{"exclui único padrão", http.MethodDelete, rotaDoProjeto(p0), tokB, comNome(tenancy.DefaultProjectName),
+				http.StatusNoContent, "", nil},
+		})
+		status, corpo := lerCru(t, a, http.MethodGet, rotaDeProjetos, tokB, nil)
+		if status != http.StatusOK || corpo != `{"items":[]}`+"\n" && corpo != `{"items":[]}` {
+			t.Errorf("GET /projects sem nenhum projeto = %d %q, queria 200 {\"items\":[]}", status, corpo)
+		}
+		if n := contarComoAdmin(t, `SELECT count(*) FROM projects WHERE titular_id = $1`, b); n != 0 {
+			t.Errorf("B ainda tem %d projeto(s) depois de excluir o único", n)
+		}
+	})
+}
+
+func slicesContainsID(items []struct {
+	ID        string `json:"id"`
+	IsDefault bool   `json:"is_default"`
+}, id string) bool {
+	for _, it := range items {
+		if it.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // A confirmação é o nome gravado, com caixa exata; o espaço das pontas não

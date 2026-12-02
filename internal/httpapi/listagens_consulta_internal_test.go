@@ -42,11 +42,11 @@ func TestListingsRejectQueryOutsideTheAllowlist(t *testing.T) {
 		// deOutraRota é aceito em outra listagem: a allowlist varia por rota.
 		deOutraRota string
 	}{
-		{"GET /targets", noProjetoPadrao(alvos.List), "status=open"},
-		{"GET /incidents", noProjetoPadrao(incidentes.List), "tag=web"},
-		{"GET /heartbeats", noProjetoPadrao(heartbeats.List), "status=open"},
-		{"GET /heartbeats/{id}/events", noProjetoPadrao(heartbeats.Events), "status=open"},
-		{"GET /heartbeats/{id}/incidents", noProjetoPadrao(heartbeats.Incidents), "target_id=1"},
+		{"GET /targets", noProjetoCaminho(alvos.List), "status=open"},
+		{"GET /incidents", noProjetoCaminho(incidentes.List), "tag=web"},
+		{"GET /heartbeats", noProjetoCaminho(heartbeats.List), "status=open"},
+		{"GET /heartbeats/{id}/events", noProjetoCaminho(heartbeats.Events), "status=open"},
+		{"GET /heartbeats/{id}/incidents", noProjetoCaminho(heartbeats.Incidents), "target_id=1"},
 	} {
 		for _, consulta := range append(slices.Clone(consultasRecusadasEmToda), rota.deOutraRota) {
 			t.Run(rota.nome+"?"+consulta, func(t *testing.T) {
@@ -70,6 +70,7 @@ func listarSemServico(t *testing.T, handler http.HandlerFunc, consulta string) (
 	}
 	pedido := httptest.NewRequest(http.MethodGet, "/listagem?"+consulta, nil)
 	pedido.Header.Set("Authorization", "Bearer "+token)
+	pedido.SetPathValue("projectID", uuid.NewString())
 	pedido.SetPathValue("id", uuid.NewString())
 	resposta = httptest.NewRecorder()
 	defer func() { chegouAoServico = recover() != nil }()

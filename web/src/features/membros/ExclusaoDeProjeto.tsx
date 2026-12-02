@@ -14,10 +14,10 @@ import { mensagemDe } from '@/lib/api/mensagens'
 import type { ListaDeProjetos } from '@/lib/api/schemas'
 import { ErroNoDialogo, useEnvioUnico } from './comum'
 
-// O padrão continua protegido no servidor. O papel limita a oferta da ação;
-// a autorização e a confirmação do nome são conferidas de novo pela API.
+// O papel limita a oferta da ação; a autorização e a confirmação do nome são
+// conferidas de novo pela API. Inclusive o Projeto padrão pode ser excluído.
 export function ExclusaoDeProjeto() {
-  const { id, nome, papel, padrao } = useProjeto()
+  const { id, nome, papel } = useProjeto()
   const api = useApi()
   const { sessao } = useSessao()
   const qc = useQueryClient()
@@ -47,7 +47,7 @@ export function ExclusaoDeProjeto() {
     return () => { invalidar(); parar() }
   }, [sessao])
 
-  if (papel !== 'owner' || padrao) return null
+  if (papel !== 'owner') return null
 
   const mudar = (v: boolean) => {
     if (envio.enviando) return

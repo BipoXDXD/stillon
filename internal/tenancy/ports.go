@@ -35,9 +35,6 @@ type ProjectRepository interface {
 	// Membership devolve o escopo de userID em projectID. Não membro, projeto
 	// inexistente e suspensão (do membro ou do titular) dão ErrProjectNotFound.
 	Membership(ctx context.Context, userID, projectID uuid.UUID) (ProjectScope, error)
-	// EnsureDefault garante o Projeto padrão de userID, com ele como owner, e
-	// devolve o escopo nele. Chamadas repetidas ou simultâneas criam um só.
-	EnsureDefault(ctx context.Context, userID uuid.UUID, now time.Time) (ProjectScope, error)
 	// ListForUser lista os projetos de que userID é membro, o padrão primeiro.
 	ListForUser(ctx context.Context, userID uuid.UUID) ([]ProjectSummary, error)
 	// Create grava o projeto (is_default = false) e o vínculo owner do titular
@@ -61,9 +58,9 @@ type ProjectRepository interface {
 	// Rename troca o nome do projeto (name já normalizado).
 	Rename(ctx context.Context, actorID, projectID uuid.UUID, name string) (ProjectSummary, error)
 	// Delete exclui o projeto, com os recursos, vínculos e convites dele, e
-	// audita project.deleted com actorID. Excluir é de owner (ErrForbidden);
-	// o Projeto padrão dá ErrDefaultProjectProtected, e nomeConfirmado (já
-	// aparado) diferente do nome gravado dá ErrConfirmationMismatch.
+	// audita project.deleted com actorID. Excluir é de owner (ErrForbidden),
+	// e nomeConfirmado (já aparado) diferente do nome gravado dá
+	// ErrConfirmationMismatch.
 	Delete(ctx context.Context, actorID, projectID uuid.UUID, nomeConfirmado string, now time.Time) error
 
 	// A transferência de titularidade (decisão D2), sob a trava dos membros.

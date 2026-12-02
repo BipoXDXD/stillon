@@ -30,12 +30,6 @@ func (s *Service) Scope(ctx context.Context, userID, projectID uuid.UUID) (Proje
 	return s.repo.Membership(ctx, userID, projectID)
 }
 
-// DefaultScope devolve o escopo de userID no Projeto padrão dele, criando o
-// projeto se ainda não existir.
-func (s *Service) DefaultScope(ctx context.Context, userID uuid.UUID) (ProjectScope, error) {
-	return s.repo.EnsureDefault(ctx, userID, s.clk.Now())
-}
-
 // List devolve os projetos de que userID é membro.
 func (s *Service) List(ctx context.Context, userID uuid.UUID) ([]ProjectSummary, error) {
 	return s.repo.ListForUser(ctx, userID)

@@ -140,10 +140,10 @@ SELECT r.id::uuid AS id, r.url::text AS url
 
 -- Exclusão do projeto (PR 6.2), sob InProjectTx e depois da trava
 -- stillon.members (LockProjectMembers). O FOR UPDATE espera as criações em
--- voo (ProjectTitularPlan, FOR KEY SHARE) e o renomear, e devolve o que a exclusão
--- confere: o Projeto padrão não sai, e o nome confirmado tem de ser o gravado.
+-- voo (ProjectTitularPlan, FOR KEY SHARE) e o renomear, e devolve o nome
+-- gravado que o nome confirmado tem de igualar.
 -- name: ProjectForDeletion :one
-SELECT name, is_default FROM projects WHERE id = sqlc.arg(project_id) FOR UPDATE;
+SELECT name FROM projects WHERE id = sqlc.arg(project_id) FOR UPDATE;
 
 -- projects_do_projeto_delete (00055) só alcança o projeto do escopo; os
 -- recursos, vínculos e convites saem pela cascata das FKs.

@@ -333,7 +333,6 @@ func TestVerificacaoDeCanalSuprimidaPreservaEstado(t *testing.T) {
 	a := apiComTetoDeVerificacao(t, 1)
 	ctx := context.Background()
 	tok := tokenDe(t, a, a.userID)
-	legado := "/api/v1/channels" // rota antiga até o 7.3
 	projeto := "/api/v1/projects/" + testdb.ProjetoPadrao(t, a.userID).String() + "/channels"
 	criar := func(caminho, email string) canalJSON {
 		t.Helper()
@@ -369,7 +368,7 @@ func TestVerificacaoDeCanalSuprimidaPreservaEstado(t *testing.T) {
 		}
 	}
 
-	comLink := criar(legado, "com-link@exemplo.com")
+	comLink := criar(projeto, "com-link@exemplo.com")
 	linkAnterior := a.email.token(t)
 	antes := lerCanal(comLink.ID)
 	a.clk.Advance(time.Minute)
@@ -395,7 +394,7 @@ func TestVerificacaoDeCanalSuprimidaPreservaEstado(t *testing.T) {
 
 	a.clk.Advance(24 * time.Hour)
 	tok = tokenDe(t, a, a.userID)
-	reenviar(legado + "/" + semLink.ID)
+	reenviar(projeto + "/" + semLink.ID)
 	novo := a.email.token(t)
 	if novo == linkAnterior {
 		t.Fatal("reenvio do canal sem token após a renovação do teto não gerou um link")
@@ -555,13 +554,15 @@ func TestChannelSendsHaveTheirOwnRateLimit(t *testing.T) {
 	canaisDe(t, a, a.userID, tok) // falha se o GET também estiver no balde de envio
 }
 
-// As gêmeas de envio gastam o mesmo balde das rotas antigas: com o relógio
-// parado, 3 criações e 2 reenvios pelo projeto esgotam a rajada, o sexto envio
-// e a criação pela rota antiga dão 429, e a leitura do projeto fica de fora.
+// Criação e reenvio de canal dividem o mesmo balde por usuário entre projetos:
+// com o relógio parado, 3 criações e 2 reenvios no padrão esgotam a rajada, o
+// sexto envio (no reenvio e na criação em outro projeto) dá 429, e a leitura
+// fica de fora.
 func TestProjectChannelSendsShareTheSendBucket(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
 	noProjeto := "/api/v1/projects/" + testdb.ProjetoPadrao(t, a.userID).String() + "/channels"
+	outroProjeto := "/api/v1/projects/" + testdb.NovoProjeto(t, a.userID, "Outro").String() + "/channels"
 	for i := 1; i <= 3; i++ {
 		status, corpo := lerCru(t, a, http.MethodPost, noProjeto, tok,
 			map[string]string{"kind": "discord", "url": webhookDeTeste})
@@ -580,10 +581,10 @@ func TestProjectChannelSendsShareTheSendBucket(t *testing.T) {
 	if erro, _ := decodificar(t, corpo)["error"].(map[string]any); status != http.StatusTooManyRequests || erro["code"] != "rate_limited" {
 		t.Fatalf("sexto envio (reenvio pelo projeto) deu %d, queria 429 rate_limited: %s", status, corpo)
 	}
-	resp := chamar(t, a, http.MethodPost, "/api/v1/channels", tok, map[string]string{"kind": "discord", "url": webhookDeTeste}) // rota antiga até o 7.3
+	resp := chamar(t, a, http.MethodPost, outroProjeto, tok, map[string]string{"kind": "discord", "url": webhookDeTeste})
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusTooManyRequests {
-		t.Errorf("criação pela rota antiga deu %d, queria 429: o balde de envio é um só", resp.StatusCode)
+		t.Errorf("criação no outro projeto deu %d, queria 429: o balde de envio é por usuário", resp.StatusCode)
 	}
 	if status, corpo := lerCru(t, a, http.MethodGet, noProjeto, tok, nil); status != http.StatusOK {
 		t.Errorf("GET %s deu %d, queria 200: a leitura não gasta o balde de envio: %s", noProjeto, status, corpo)

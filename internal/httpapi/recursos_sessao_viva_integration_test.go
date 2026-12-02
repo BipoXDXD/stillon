@@ -130,13 +130,6 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 		{"POST /api/v1/projects/{projectID}/titular-transfer/accept", noProjeto + "/titular-transfer/accept", nil},
 		{"DELETE /api/v1/projects/{projectID}/titular-transfer", noProjeto + "/titular-transfer", nil},
 		{"POST /api/v1/invitations/accept", "/api/v1/invitations/accept", map[string]string{"token": strings.Repeat("A", 43)}},
-		{"GET /api/v1/targets", "/api/v1/targets", nil},                                                             // rota antiga até o 7.3
-		{"POST /api/v1/targets", "/api/v1/targets", alvoValido},                                                     // rota antiga até o 7.3
-		{"GET /api/v1/targets/summary", "/api/v1/targets/summary", nil},                                             // rota antiga até o 7.3
-		{"GET /api/v1/targets/{id}", "/api/v1/targets/" + alvo, nil},                                                // rota antiga até o 7.3
-		{"PATCH /api/v1/targets/{id}", "/api/v1/targets/" + alvo, map[string]string{"name": "alterado sem sessão"}}, // rota antiga até o 7.3
-		{"DELETE /api/v1/targets/{id}", "/api/v1/targets/" + alvo, nil},                                             // rota antiga até o 7.3
-		{"GET /api/v1/targets/{id}/checks", "/api/v1/targets/" + alvo + "/checks", nil},                             // rota antiga até o 7.3
 		{"GET /api/v1/projects/{projectID}/targets", noProjeto + "/targets", nil},
 		{"POST /api/v1/projects/{projectID}/targets", noProjeto + "/targets", alvoValido},
 		{"GET /api/v1/projects/{projectID}/targets/summary", noProjeto + "/targets/summary", nil},
@@ -144,39 +137,16 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 		{"PATCH /api/v1/projects/{projectID}/targets/{id}", noProjeto + "/targets/" + alvo, map[string]string{"name": "alterado sem sessão"}},
 		{"DELETE /api/v1/projects/{projectID}/targets/{id}", noProjeto + "/targets/" + alvo, nil},
 		{"GET /api/v1/projects/{projectID}/targets/{id}/checks", noProjeto + "/targets/" + alvo + "/checks", nil},
-		{"GET /api/v1/incidents", "/api/v1/incidents", nil},                                     // rota antiga até o 7.3
-		{"POST /api/v1/incidents/{id}/ack", "/api/v1/incidents/" + incidentes[0] + "/ack", nil}, // rota antiga até o 7.3
 		{"GET /api/v1/projects/{projectID}/incidents", noProjeto + "/incidents", nil},
 		{"POST /api/v1/projects/{projectID}/incidents/{id}/ack", noProjeto + "/incidents/" + incidentes[0] + "/ack", nil},
-		{"GET /api/v1/channels", "/api/v1/channels", nil},                                                               // rota antiga até o 7.3
-		{"POST /api/v1/channels", "/api/v1/channels", map[string]string{"kind": "email", "email": "outro@exemplo.com"}}, // rota antiga até o 7.3
-		{"PATCH /api/v1/channels/{id}", "/api/v1/channels/" + canal.ID, map[string]bool{"enabled": false}},              // rota antiga até o 7.3
-		{"POST /api/v1/channels/{id}/verify/resend", "/api/v1/channels/" + canal.ID + "/verify/resend", nil},            // rota antiga até o 7.3
-		{"DELETE /api/v1/channels/{id}", "/api/v1/channels/" + canal.ID, nil},                                           // rota antiga até o 7.3
 		{"GET /api/v1/projects/{projectID}/channels", noProjeto + "/channels", nil},
 		{"POST /api/v1/projects/{projectID}/channels", noProjeto + "/channels", map[string]string{"kind": "email", "email": "outro@exemplo.com"}},
 		{"PATCH /api/v1/projects/{projectID}/channels/{id}", noProjeto + "/channels/" + canal.ID, map[string]bool{"enabled": false}},
 		{"POST /api/v1/projects/{projectID}/channels/{id}/verify/resend", noProjeto + "/channels/" + canal.ID + "/verify/resend", nil},
 		{"DELETE /api/v1/projects/{projectID}/channels/{id}", noProjeto + "/channels/" + canal.ID, nil},
-		{"GET /api/v1/status-pages", "/api/v1/status-pages", nil},                                                        // rota antiga até o 7.3
-		{"POST /api/v1/status-pages", "/api/v1/status-pages", map[string]string{"slug": "nova-pagina", "title": "Nova"}}, // rota antiga até o 7.3
-		{"PATCH /api/v1/status-pages/{id}", "/api/v1/status-pages/" + pagina.ID, map[string]bool{"published": true}},     // rota antiga até o 7.3
 		{"GET /api/v1/projects/{projectID}/status-pages", noProjeto + "/status-pages", nil},
 		{"POST /api/v1/projects/{projectID}/status-pages", noProjeto + "/status-pages", map[string]string{"slug": "nova-pagina", "title": "Nova"}},
 		{"PATCH /api/v1/projects/{projectID}/status-pages/{id}", noProjeto + "/status-pages/" + pagina.ID, map[string]bool{"published": true}},
-		{"GET /api/v1/heartbeats", "/api/v1/heartbeats", nil},                                                                                     // rota antiga até o 7.3
-		{"POST /api/v1/heartbeats", "/api/v1/heartbeats", corpoDePeriodo},                                                                         // rota antiga até o 7.3
-		{"GET /api/v1/heartbeats/{id}", "/api/v1/heartbeats/" + hb, nil},                                                                          // rota antiga até o 7.3
-		{"PATCH /api/v1/heartbeats/{id}", "/api/v1/heartbeats/" + hb, map[string]string{"name": "outro"}},                                         // rota antiga até o 7.3
-		{"DELETE /api/v1/heartbeats/{id}", "/api/v1/heartbeats/" + hb, nil},                                                                       // rota antiga até o 7.3
-		{"POST /api/v1/heartbeats/{id}/token/rotate", "/api/v1/heartbeats/" + hb + "/token/rotate", nil},                                          // rota antiga até o 7.3
-		{"POST /api/v1/heartbeats/{id}/clone", "/api/v1/heartbeats/" + hb + "/clone", nil},                                                        // rota antiga até o 7.3
-		{"POST /api/v1/heartbeats/{id}/ping-now", "/api/v1/heartbeats/" + hb + "/ping-now", nil},                                                  // rota antiga até o 7.3
-		{"GET /api/v1/heartbeats/cron-preview", "/api/v1/heartbeats/cron-preview?expr=0+3+*+*+*&timezone=UTC", nil},                               // rota antiga até o 7.3
-		{"GET /api/v1/heartbeats/{id}/events", "/api/v1/heartbeats/" + hb + "/events", nil},                                                       // rota antiga até o 7.3
-		{"POST /api/v1/heartbeats/{id}/events/clear", "/api/v1/heartbeats/" + hb + "/events/clear", nil},                                          // rota antiga até o 7.3
-		{"GET /api/v1/heartbeats/{id}/incidents", "/api/v1/heartbeats/" + hb + "/incidents", nil},                                                 // rota antiga até o 7.3
-		{"POST /api/v1/heartbeats/{id}/incidents/{incident_id}/ack", "/api/v1/heartbeats/" + hb + "/incidents/" + uuid.NewString() + "/ack", nil}, // rota antiga até o 7.3
 		{"GET /api/v1/projects/{projectID}/heartbeats", noProjeto + "/heartbeats", nil},
 		{"POST /api/v1/projects/{projectID}/heartbeats", noProjeto + "/heartbeats", corpoDePeriodo},
 		{"GET /api/v1/projects/{projectID}/heartbeats/{id}", noProjeto + "/heartbeats/" + hb, nil},

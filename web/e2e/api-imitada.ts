@@ -260,7 +260,6 @@ export async function imitarApi(page: Page, o: { propostaEm?: string } = {}) {
       const atual = projetos[indice]
       if (!atual) return route.fulfill({ status: 404, json: erroDaApi('not_found') })
       if (atual.role !== 'owner') return route.fulfill({ status: 403, json: erroDaApi('forbidden') })
-      if (atual.is_default) return route.fulfill({ status: 409, json: erroDaApi('default_project_protected') })
       const { name } = route.request().postDataJSON() as { name: string }
       if (name.trim() !== atual.name) return route.fulfill({ status: 400, json: {
         error: { code: 'validation_failed', message: '', fields: [{ field: 'name', reason: 'mismatch' }] }, trace_id: 't',

@@ -25,7 +25,7 @@ func itensDe(t *testing.T, corpo string) string {
 }
 
 // O member do Projeto padrão do titular lê pelas rotas de projeto os mesmos
-// recursos que o titular criou pelas rotas antigas, e edita o que o papel
+// recursos que o titular criou pelas rotas de projeto, e edita o que o papel
 // permite: a política é por projeto, não por quem criou a linha.
 func TestMemberReadsTitularResourcesOnProjectRoutes(t *testing.T) {
 	a := newAPI(t)

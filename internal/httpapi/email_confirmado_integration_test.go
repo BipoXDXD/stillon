@@ -35,17 +35,11 @@ var postsQueNaoCriam = map[string]string{
 	"POST /api/v1/auth/totp/disable":                                                "2FA: mexe no fator da conta, não cria recurso",
 	"POST /api/v1/auth/totp/rotate":                                                 "2FA: troca o autenticador, não cria recurso",
 	"POST /api/v1/auth/totp/rotate/confirm":                                         "2FA: confirma a troca do autenticador",
-	"POST /api/v1/incidents/{id}/ack":                                               "ack de incidente: mexe num incidente que já existe",
 	"POST /api/v1/projects/{projectID}/incidents/{id}/ack":                          "ack de incidente: mexe num incidente que já existe",
-	"POST /api/v1/heartbeats/{id}/incidents/{incident_id}/ack":                      "ack de incidente: mexe num incidente que já existe",
 	"POST /api/v1/projects/{projectID}/heartbeats/{id}/incidents/{incident_id}/ack": "ack de incidente: mexe num incidente que já existe",
-	"POST /api/v1/heartbeats/{id}/token/rotate":                                     "edita um heartbeat que já existe (token novo, nenhum recurso novo)",
 	"POST /api/v1/projects/{projectID}/heartbeats/{id}/token/rotate":                "edita um heartbeat que já existe (token novo, nenhum recurso novo)",
-	"POST /api/v1/heartbeats/{id}/ping-now":                                         "registra um sinal num heartbeat que já existe",
 	"POST /api/v1/projects/{projectID}/heartbeats/{id}/ping-now":                    "registra um sinal num heartbeat que já existe",
-	"POST /api/v1/heartbeats/{id}/events/clear":                                     "apaga eventos de um heartbeat que já existe",
 	"POST /api/v1/projects/{projectID}/heartbeats/{id}/events/clear":                "apaga eventos de um heartbeat que já existe",
-	"POST /api/v1/channels/{id}/verify/resend":                                      "reenvio de verificação de um canal que já existe (tem o balde de envio)",
 	"POST /api/v1/projects/{projectID}/channels/{id}/verify/resend":                 "reenvio de verificação de um canal que já existe (tem o balde de envio)",
 	"POST /api/v1/me/discord/check":                                                 "só reconfere a participação de um vínculo que já existe; iniciar passa pela trava",
 	"POST /verify/{token}":                                                          "pública: confirma um canal pelo token do e-mail, sem sessão",
@@ -73,10 +67,10 @@ func contaNaoConfirmada(t *testing.T) (a *api, token, projeto, hb string) {
 	return a, token, projeto, hb
 }
 
-// Review Focus 5: todo POST registrado que cria recurso, nas rotas antigas e
-// nas de projeto (inclusive o clone de heartbeat), dá 403 email_not_verified a
-// conta não confirmada. A lista vem de rotasRegistradas, não da memória: uma
-// rota de criação nova sem a trava reprova aqui.
+// Review Focus 5: todo POST registrado que cria recurso (inclusive o clone
+// de heartbeat e o aceite de transferência) dá 403 email_not_verified a conta
+// não confirmada. A lista vem de rotasRegistradas, não da memória: uma rota de
+// criação nova sem a trava reprova aqui.
 func TestContaNaoConfirmadaNaoCriaPorNenhumaRota(t *testing.T) {
 	rotas := rotasRegistradas(t)
 	for rota := range postsQueNaoCriam {
@@ -100,10 +94,10 @@ func TestContaNaoConfirmadaNaoCriaPorNenhumaRota(t *testing.T) {
 			t.Errorf("%s de conta não confirmada deu %d %s, queria 403 email_not_verified", rota, status, corpo)
 		}
 	}
-	// Projetos, alvos, heartbeats, clones, canais e páginas de status, nas duas
-	// variantes (o projeto só tem uma), mais o enroll do 2FA: 12 rotas hoje.
-	if testadas < 12 {
-		t.Errorf("só %d POST travados testados, queria ao menos 12: a enumeração deixou rotas de fora", testadas)
+	// Projetos, convites, aceite de transferência, alvos, heartbeats, clones,
+	// canais, páginas de status, Discord e enroll do 2FA: 10 rotas hoje.
+	if testadas < 10 {
+		t.Errorf("só %d POST travados testados, queria ao menos 10: a enumeração deixou rotas de fora", testadas)
 	}
 }
 

@@ -9,58 +9,6 @@ import (
 	"github.com/BipoXDXD/stillon/internal/storage/testdb"
 )
 
-// As rotas /projects/{projectID}/targets são gêmeas das antigas: no Projeto
-// padrão, as duas devolvem o mesmo JSON, e a escrita por uma aparece na
-// outra.
-func TestProjectTargetRoutesMirrorLegacy(t *testing.T) {
-	a := newAPI(t)
-	_, token := entrar(t, a)
-	noProjeto := "/api/v1/projects/" + testdb.ProjetoPadrao(t, a.userID).String()
-
-	var criado alvoJSON
-	resp := chamar(t, a, http.MethodPost, noProjeto+"/targets", token, alvoValido)
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("POST %s/targets deu %d, queria 201: %s", noProjeto, resp.StatusCode, lerCorpo(t, resp, nil))
-	}
-	lerCorpo(t, resp, &criado)
-
-	mesmoJSON := func(antiga, gemea string) {
-		t.Helper()
-		sa, ca := lerCru(t, a, http.MethodGet, antiga, token, nil)
-		sg, cg := lerCru(t, a, http.MethodGet, gemea, token, nil)
-		if sa != http.StatusOK || sg != http.StatusOK {
-			t.Fatalf("GET %s deu %d e GET %s deu %d, queria 200 nos dois", antiga, sa, gemea, sg)
-		}
-		if ca != cg {
-			t.Errorf("GET %s e GET %s divergem:\n%s\n%s", antiga, gemea, ca, cg)
-		}
-	}
-	mesmoJSON("/api/v1/targets/"+criado.ID, noProjeto+"/targets/"+criado.ID)                     // rota antiga até o 7.3
-	mesmoJSON("/api/v1/targets", noProjeto+"/targets")                                           // rota antiga até o 7.3
-	mesmoJSON("/api/v1/targets/summary", noProjeto+"/targets/summary")                           // rota antiga até o 7.3
-	mesmoJSON("/api/v1/targets/"+criado.ID+"/checks", noProjeto+"/targets/"+criado.ID+"/checks") // rota antiga até o 7.3
-
-	resp = chamar(t, a, http.MethodPatch, noProjeto+"/targets/"+criado.ID, token, map[string]any{"name": "Pela gêmea"})
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("PATCH pela gêmea deu %d, queria 200: %s", resp.StatusCode, lerCorpo(t, resp, nil))
-	}
-	resp.Body.Close()
-	var lido alvoJSON
-	lerCorpo(t, chamar(t, a, http.MethodGet, "/api/v1/targets/"+criado.ID, token, nil), &lido) // rota antiga até o 7.3
-	if lido.Name != "Pela gêmea" {
-		t.Errorf("a rota antiga leu o nome %q depois do PATCH pela gêmea, queria \"Pela gêmea\"", lido.Name)
-	}
-
-	resp = chamar(t, a, http.MethodDelete, noProjeto+"/targets/"+criado.ID, token, nil)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("DELETE pela gêmea deu %d, queria 204", resp.StatusCode)
-	}
-	if status, _ := lerCru(t, a, http.MethodGet, "/api/v1/targets/"+criado.ID, token, nil); status != http.StatusNotFound { // rota antiga até o 7.3
-		t.Errorf("a rota antiga achou o alvo apagado pela gêmea: %d, queria 404", status)
-	}
-}
-
 // Mesmo usuário, dois projetos: o alvo de B, pedido pelo caminho de A, é o
 // mesmo 404 de um id que não existe.
 func TestTargetOfOtherProjectIsNotFoundOnProjectRoutes(t *testing.T) {

@@ -11,7 +11,7 @@ import (
 )
 
 // escopo é como um handler de recurso lê o projeto em que age. Sem escopo no
-// contexto a rota foi montada sem ProjetoDoCaminho nem ProjetoPadrao: defeito
+// contexto a rota foi montada sem ProjetoDoCaminho: defeito
 // de montagem, que falha fechado com 500 em vez de seguir num escopo zero.
 // Com ok false, a resposta já foi escrita.
 func escopo(w http.ResponseWriter, r *http.Request) (tenancy.ProjectScope, bool) {

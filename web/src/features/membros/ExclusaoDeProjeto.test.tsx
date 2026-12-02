@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 import { CHAVE_DO_ULTIMO_PROJETO } from '@/app/escolher-projeto'
@@ -35,8 +35,15 @@ describe('exclusão de projeto', () => {
     expect(screen.queryByRole('button', { name: 'Excluir projeto' })).not.toBeInTheDocument()
   })
 
-  it('o Projeto padrão não oferece excluir nem ao owner', async () => {
+  it('projeto padrão oferece excluir para owner', async () => {
     await renderizarPainel(`/projects/${PROJETO_PADRAO}/members`)
+    await screen.findByRole('list', { name: 'Pessoas da equipe' })
+    expect(screen.getByRole('button', { name: 'Excluir projeto' })).toBeInTheDocument()
+
+    cleanup()
+    await renderizarPainel(`/projects/${PROJETO_PADRAO}/members`, {
+      antes: (f) => { f.definirPapel(PROJETO_PADRAO, 'manager') },
+    })
     await screen.findByRole('list', { name: 'Pessoas da equipe' })
     expect(screen.queryByRole('button', { name: 'Excluir projeto' })).not.toBeInTheDocument()
   })
@@ -110,7 +117,6 @@ describe('exclusão de projeto', () => {
   it.each([
     [403, 'forbidden', 'Seu papel neste projeto não permite esta ação.'],
     [404, 'not_found', 'Este projeto não está mais disponível. Volte ao painel para escolher outro.'],
-    [409, 'default_project_protected', 'O Projeto padrão não pode ser excluído.'],
     [500, 'internal_error', 'Erro interno do servidor.'],
   ] as const)('erro %i mantém o diálogo, o nome e o foco no aviso', async (status, code, texto) => {
     const { usuario, router, cliente } = await renderizarPainel(EQUIPE, { antes: projeto() })
