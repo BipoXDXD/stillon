@@ -174,55 +174,6 @@ func TestAlvoCriadoPorMembroNaoAvisaOutrosProjetosDoMembro(t *testing.T) {
 	}
 }
 
-// Fallback legado (sai no PR 7, com o NOT NULL): recurso ou canal sem
-// project_id casa por user_id, a regra antiga.
-func TestFanoutDeRecursoSemProjetoCaiNoCriador(t *testing.T) {
-	t.Run("alvo e canal sem projeto", func(t *testing.T) {
-		b := novaBancada(t, nil, MaxInFlight)
-		l := usuarioDeTeste(t, b) // sem Projeto padrão: o gatilho deixa NULL
-		canal := canalNoProjeto(t, uuid.Nil, l)
-		a := alvoNoProjeto(t, uuid.Nil, l)
-		// O canal legado de outra pessoa não casa: o fallback é por user_id.
-		alheio := canalNoProjeto(t, uuid.Nil, usuarioDeTeste(t, b))
-		conferirSemProjeto(t, "targets", a.ID)
-		conferirSemProjeto(t, "notif_channels", canal)
-		conferirSemProjeto(t, "notif_channels", alheio)
-
-		abrirAlvoAlheio(t, b, a)
-
-		if ns, quer := notificacoes(t), []aviso{{canal, incident.EventOpened}}; !slices.Equal(ns, quer) {
-			t.Errorf("notificações = %v; queria %v (o canal do criador)", ns, quer)
-		}
-	})
-	t.Run("canal em projeto e alvo sem projeto", func(t *testing.T) {
-		b := novaBancada(t, nil, MaxInFlight)
-		l := usuarioDeTeste(t, b)
-		canal := canalNoProjeto(t, testdb.NovoProjeto(t, l, "X"), l)
-		a := alvoNoProjeto(t, uuid.Nil, l)
-		conferirSemProjeto(t, "targets", a.ID)
-
-		abrirAlvoAlheio(t, b, a)
-
-		if ns, quer := notificacoes(t), []aviso{{canal, incident.EventOpened}}; !slices.Equal(ns, quer) {
-			t.Errorf("notificações = %v; queria %v (o canal do criador)", ns, quer)
-		}
-	})
-}
-
-// conferirSemProjeto falha se a linha da tabela tem project_id.
-func conferirSemProjeto(t *testing.T, tabela string, id uuid.UUID) {
-	t.Helper()
-	var projeto *uuid.UUID
-	// tabela é sempre um literal do próprio teste.
-	if err := testdb.Admin(t).QueryRow(context.Background(),
-		`SELECT project_id FROM `+tabela+` WHERE id = $1`, id).Scan(&projeto); err != nil {
-		t.Fatal(err)
-	}
-	if projeto != nil {
-		t.Fatalf("%s %s tem project_id %s; queria NULL", tabela, id, *projeto)
-	}
-}
-
 // A guarda do banco (notifications_canal_do_projeto) descarta a notificação
 // num canal fora do projeto do recurso sem abortar: o enfileiramento roda na
 // transação do check, e abortar desfaria o check e o incidente e pararia o

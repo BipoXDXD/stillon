@@ -181,56 +181,8 @@ func TestNotificacaoDeRecursoInvisivelEDescartada(t *testing.T) {
 	}
 }
 
-// Fallback legado (sai no PR 7, com o NOT NULL), o mesmo de
-// ListDeliverableChannelsForIncident: recurso ou canal sem project_id casa
-// por user_id.
-func TestNotificacaoLegadaSemProjetoPassaPeloCriador(t *testing.T) {
-	casos := []struct {
-		nome          string
-		alvoEmProjeto bool
-		canalEmProj   bool
-		mesmoCriador  bool
-		quer          int
-	}{
-		{"alvo e canal sem projeto, mesmo criador", false, false, true, 1},
-		{"alvo e canal sem projeto, criador diferente", false, false, false, 0},
-		{"alvo sem projeto e canal em projeto, mesmo criador", false, true, true, 1},
-		{"alvo sem projeto e canal em projeto, criador diferente", false, true, false, 0},
-		{"alvo em projeto e canal sem projeto, mesmo criador", true, false, true, 1},
-		{"alvo em projeto e canal sem projeto, criador diferente", true, false, false, 0},
-	}
-	for _, c := range casos {
-		t.Run(c.nome, func(t *testing.T) {
-			pool := testdb.New(t)
-			// Sem Projeto padrão: o gatilho da 00040 deixa o project_id NULL.
-			l, outro := novoUsuario(t, pool), novoUsuario(t, pool)
-			donoDoCanal := l
-			if !c.mesmoCriador {
-				donoDoCanal = outro
-			}
-			var projetoDoAlvo, projetoDoCanal *uuid.UUID
-			if c.alvoEmProjeto {
-				p := testdb.NovoProjeto(t, l, "do alvo")
-				projetoDoAlvo = &p
-			}
-			if c.canalEmProj {
-				p := testdb.NovoProjeto(t, donoDoCanal, "do canal")
-				projetoDoCanal = &p
-			}
-			incidente := novoIncidente(t, pool, alvoEmProjeto(t, l, projetoDoAlvo))
-
-			enfileirarComoSondador(t, pool, incidente, canalEmProjeto(t, donoDoCanal, projetoDoCanal))
-
-			if n := contarNotificacoes(t); n != c.quer {
-				t.Errorf("notifications = %d, queria %d", n, c.quer)
-			}
-		})
-	}
-}
-
-// R1 do plano do PR 7, resolvido na 00055: o recurso cujo criador excluiu a
-// conta continua avisando. "Recurso escondido" passou a ser "nenhum alvo ou
-// heartbeat casou", e não user_id NULL.
+// O recurso cujo criador excluiu a conta continua avisando. "Recurso
+// escondido" é "nenhum alvo ou heartbeat casou", e não user_id NULL.
 func TestNotificacaoComCriadorApagadoPassa(t *testing.T) {
 	pool := testdb.New(t)
 	a, b := novoUsuario(t, pool), novoUsuario(t, pool)
@@ -244,42 +196,6 @@ func TestNotificacaoComCriadorApagadoPassa(t *testing.T) {
 
 	if n := contarNotificacoes(t); n != 1 {
 		t.Errorf("notifications = %d, queria 1 (alvo e canal do projeto, criador apagado)", n)
-	}
-}
-
-// No ramo legado (algum project_id NULL), recurso sem criador descarta: NULL
-// IS DISTINCT FROM NULL é falso e entregaria o aviso em qualquer canal sem
-// criador.
-func TestNotificacaoLegadaSemProjetoESemCriadorDescarta(t *testing.T) {
-	pool := testdb.New(t)
-	ctx := context.Background()
-	alvo, canal := novoID(), novoID()
-	// app.project_id ligado: o gatilho da 00040 não tenta preencher o projeto.
-	err := pgx.BeginFunc(ctx, testdb.Admin(t), func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT set_config('app.project_id', $1, true)`, novoID().String()); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO targets (id, user_id, project_id, name, url, method, interval_sec, timeout_ms,
-			                     expected_status, enabled, next_run_at, created_at)
-			VALUES ($1, NULL, NULL, 'alvo', 'https://exemplo.com', 'GET', 60, 5000, 200, true, $2, $2)`,
-			alvo, agora); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `
-			INSERT INTO notif_channels (id, user_id, project_id, kind, config_enc, verified_at, enabled, created_at)
-			VALUES ($1, NULL, NULL, 'discord', '\x01', $2, true, $2)`, canal, agora)
-		return err
-	})
-	if err != nil {
-		t.Fatalf("gravar alvo e canal sem projeto e sem criador: %v", err)
-	}
-	incidente := novoIncidente(t, pool, alvo)
-
-	enfileirarComoSondador(t, pool, incidente, canal)
-
-	if n := contarNotificacoes(t); n != 0 {
-		t.Errorf("notifications = %d, queria 0 (sem projeto e sem criador não casa)", n)
 	}
 }
 
