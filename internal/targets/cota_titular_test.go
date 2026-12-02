@@ -129,12 +129,6 @@ func TestTitularLockSharesKeyWithPreviousBinary(t *testing.T) {
 					heartbeat.Input{Name: "h", Schedule: hora, Grace: 5 * time.Minute, Enabled: true})
 				return err
 			}},
-		// O binário anterior trava a linha de users com FOR UPDATE. Aqui ela vai
-		// com FOR NO KEY UPDATE, que conflita com o FOR UPDATE de LockUser mas
-		// não com o KEY SHARE da FK no INSERT do canal: com FOR UPDATE, o INSERT
-		// (depois da contagem) também esperaria, e o teste passaria sem a trava.
-		{"canal_linha_de_users", `SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE`,
-			criarCanal},
 		{"canal_chave_nova", `SELECT pg_advisory_xact_lock(hashtextextended('stillon.channels:' || $1::uuid::text, 0))`,
 			criarCanal},
 	}

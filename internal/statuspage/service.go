@@ -16,10 +16,8 @@ import (
 	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
-// Nomes que o Postgres dá aos UNIQUE da migration 00006, mais o índice único
-// por projeto da 00040.
+// Nomes dos índices únicos de status_pages: slug (00006) e projeto (00040).
 const (
-	constraintUser    = "status_pages_user_id_key"
 	constraintSlug    = "status_pages_slug_key"
 	constraintProjeto = "status_pages_project_key"
 )
@@ -280,14 +278,12 @@ func ler(ctx context.Context, q *db.Queries, projectID uuid.UUID) (Page, error) 
 }
 
 // traduzir separa as violações de UNIQUE de status_pages. Página repetida é
-// ErrExists pelo índice único de project_id. O UNIQUE de user_id saiu na
-// 00046, mas fica aqui até o PR 7: num rollback para antes dela, o Down o
-// devolve. O resto sai como erro interno.
+// ErrExists pelo índice único de project_id. O resto sai como erro interno.
 func traduzir(err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		switch pgErr.ConstraintName {
-		case constraintUser, constraintProjeto:
+		case constraintProjeto:
 			return ErrExists
 		case constraintSlug:
 			return ErrSlugTaken

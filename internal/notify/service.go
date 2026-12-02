@@ -262,19 +262,14 @@ func (s *ChannelService) cabe(ctx context.Context, scope tenancy.ProjectScope) e
 // cabeNa conta os canais do projeto do escopo e recusa no teto do plano do
 // titular (tenancy.LimitesDe, nunca o de quem age; canal é destino de envio:
 // sem teto, cada canal novo seria mais um alvo de mensagem). Com travar, toma
-// antes as duas travas do titular, que continuam as do binário anterior (ele
-// soma os projetos do titular com teto 10): a linha de users, que ele tomava
-// (o titular era o único membro), para os dois contarem em fila durante a
-// release, e a chave advisory, que não depende da RLS de users.
+// antes a trava advisory do titular (LockTitularChannels), que não depende da
+// RLS de users.
 func (s *ChannelService) cabeNa(ctx context.Context, q *db.Queries, sc tenancy.ProjectScope, travar bool) error {
 	titular, err := q.ProjectTitularPlan(ctx, sc.ProjectID)
 	if err != nil {
 		return fmt.Errorf("ler o titular do projeto: %w", err)
 	}
 	if travar {
-		if err := q.LockUser(ctx, titular.TitularID); err != nil {
-			return fmt.Errorf("travar o titular: %w", err)
-		}
 		if err := q.LockTitularChannels(ctx, titular.TitularID); err != nil {
 			return fmt.Errorf("travar canais do titular: %w", err)
 		}

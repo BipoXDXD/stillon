@@ -93,9 +93,8 @@ type InsertStatusPageParams struct {
 	ProjectID uuid.UUID
 }
 
-// user_id é quem criou a página; project_id, o projeto em que ela vive, e
-// sempre vem: no escopo de projeto o gatilho preencher_project_id_padrao não
-// preenche, e a RLS recusaria o nulo.
+// user_id é quem criou a página; project_id é NOT NULL e obrigatório no
+// escopo de projeto (a RLS também recusa outro projeto).
 func (q *Queries) InsertStatusPage(ctx context.Context, arg InsertStatusPageParams) error {
 	_, err := q.db.Exec(ctx, insertStatusPage,
 		arg.ID,

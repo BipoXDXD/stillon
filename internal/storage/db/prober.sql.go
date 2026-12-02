@@ -44,7 +44,7 @@ type ClaimDueTargetsParams struct {
 
 type ClaimDueTargetsRow struct {
 	ID                  uuid.UUID
-	ProjectID           *uuid.UUID
+	ProjectID           uuid.UUID
 	URL                 string
 	Method              string
 	TimeoutMS           int32

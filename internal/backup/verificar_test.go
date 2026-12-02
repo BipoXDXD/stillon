@@ -171,9 +171,10 @@ func semearCopia(t *testing.T, ctx context.Context, admin *pgx.Conn, agora time.
 			t.Fatal(err)
 		}
 	}
+	projeto := testdb.ProjetoPadrao(t, dono)
 	for range alvos {
-		if _, err := admin.Exec(ctx, `INSERT INTO targets (id, user_id, name, url, method, interval_sec, timeout_ms, expected_status, enabled, next_run_at, created_at)
-			VALUES ($1, $2, 'alvo', 'https://exemplo.com', 'GET', 60, 5000, 200, true, $3, $3)`, uuid.Must(uuid.NewV7()), dono, agora); err != nil {
+		if _, err := admin.Exec(ctx, `INSERT INTO targets (id, user_id, project_id, name, url, method, interval_sec, timeout_ms, expected_status, enabled, next_run_at, created_at)
+			VALUES ($1, $2, $3, 'alvo', 'https://exemplo.com', 'GET', 60, 5000, 200, true, $4, $4)`, uuid.Must(uuid.NewV7()), dono, projeto, agora); err != nil {
 			t.Fatal(err)
 		}
 	}

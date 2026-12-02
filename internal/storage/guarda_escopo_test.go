@@ -304,11 +304,13 @@ func achadosDeGUCDeProjeto(arquivo, sql string) []string {
 // contagem e devolvê-lo ao valor que guardaram (nenhuma liga projeto novo). A
 // 00045 tem as do titular; a 00051, cota_do_receptor, a cota de quem recebe a
 // titularidade, que só o pendente da proposta chama (PR 4.3); a 00054,
-// uso_do_titular, o relatório de uso para o operador (PR 5.7).
+// uso_do_titular, o relatório de uso para o operador (PR 5.7); a 00059, porque
+// o Down recria cota_canais_do_titular.
 var migrationsDaCota = []string{
 	filepath.Join("migrations", "00045_contagem_de_cota_do_titular.sql"),
 	filepath.Join("migrations", "00051_transferencia_de_titular.sql"),
 	filepath.Join("migrations", "00054_uso_do_titular.sql"),
+	filepath.Join("migrations", "00059_contract_projeto_obrigatorio.sql"),
 }
 
 var (

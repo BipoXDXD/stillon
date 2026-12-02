@@ -89,9 +89,8 @@ func outroProjeto(t *testing.T, titular uuid.UUID) uuid.UUID {
 }
 
 // O INSERT do binário anterior (escopo só do usuário, sem project_id) não
-// grava mais: sem app.project_id nenhuma política de recurso concede. Com o
-// Projeto padrão o gatilho preenche project_id, sem ele a linha ficaria NULL;
-// nos dois casos o WITH CHECK de <t>_do_projeto recusa, e nada fica no banco.
+// grava mais: sem app.project_id nenhuma política de recurso concede, e o
+// WITH CHECK de <t>_do_projeto recusa antes de a linha entrar.
 func TestOlderBinaryInsertsAreRefusedInUserScope(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
@@ -123,14 +122,11 @@ func TestOlderBinaryInsertsAreRefusedInUserScope(t *testing.T) {
 	}
 }
 
-// No escopo de projeto o gatilho não preenche: código novo que esquece o
-// project_id tem de falhar alto, não cair no Projeto padrão. "Falhar alto" é o
-// 42501 da RLS: a linha fica com project_id NULL, que não é o projeto do
-// escopo, e tanto <t>_do_projeto quanto a restritiva <t>_so_projeto_do_escopo
-// a recusam (qual das duas o Postgres nomeia não importa aqui). O escopo é o
-// do próprio Projeto padrão, então um gatilho que preenchesse faria o INSERT
-// passar.
-func TestFillTriggerSkipsProjectScope(t *testing.T) {
+// Código novo que esquece o project_id no escopo de projeto tem de falhar
+// alto (42501 da RLS): a linha fica com project_id NULL, que não é o projeto
+// do escopo, e tanto <t>_do_projeto quanto a restritiva <t>_so_projeto_do_escopo
+// a recusam (qual das duas o Postgres nomeia não importa aqui).
+func TestInsertSemProjetoNoEscopoDeProjetoFalha(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
 	for _, ins := range insercoesAntigas {
@@ -184,36 +180,6 @@ func TestProjectIDIsImmutableOnceSet(t *testing.T) {
 			}, false)
 		})
 	}
-
-	// A linha sem projeto é dado legado, gravada aqui pelo superusuário (que
-	// ignora a RLS, mas não o gatilho). Nem o sondador, que tem UPDATE de
-	// alvo em todo projeto, nem o superusuário a põem num projeto.
-	t.Run("NULL para valor não passa", func(t *testing.T) {
-		admin := testdb.Admin(t)
-		semProjeto := novoUsuario(t, pool)
-		legados := map[string]uuid.UUID{}
-		for _, ins := range insercoesAntigas {
-			legados[ins.tabela] = inserirComSQLAntigo(t, admin, ins, semProjeto)
-		}
-		padrao := testdb.ProjetoPadrao(t, semProjeto)
-
-		// O escopo de InProberTx, ligado por SQL cru para o UPDATE sem query gerada.
-		comEscopo(t, pool, "app.scope", "prober", func(tx pgx.Tx) {
-			tag, err := tx.Exec(ctx, `UPDATE targets SET project_id = $1 WHERE id = $2`, padrao, legados["targets"])
-			if codigoPG(err) != "42501" {
-				t.Errorf("o sondador pôs projeto no alvo sem projeto (%d linha(s), erro %v); queria 42501",
-					tag.RowsAffected(), err)
-			}
-		}, false)
-		for _, ins := range insercoesAntigas {
-			// tabela é sempre um literal do próprio teste.
-			tag, err := admin.Exec(ctx, `UPDATE `+ins.tabela+` SET project_id = $1 WHERE id = $2`, padrao, legados[ins.tabela])
-			if codigoPG(err) != "42501" {
-				t.Errorf("%s: o superusuário pôs projeto na linha sem projeto (%d linha(s), erro %v); queria 42501",
-					ins.tabela, tag.RowsAffected(), err)
-			}
-		}
-	})
 }
 
 // Apagar a conta titular direto é recusado (RESTRICT da 00055); apagar antes
@@ -261,7 +227,7 @@ func TestGetTargetReturnsProjectID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if row.ProjectID == nil || *row.ProjectID != projeto {
+	if row.ProjectID != projeto {
 		t.Errorf("GetTarget: ProjectID = %v, queria %s", row.ProjectID, projeto)
 	}
 }

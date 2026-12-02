@@ -50,41 +50,32 @@ func notificacoes(t *testing.T) []aviso {
 	return out
 }
 
-// projetoOuNulo traduz uuid.Nil em NULL: o recurso legado, sem projeto.
-func projetoOuNulo(projeto uuid.UUID) *uuid.UUID {
-	if projeto == uuid.Nil {
-		return nil
-	}
-	return &projeto
-}
-
 // alvoNoProjeto grava, por fora da RLS, um alvo habilitado do criador no
-// projeto (uuid.Nil grava NULL; o gatilho só o preenche se o criador tiver
-// Projeto padrão) e devolve a linha como o sondador a reivindicaria.
+// projeto e devolve a linha como o sondador a reivindicaria.
 func alvoNoProjeto(t *testing.T, projeto, criador uuid.UUID) db.ClaimDueTargetsRow {
 	t.Helper()
 	a := db.ClaimDueTargetsRow{
-		ID: uuid.Must(uuid.NewV7()), ProjectID: projetoOuNulo(projeto), URL: "https://exemplo.com", Method: "GET", IntervalSec: 60,
+		ID: uuid.Must(uuid.NewV7()), ProjectID: projeto, URL: "https://exemplo.com", Method: "GET", IntervalSec: 60,
 	}
 	if _, err := testdb.Admin(t).Exec(context.Background(), `
 		INSERT INTO targets (id, user_id, project_id, name, url, method, interval_sec, timeout_ms,
 		                     expected_status, enabled, next_run_at, created_at)
 		VALUES ($1, $2, $3, 'alvo', $4, $5, $6, 5000, 200, true, now(), now())`,
-		a.ID, criador, projetoOuNulo(projeto), a.URL, a.Method, a.IntervalSec); err != nil {
+		a.ID, criador, projeto, a.URL, a.Method, a.IntervalSec); err != nil {
 		t.Fatalf("criar alvo no projeto %s: %v", projeto, err)
 	}
 	return a
 }
 
 // canalNoProjeto grava, por fora da RLS, um canal habilitado e verificado do
-// criador no projeto (uuid.Nil grava NULL, como em alvoNoProjeto).
+// criador no projeto.
 func canalNoProjeto(t *testing.T, projeto, criador uuid.UUID) uuid.UUID {
 	t.Helper()
 	id := uuid.Must(uuid.NewV7())
 	if _, err := testdb.Admin(t).Exec(context.Background(), `
 		INSERT INTO notif_channels (id, user_id, project_id, kind, config_enc, verified_at, enabled, created_at)
 		VALUES ($1, $2, $3, 'discord', '\x01', now(), true, now())`,
-		id, criador, projetoOuNulo(projeto)); err != nil {
+		id, criador, projeto); err != nil {
 		t.Fatalf("criar canal no projeto %s: %v", projeto, err)
 	}
 	return id
@@ -171,55 +162,6 @@ func TestAlvoCriadoPorMembroNaoAvisaOutrosProjetosDoMembro(t *testing.T) {
 
 	if ns, quer := notificacoes(t), []aviso{{canalA, incident.EventOpened}}; !slices.Equal(ns, quer) {
 		t.Errorf("notificações = %v; queria %v (só o canal de A, nenhum do projeto próprio do membro)", ns, quer)
-	}
-}
-
-// Fallback legado (sai no PR 7, com o NOT NULL): recurso ou canal sem
-// project_id casa por user_id, a regra antiga.
-func TestFanoutDeRecursoSemProjetoCaiNoCriador(t *testing.T) {
-	t.Run("alvo e canal sem projeto", func(t *testing.T) {
-		b := novaBancada(t, nil, MaxInFlight)
-		l := usuarioDeTeste(t, b) // sem Projeto padrão: o gatilho deixa NULL
-		canal := canalNoProjeto(t, uuid.Nil, l)
-		a := alvoNoProjeto(t, uuid.Nil, l)
-		// O canal legado de outra pessoa não casa: o fallback é por user_id.
-		alheio := canalNoProjeto(t, uuid.Nil, usuarioDeTeste(t, b))
-		conferirSemProjeto(t, "targets", a.ID)
-		conferirSemProjeto(t, "notif_channels", canal)
-		conferirSemProjeto(t, "notif_channels", alheio)
-
-		abrirAlvoAlheio(t, b, a)
-
-		if ns, quer := notificacoes(t), []aviso{{canal, incident.EventOpened}}; !slices.Equal(ns, quer) {
-			t.Errorf("notificações = %v; queria %v (o canal do criador)", ns, quer)
-		}
-	})
-	t.Run("canal em projeto e alvo sem projeto", func(t *testing.T) {
-		b := novaBancada(t, nil, MaxInFlight)
-		l := usuarioDeTeste(t, b)
-		canal := canalNoProjeto(t, testdb.NovoProjeto(t, l, "X"), l)
-		a := alvoNoProjeto(t, uuid.Nil, l)
-		conferirSemProjeto(t, "targets", a.ID)
-
-		abrirAlvoAlheio(t, b, a)
-
-		if ns, quer := notificacoes(t), []aviso{{canal, incident.EventOpened}}; !slices.Equal(ns, quer) {
-			t.Errorf("notificações = %v; queria %v (o canal do criador)", ns, quer)
-		}
-	})
-}
-
-// conferirSemProjeto falha se a linha da tabela tem project_id.
-func conferirSemProjeto(t *testing.T, tabela string, id uuid.UUID) {
-	t.Helper()
-	var projeto *uuid.UUID
-	// tabela é sempre um literal do próprio teste.
-	if err := testdb.Admin(t).QueryRow(context.Background(),
-		`SELECT project_id FROM `+tabela+` WHERE id = $1`, id).Scan(&projeto); err != nil {
-		t.Fatal(err)
-	}
-	if projeto != nil {
-		t.Fatalf("%s %s tem project_id %s; queria NULL", tabela, id, *projeto)
 	}
 }
 

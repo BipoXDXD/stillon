@@ -438,9 +438,10 @@ func TestTargetLimitComesBeforeTheHostCap(t *testing.T) {
 func TestUnreadableStoredURLDoesNotCount(t *testing.T) {
 	a := novoAmbiente(t)
 	dono := a.usuario(t)
-	if _, err := a.admin.Exec(context.Background(), `INSERT INTO targets (id, user_id, name, url, method, interval_sec, timeout_ms,
+	projeto := testdb.ProjetoPadrao(t, dono)
+	if _, err := a.admin.Exec(context.Background(), `INSERT INTO targets (id, user_id, project_id, name, url, method, interval_sec, timeout_ms,
 		expected_status, next_run_at, content_mode, content_value)
-		VALUES (gen_random_uuid(), $1, 'antigo', '::nao e url', 'GET', 60, 10000, 200, now(), 'contains', 'ok')`, dono); err != nil {
+		VALUES (gen_random_uuid(), $1, $2, 'antigo', '::nao e url', 'GET', 60, 10000, 200, now(), 'contains', 'ok')`, dono, projeto); err != nil {
 		t.Fatal(err)
 	}
 	svc := targets.NewService(a.pool, caixa(t), a.clk, targets.ComTetoDeRegrasPorHost(1))

@@ -81,7 +81,7 @@ type ClaimHeartbeatsToCloseParams struct {
 
 type ClaimHeartbeatsToCloseRow struct {
 	ID            uuid.UUID
-	ProjectID     *uuid.UUID
+	ProjectID     uuid.UUID
 	LastSuccessAt *time.Time
 	IncidentID    uuid.UUID
 	StartedAt     time.Time
@@ -141,7 +141,7 @@ type ClaimHeartbeatsToOpenParams struct {
 
 type ClaimHeartbeatsToOpenRow struct {
 	ID           uuid.UUID
-	ProjectID    *uuid.UUID
+	ProjectID    uuid.UUID
 	DeadlineAt   time.Time
 	FailingSince *time.Time
 }
@@ -453,9 +453,8 @@ type InsertHeartbeatParams struct {
 // Heartbeats (docs/superpowers/specs/2026-11-05-heartbeats-design.md). As do
 // dono rodam sob InProjectTx e filtram por project_id (as cotas, pelo titular
 // do projeto); as do ping, sob InPingTx; as do avaliador, sob InProberTx.
-// user_id é quem criou o heartbeat; project_id, o projeto em que ele vive, e
-// sempre vem: no escopo de projeto o gatilho preencher_project_id_padrao não
-// preenche, e a RLS recusaria o nulo.
+// user_id é quem criou o heartbeat; project_id é NOT NULL e obrigatório no
+// escopo de projeto (a RLS também recusa outro projeto).
 func (q *Queries) InsertHeartbeat(ctx context.Context, arg InsertHeartbeatParams) error {
 	_, err := q.db.Exec(ctx, insertHeartbeat,
 		arg.ID,

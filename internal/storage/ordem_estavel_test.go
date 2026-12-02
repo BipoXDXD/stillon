@@ -27,11 +27,12 @@ func TestListPublicIncidentsBreaksStartedAtTiesByIncidentIDDescending(t *testing
 	pool := testdb.New(t)
 	ctx := context.Background()
 	dono := novoUsuario(t, pool)
+	projeto := projetoPadraoDe(t, pool, dono)
 	conn := conexaoSemRLS(t)
 	paginaID := novoID()
 	if _, err := conn.Exec(ctx,
-		`INSERT INTO status_pages (id, user_id, slug, title, published, created_at) VALUES ($1, $2, 'empate', 'Status', true, $3)`,
-		paginaID, dono, agora); err != nil {
+		`INSERT INTO status_pages (id, user_id, project_id, slug, title, published, created_at) VALUES ($1, $2, $3, 'empate', 'Status', true, $4)`,
+		paginaID, dono, projeto, agora); err != nil {
 		t.Fatalf("criar página: %v", err)
 	}
 	// O nome de cada serviço diz a que incidente ele pertence; os ids dos
@@ -168,13 +169,14 @@ func TestListPublicDailyUptimeIsOrderedByTargetThenDay(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()
 	dono := novoUsuario(t, pool)
+	projeto := projetoPadraoDe(t, pool, dono)
 	conn := conexaoSemRLS(t)
 	desencorajarSort(t, conn)
 	alvos, instantes := novosAlvosComChecksEmTresInstantes(t, pool, dono)
 	paginaID := novoID()
 	if _, err := conn.Exec(ctx,
-		`INSERT INTO status_pages (id, user_id, slug, title, published, created_at) VALUES ($1, $2, 'ordem-diaria', 'Status', true, $3)`,
-		paginaID, dono, agora); err != nil {
+		`INSERT INTO status_pages (id, user_id, project_id, slug, title, published, created_at) VALUES ($1, $2, $3, 'ordem-diaria', 'Status', true, $4)`,
+		paginaID, dono, projeto, agora); err != nil {
 		t.Fatalf("criar página: %v", err)
 	}
 	// Itens do maior alvo para o menor, como os checks.

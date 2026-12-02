@@ -398,7 +398,7 @@ func (e *Exclusao) tratarCanaisDeEmail(ctx context.Context, q *db.Queries, proje
 		}
 	}
 	if _, err := q.DisableEmailChannelsCreatedBy(ctx, db.DisableEmailChannelsCreatedByParams{
-		ProjectID: &projeto, UserID: userID,
+		ProjectID: projeto, UserID: userID,
 	}); err != nil {
 		return fmt.Errorf("desligar os canais de e-mail da conta: %w", err)
 	}

@@ -72,7 +72,7 @@ UPDATE notif_channels SET enabled = false
 `
 
 type DisableEmailChannelsCreatedByParams struct {
-	ProjectID *uuid.UUID
+	ProjectID uuid.UUID
 	UserID    uuid.UUID
 }
 
@@ -202,9 +202,8 @@ type InsertChannelParams struct {
 	ProjectID       uuid.UUID
 }
 
-// user_id é quem criou o canal; project_id, o projeto em que ele vive, e
-// sempre vem: no escopo de projeto o gatilho preencher_project_id_padrao não
-// preenche, e a RLS recusaria o nulo.
+// user_id é quem criou o canal; project_id é NOT NULL e obrigatório no escopo
+// de projeto (a RLS também recusa outro projeto).
 func (q *Queries) InsertChannel(ctx context.Context, arg InsertChannelParams) error {
 	_, err := q.db.Exec(ctx, insertChannel,
 		arg.ID,
@@ -307,31 +306,19 @@ func (q *Queries) ListChannels(ctx context.Context, projectID uuid.UUID) ([]List
 }
 
 const lockTitularChannels = `-- name: LockTitularChannels :exec
+
 SELECT pg_advisory_xact_lock(hashtextextended('stillon.channels:' || $1::uuid::text, 0))
 `
 
+// Canais (spec §8, §5.8). As do dono rodam sob InProjectTx e filtram por
+// project_id; a exceção é a trava da cota do titular do projeto
+// (LockTitularChannels). FindChannelByVerification e ConfirmChannel rodam sob
+// InVerifyTx.
 // Serializa as criações de canal do titular, em todos os projetos dele, para
 // que o limite valha também contra duas requisições simultâneas. Chave
 // advisory: não depende da RLS de users (invisível ao membro no PR 4).
 func (q *Queries) LockTitularChannels(ctx context.Context, titularID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, lockTitularChannels, titularID)
-	return err
-}
-
-const lockUser = `-- name: LockUser :exec
-
-SELECT id FROM users WHERE id = $1 FOR UPDATE
-`
-
-// Canais (spec §8, §5.8). As do dono rodam sob InProjectTx e filtram por
-// project_id; as exceções são as travas da cota do titular do projeto
-// (LockUser, LockTitularChannels). FindChannelByVerification e
-// ConfirmChannel rodam sob InVerifyTx.
-// A trava do binário anterior, que serializava as criações de canal pelo
-// usuário (o titular, único membro): fica para os dois binários contarem em
-// fila durante a release. users não tem RLS.
-func (q *Queries) LockUser(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, lockUser, id)
 	return err
 }
 

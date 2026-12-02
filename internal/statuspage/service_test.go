@@ -43,9 +43,7 @@ func (a ambiente) usuario(t *testing.T) uuid.UUID {
 }
 
 // alvo cria um alvo do dono, com URL que não pode vazar para a página. Ele
-// nasce no Projeto padrão (o gatilho preencher_project_id_padrao o acha), que
-// é criado antes se ainda não existir: sem projeto, o alvo ficaria fora do
-// escopo de projeto da página.
+// nasce no Projeto padrão (criado antes se ainda não existir).
 func (a ambiente) alvo(t *testing.T, dono uuid.UUID, nome string) uuid.UUID {
 	t.Helper()
 	ctx := context.Background()

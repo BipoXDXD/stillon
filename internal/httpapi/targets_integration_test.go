@@ -176,10 +176,11 @@ func TestAnotherUsersTargetIs404OnEveryRoute(t *testing.T) {
 	// O intruso já tem o teto de regras em example.com: o PATCH dele
 	// que levaria o alvo de A para lá tem de dar 404 antes de contar, ou o 409
 	// diria que o alvo existe.
-	if _, err := admin.Exec(ctx, `INSERT INTO targets (id, user_id, name, url, method, interval_sec, timeout_ms,
+	projetoDoIntruso := testdb.ProjetoPadrao(t, idDoIntruso)
+	if _, err := admin.Exec(ctx, `INSERT INTO targets (id, user_id, project_id, name, url, method, interval_sec, timeout_ms,
 		expected_status, next_run_at, content_mode, content_value)
-		SELECT gen_random_uuid(), $1, 'regra ' || i, 'https://example.com/' || i, 'GET', 60, 10000, 200, now(), 'contains', 'ok'
-		  FROM generate_series(1, 5) i`, idDoIntruso); err != nil {
+		SELECT gen_random_uuid(), $1, $2, 'regra ' || i, 'https://example.com/' || i, 'GET', 60, 10000, 200, now(), 'contains', 'ok'
+		  FROM generate_series(1, 5) i`, idDoIntruso, projetoDoIntruso); err != nil {
 		t.Fatal(err)
 	}
 

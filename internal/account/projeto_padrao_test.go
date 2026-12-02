@@ -118,7 +118,7 @@ func TestCreatedUserWritesTargetInDefaultProject(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if got.ProjectID == nil || *got.ProjectID != padrao {
+		if got.ProjectID != padrao {
 			t.Errorf("project_id do alvo = %v, queria o Projeto padrão %v", got.ProjectID, padrao)
 		}
 		return nil
