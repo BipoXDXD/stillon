@@ -159,7 +159,7 @@ func (r recursosDoDono) dados() []string {
 func (r recursosDoDono) caminho(t *testing.T, rota, projeto string) string {
 	t.Helper()
 	_, molde, _ := strings.Cut(rota, " ")
-	resto := strings.TrimPrefix(molde, prefixoDaGemea)
+	resto := strings.TrimPrefix(molde, prefixoDoProjeto)
 	recurso, _, _ := strings.Cut(resto, "/")
 	ids := map[string]string{
 		"targets": r.alvo, "incidents": r.incidente, "heartbeats": r.hb,
@@ -221,7 +221,7 @@ func rotasGemeas(t *testing.T) (leituras, escritas []string) {
 	t.Helper()
 	for _, rota := range rotasRegistradas(t) {
 		metodo, caminho, _ := strings.Cut(rota, " ")
-		if !strings.HasPrefix(caminho, prefixoDaGemea) {
+		if !strings.HasPrefix(caminho, prefixoDoProjeto) {
 			continue
 		}
 		if metodo == http.MethodGet {
@@ -236,7 +236,7 @@ func rotasGemeas(t *testing.T) (leituras, escritas []string) {
 	return leituras, escritas
 }
 
-// prepararDono cria, pelas rotas antigas, um recurso de cada tipo no Projeto
+// prepararDono cria, pelas rotas de projeto, um recurso de cada tipo no Projeto
 // padrão do dono: alvo com incidente aberto, heartbeat com incidente, canal
 // e status page.
 func prepararDono(t *testing.T, a *api, dono string) recursosDoDono {

@@ -26,20 +26,16 @@ func (resolvedorFixo) Scope(_ context.Context, userID, projectID uuid.UUID) (ten
 	return tenancy.ProjectScope{ProjectID: projectID, UserID: userID, Role: tenancy.RoleOwner}, nil
 }
 
-func (resolvedorFixo) DefaultScope(_ context.Context, userID uuid.UUID) (tenancy.ProjectScope, error) {
-	return tenancy.ProjectScope{ProjectID: uuid.New(), UserID: userID, Role: tenancy.RoleOwner}, nil
-}
-
-// noProjetoPadrao põe h atrás de middleware.ProjetoPadrao, como nas rotas
-// antigas de alvos: o handler lê o escopo do contexto, e o 401 sem usuário
-// vem do middleware.
-func noProjetoPadrao(h http.HandlerFunc) http.HandlerFunc {
-	return middleware.ProjetoPadrao(resolvedorFixo{})(h).ServeHTTP
+// noProjetoCaminho põe h atrás de middleware.ProjetoDoCaminho, como nas rotas
+// de projeto: o handler lê o escopo do contexto, e o 401 sem usuário vem do
+// middleware.
+func noProjetoCaminho(h http.HandlerFunc) http.HandlerFunc {
+	return middleware.ProjetoDoCaminho(resolvedorFixo{})(h).ServeHTTP
 }
 
 // rotaComDonoEId é um handler que começa com "usuário do token, depois {id}
 // da rota". Todos leem o escopo de projeto, e entram atrás de
-// noProjetoPadrao, como na rota.
+// noProjetoCaminho, como na rota.
 type rotaComDonoEId struct {
 	nome    string
 	handler http.HandlerFunc
@@ -49,17 +45,17 @@ func rotasComDonoEId() []rotaComDonoEId {
 	alvos, incidentes, canais := &TargetHandlers{}, &IncidentHandlers{}, &ChannelHandlers{}
 	paginas, batidas := &StatusPageHandlers{}, &HeartbeatHandlers{}
 	return []rotaComDonoEId{
-		{"GET /targets/{id}", noProjetoPadrao(alvos.Get)},
-		{"PATCH /targets/{id}", noProjetoPadrao(alvos.Update)},
-		{"DELETE /targets/{id}", noProjetoPadrao(alvos.Delete)},
-		{"GET /targets/{id}/checks", noProjetoPadrao(alvos.Checks)},
-		{"POST /incidents/{id}/ack", noProjetoPadrao(incidentes.Ack)},
-		{"DELETE /channels/{id}", noProjetoPadrao(canais.Delete)},
-		{"PATCH /channels/{id}/enabled", noProjetoPadrao(canais.SetEnabled)},
-		{"POST /channels/{id}/resend", noProjetoPadrao(canais.Resend)},
-		{"PATCH /status-pages/{id}", noProjetoPadrao(paginas.Update)},
-		{"GET /heartbeats/{id}", noProjetoPadrao(batidas.Get)},
-		{"PATCH /heartbeats/{id}", noProjetoPadrao(batidas.Update)},
+		{"GET /targets/{id}", noProjetoCaminho(alvos.Get)},
+		{"PATCH /targets/{id}", noProjetoCaminho(alvos.Update)},
+		{"DELETE /targets/{id}", noProjetoCaminho(alvos.Delete)},
+		{"GET /targets/{id}/checks", noProjetoCaminho(alvos.Checks)},
+		{"POST /incidents/{id}/ack", noProjetoCaminho(incidentes.Ack)},
+		{"DELETE /channels/{id}", noProjetoCaminho(canais.Delete)},
+		{"PATCH /channels/{id}/enabled", noProjetoCaminho(canais.SetEnabled)},
+		{"POST /channels/{id}/resend", noProjetoCaminho(canais.Resend)},
+		{"PATCH /status-pages/{id}", noProjetoCaminho(paginas.Update)},
+		{"GET /heartbeats/{id}", noProjetoCaminho(batidas.Get)},
+		{"PATCH /heartbeats/{id}", noProjetoCaminho(batidas.Update)},
 	}
 }
 
@@ -85,6 +81,7 @@ func TestRotasComIdSemUsuarioDao401(t *testing.T) {
 		for _, id := range []string{uuid.NewString(), "nao-e-uuid"} {
 			t.Run(rota.nome+" id="+id, func(t *testing.T) {
 				req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{}`))
+				req.SetPathValue("projectID", uuid.NewString())
 				req.SetPathValue("id", id)
 				rec := httptest.NewRecorder()
 
@@ -123,6 +120,7 @@ func TestRotasComIdMalformadoDao404(t *testing.T) {
 	for _, rota := range rotasComDonoEId() {
 		t.Run(rota.nome, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{}`))
+			req.SetPathValue("projectID", uuid.NewString())
 			req.SetPathValue("id", malformado)
 
 			rec := comUsuario(t, rota.handler, req)
@@ -144,10 +142,11 @@ func TestRotasComIdMalformadoDao404(t *testing.T) {
 // malformado continua 404.
 func TestAckDeHeartbeatComIncidenteMalformadoDa404(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	req.SetPathValue("projectID", uuid.NewString())
 	req.SetPathValue("id", uuid.NewString())
 	req.SetPathValue("incident_id", "x")
 
-	rec := comUsuario(t, noProjetoPadrao((&HeartbeatHandlers{}).AckIncident), req)
+	rec := comUsuario(t, noProjetoCaminho((&HeartbeatHandlers{}).AckIncident), req)
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, queria 404: %s", rec.Code, rec.Body)

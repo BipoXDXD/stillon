@@ -27,12 +27,10 @@ var (
 // tenancy.ErrProjectNotFound, quando recebe o UUID nulo.
 var errProjetoNulo = errors.New("transação de projeto sem projeto")
 
-// resolvedorFalso conhece um vínculo só (membro em projeto) e um Projeto
-// padrão; falha devolve esse erro em toda chamada. Como o real, recusa o
-// UUID nulo com errProjetoNulo.
+// resolvedorFalso conhece um vínculo só (membro em projeto); falha devolve
+// esse erro em toda chamada. Como o real, recusa o UUID nulo com errProjetoNulo.
 type resolvedorFalso struct {
 	membro, projeto uuid.UUID
-	padrao          tenancy.ProjectScope
 	falha           error
 }
 
@@ -47,16 +45,6 @@ func (f resolvedorFalso) Scope(_ context.Context, userID, projectID uuid.UUID) (
 		return tenancy.ProjectScope{}, tenancy.ErrProjectNotFound
 	}
 	return tenancy.ProjectScope{ProjectID: projectID, UserID: userID, Role: tenancy.RoleMember}, nil
-}
-
-func (f resolvedorFalso) DefaultScope(_ context.Context, userID uuid.UUID) (tenancy.ProjectScope, error) {
-	if f.falha != nil {
-		return tenancy.ProjectScope{}, f.falha
-	}
-	if userID != f.padrao.UserID {
-		return tenancy.ProjectScope{}, tenancy.ErrProjectNotFound
-	}
-	return f.padrao, nil
 }
 
 // escopoVisto é o handler final: guarda o escopo que o middleware pôs no
@@ -78,7 +66,6 @@ func (e *escopoVisto) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func cadeiaDeProjeto(mw func(http.Handler) http.Handler, final http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /projetos/{projectID}/coisas", mw(final))
-	mux.Handle("GET /coisas", mw(final))
 	authn := middleware.Authn(segredoDoProjeto, clock.NewFake(agoraDoProjeto))
 	return middleware.RequestID(authn(mux))
 }
@@ -173,70 +160,38 @@ func TestProjetoDoCaminhoPutsScopeInContext(t *testing.T) {
 	}
 }
 
-func TestProjetoPadraoResolvesDefault(t *testing.T) {
-	usuario := uuid.New()
-	padrao := tenancy.ProjectScope{ProjectID: uuid.New(), UserID: usuario, Role: tenancy.RoleOwner}
-	final := &escopoVisto{}
-	h := cadeiaDeProjeto(middleware.ProjetoPadrao(resolvedorFalso{padrao: padrao}), final)
-
-	rec := pedirProjeto(h, "/coisas", tokenDoProjeto(t, usuario))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
-	}
-	if !final.ok || final.escopo != padrao {
-		t.Errorf("escopo no contexto = %+v (ok=%v), queria %+v", final.escopo, final.ok, padrao)
-	}
-}
-
-// Sem Authn antes, os dois middlewares recusam com 401: nunca resolvem
-// projeto para um usuário zero.
+// Sem Authn antes, o middleware recusa com 401: nunca resolve projeto para um
+// usuário zero.
 func TestProjectMiddlewareWithoutUserIs401(t *testing.T) {
-	res := resolvedorFalso{membro: uuid.Nil, projeto: uuid.Nil, padrao: tenancy.ProjectScope{}}
-	for nome, mw := range map[string]func(http.Handler) http.Handler{
-		"ProjetoDoCaminho": middleware.ProjetoDoCaminho(res),
-		"ProjetoPadrao":    middleware.ProjetoPadrao(res),
-	} {
-		t.Run(nome, func(t *testing.T) {
-			final := &escopoVisto{}
-			mux := http.NewServeMux()
-			mux.Handle("GET /projetos/{projectID}/coisas", mw(final))
-			rec := pedirProjeto(middleware.RequestID(mux), "/projetos/"+uuid.Nil.String()+"/coisas", "")
-			if rec.Code != http.StatusUnauthorized || !json.Valid(rec.Body.Bytes()) {
-				t.Fatalf("status %d: %s, queria 401", rec.Code, rec.Body.String())
-			}
-			if erro, _ := corpoSemTrace(t, rec)["error"].(map[string]any); erro["code"] != "unauthorized" {
-				t.Errorf("corpo %s, queria code unauthorized", rec.Body.String())
-			}
-			if final.chegou {
-				t.Error("o handler rodou sem usuário")
-			}
-		})
+	mw := middleware.ProjetoDoCaminho(resolvedorFalso{membro: uuid.Nil, projeto: uuid.Nil})
+	final := &escopoVisto{}
+	mux := http.NewServeMux()
+	mux.Handle("GET /projetos/{projectID}/coisas", mw(final))
+	rec := pedirProjeto(middleware.RequestID(mux), "/projetos/"+uuid.Nil.String()+"/coisas", "")
+	if rec.Code != http.StatusUnauthorized || !json.Valid(rec.Body.Bytes()) {
+		t.Fatalf("status %d: %s, queria 401", rec.Code, rec.Body.String())
+	}
+	if erro, _ := corpoSemTrace(t, rec)["error"].(map[string]any); erro["code"] != "unauthorized" {
+		t.Errorf("corpo %s, queria code unauthorized", rec.Body.String())
+	}
+	if final.chegou {
+		t.Error("o handler rodou sem usuário")
 	}
 }
 
 // Uma falha que não é "sem pertença" (banco fora, por exemplo) é 500, e não
 // um 404 que esconderia a pane.
 func TestProjectMiddlewareOtherErrorIs500(t *testing.T) {
-	res := resolvedorFalso{falha: errors.New("banco fora")}
-	for nome, c := range map[string]struct {
-		mw      func(http.Handler) http.Handler
-		caminho string
-	}{
-		"ProjetoDoCaminho": {middleware.ProjetoDoCaminho(res), "/projetos/" + uuid.NewString() + "/coisas"},
-		"ProjetoPadrao":    {middleware.ProjetoPadrao(res), "/coisas"},
-	} {
-		t.Run(nome, func(t *testing.T) {
-			final := &escopoVisto{}
-			rec := pedirProjeto(cadeiaDeProjeto(c.mw, final), c.caminho, tokenDoProjeto(t, uuid.New()))
-			if rec.Code != http.StatusInternalServerError {
-				t.Fatalf("status %d: %s, queria 500", rec.Code, rec.Body.String())
-			}
-			if erro, _ := corpoSemTrace(t, rec)["error"].(map[string]any); erro["code"] != "internal_error" {
-				t.Errorf("corpo %s, queria code internal_error", rec.Body.String())
-			}
-			if final.chegou {
-				t.Error("o handler rodou sem escopo")
-			}
-		})
+	mw := middleware.ProjetoDoCaminho(resolvedorFalso{falha: errors.New("banco fora")})
+	final := &escopoVisto{}
+	rec := pedirProjeto(cadeiaDeProjeto(mw, final), "/projetos/"+uuid.NewString()+"/coisas", tokenDoProjeto(t, uuid.New()))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d: %s, queria 500", rec.Code, rec.Body.String())
+	}
+	if erro, _ := corpoSemTrace(t, rec)["error"].(map[string]any); erro["code"] != "internal_error" {
+		t.Errorf("corpo %s, queria code internal_error", rec.Body.String())
+	}
+	if final.chegou {
+		t.Error("o handler rodou sem escopo")
 	}
 }

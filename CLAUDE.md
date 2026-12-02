@@ -63,9 +63,7 @@ push na `main` termina com sucesso, confere o SHA exato e envia as imagens à VP
   documentação (entra com `gh pr merge --admin`); um PR com código nunca leva `[skip ci]`.
 - O environment `production` do GitHub guarda as chaves do release (`COOLIFY_RELEASE_*`); o
   `deploy.yml` manual antigo ainda existe e usa segredos do repositório.
-- A `main` tem ruleset (PR obrigatório e checks). Migrations vão até a 00022. A 00015 fica vaga para
-  sempre, porque `storage.Migrate` recusa número menor que o aplicado; a vinculação Discord pega o
-  próximo número livre ([spec de heartbeats](docs/superpowers/specs/2026-11-05-heartbeats-design.md)).
+- A `main` tem ruleset (PR obrigatório e checks). Migrations vão até a 00059 (`project_id NOT NULL`, guarda só por projeto); a 00015 segue vaga para sempre porque `storage.Migrate` recusa número menor que o aplicado. Rotas de recursos vivem só sob `/api/v1/projects/{projectID}/...` (sem rotas legadas nem `ProjetoPadrao`).
 
 **VPS (conferido na API da Hostinger em 2026-11-05).** A produção tem Coolify, está paga até
 2027-10-17 e sem renovação automática. A anterior foi cancelada de propósito e venceu em 2026-10-25:

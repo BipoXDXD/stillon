@@ -43,25 +43,25 @@ func corposEstritos() map[string]corpoEstrito {
 	agendaComExtra := `{"kind":"period","period_sec":60,"extra":1}`
 
 	return map[string]corpoEstrito{
-		"TargetHandlers.Create": {handler: noProjetoPadrao(alvos.Create), valido: `{"name":"api","url":"https://exemplo.com/"}`},
-		"TargetHandlers.Update": {handler: noProjetoPadrao(alvos.Update), valido: `{"name":"api"}`},
-		"HeartbeatHandlers.Create": {handler: noProjetoPadrao(batidas.Create),
+		"TargetHandlers.Create": {handler: noProjetoCaminho(alvos.Create), valido: `{"name":"api","url":"https://exemplo.com/"}`},
+		"TargetHandlers.Update": {handler: noProjetoCaminho(alvos.Update), valido: `{"name":"api"}`},
+		"HeartbeatHandlers.Create": {handler: noProjetoCaminho(batidas.Create),
 			valido:    `{"name":"x","schedule":{"kind":"period","period_sec":60}}`,
 			aninhados: []string{`{"name":"x","schedule":` + agendaComExtra + `}`}},
-		"HeartbeatHandlers.Update": {handler: noProjetoPadrao(batidas.Update), valido: `{"name":"x"}`,
+		"HeartbeatHandlers.Update": {handler: noProjetoCaminho(batidas.Update), valido: `{"name":"x"}`,
 			aninhados: []string{`{"schedule":` + agendaComExtra + `}`}},
-		"ChannelHandlers.Create":     {handler: noProjetoPadrao(canais.Create), valido: `{"kind":"discord","url":"` + webhookValidoDoTeste + `"}`},
-		"ChannelHandlers.SetEnabled": {handler: noProjetoPadrao(canais.SetEnabled), valido: `{"enabled":true}`},
-		"StatusPageHandlers.Create": {handler: noProjetoPadrao(paginas.Create), valido: `{"slug":"empresa","title":"T"}`,
+		"ChannelHandlers.Create":     {handler: noProjetoCaminho(canais.Create), valido: `{"kind":"discord","url":"` + webhookValidoDoTeste + `"}`},
+		"ChannelHandlers.SetEnabled": {handler: noProjetoCaminho(canais.SetEnabled), valido: `{"enabled":true}`},
+		"StatusPageHandlers.Create": {handler: noProjetoCaminho(paginas.Create), valido: `{"slug":"empresa","title":"T"}`,
 			aninhados: []string{`{"slug":"empresa","title":"T","items":[` + item + `]}`}},
-		"StatusPageHandlers.Update": {handler: noProjetoPadrao(paginas.Update), valido: `{"title":"T"}`,
+		"StatusPageHandlers.Update": {handler: noProjetoCaminho(paginas.Update), valido: `{"title":"T"}`,
 			aninhados: []string{`{"items":[` + item + `]}`}},
 		"ProjectHandlers.Create":          {handler: projetos.Create, valido: `{"name":"Projeto"}`},
-		"ProjectHandlers.Rename":          {handler: noProjetoPadrao(projetos.Rename), valido: `{"name":"Projeto"}`},
-		"ProjectHandlers.Delete":          {handler: noProjetoPadrao(projetos.Delete), valido: `{"name":"Projeto"}`},
-		"MemberHandlers.ChangeRole":       {handler: noProjetoPadrao(membros.ChangeRole), valido: `{"role":"viewer"}`},
-		"ProjectHandlers.ProposeTransfer": {handler: noProjetoPadrao(projetos.ProposeTransfer), valido: `{"user_id":"` + uuid.NewString() + `"}`},
-		"InvitationHandlers.Create":       {handler: noProjetoPadrao(convites.Create), valido: `{"email":"a@exemplo.com","role":"viewer"}`},
+		"ProjectHandlers.Rename":          {handler: noProjetoCaminho(projetos.Rename), valido: `{"name":"Projeto"}`},
+		"ProjectHandlers.Delete":          {handler: noProjetoCaminho(projetos.Delete), valido: `{"name":"Projeto"}`},
+		"MemberHandlers.ChangeRole":       {handler: noProjetoCaminho(membros.ChangeRole), valido: `{"role":"viewer"}`},
+		"ProjectHandlers.ProposeTransfer": {handler: noProjetoCaminho(projetos.ProposeTransfer), valido: `{"user_id":"` + uuid.NewString() + `"}`},
+		"InvitationHandlers.Create":       {handler: noProjetoCaminho(convites.Create), valido: `{"email":"a@exemplo.com","role":"viewer"}`},
 		"InvitationHandlers.Accept":       {handler: convites.Accept, valido: `{"token":"` + strings.Repeat("A", 43) + `"}`},
 		"AccountHandlers.ChangePassword":  {handler: conta.ChangePassword, valido: `{"current_password":"a","new_password":"b"}`},
 		"ExclusaoHandlers.Excluir":        {handler: (&ExclusaoHandlers{}).Excluir, valido: `{"password":"x","totp_code":""}`},
@@ -203,6 +203,7 @@ func chamarSemServico(t *testing.T, h http.HandlerFunc, corpo string) (rec *http
 		t.Fatal(err)
 	}
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(corpo))
+	req.SetPathValue("projectID", uuid.NewString())
 	req.SetPathValue("id", uuid.NewString())
 	req.SetPathValue("userID", uuid.NewString())
 	req.Header.Set("Authorization", "Bearer "+acesso)

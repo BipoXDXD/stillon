@@ -58,7 +58,7 @@ func TestNenhumChamadorUsaRotaLegada(t *testing.T) {
 			leitor := bufio.NewScanner(arquivo)
 			for linha := 1; leitor.Scan(); linha++ {
 				texto := leitor.Text()
-				if padrao.MatchString(texto) && !strings.Contains(texto, "// rota antiga até o 7.3") {
+				if padrao.MatchString(texto) {
 					t.Errorf("%s:%d: %s", filepath.ToSlash(relativo), linha, strings.TrimSpace(texto))
 				}
 			}

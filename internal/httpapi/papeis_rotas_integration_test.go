@@ -25,7 +25,7 @@ var leiturasDeGestao = []string{"invitations"}
 
 func leituraDeGestao(rota string) bool {
 	_, molde, _ := strings.Cut(rota, " ")
-	recurso, _, _ := strings.Cut(strings.TrimPrefix(molde, prefixoDaGemea), "/")
+	recurso, _, _ := strings.Cut(strings.TrimPrefix(molde, prefixoDoProjeto), "/")
 	return slices.Contains(leiturasDeGestao, recurso)
 }
 
@@ -47,7 +47,7 @@ func TestMemberGetsForbiddenOnManagementRoutes(t *testing.T) {
 	var testadas []string
 	for _, rota := range ordemComDeleteNoFim(escritas) {
 		_, molde, _ := strings.Cut(rota, " ")
-		recurso, _, _ := strings.Cut(strings.TrimPrefix(molde, prefixoDaGemea), "/")
+		recurso, _, _ := strings.Cut(strings.TrimPrefix(molde, prefixoDoProjeto), "/")
 		if !slices.Contains(recursosDeGestao, recurso) {
 			continue
 		}

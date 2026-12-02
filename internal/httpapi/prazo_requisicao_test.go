@@ -83,10 +83,6 @@ func (repoFalso) Membership(context.Context, uuid.UUID, uuid.UUID) (tenancy.Proj
 	return tenancy.ProjectScope{}, errRepoFalso
 }
 
-func (repoFalso) EnsureDefault(context.Context, uuid.UUID, time.Time) (tenancy.ProjectScope, error) {
-	return tenancy.ProjectScope{}, errRepoFalso
-}
-
 func (repoFalso) ListForUser(context.Context, uuid.UUID) ([]tenancy.ProjectSummary, error) {
 	return nil, errRepoFalso
 }

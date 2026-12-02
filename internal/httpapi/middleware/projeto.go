@@ -21,12 +21,10 @@ type ResolvedorDeProjeto interface {
 	// Scope devolve tenancy.ErrProjectNotFound para não membro, projeto
 	// inexistente e suspensão: os três têm de ser indistinguíveis.
 	Scope(ctx context.Context, userID, projectID uuid.UUID) (tenancy.ProjectScope, error)
-	// DefaultScope garante o Projeto padrão do usuário e devolve o escopo nele.
-	DefaultScope(ctx context.Context, userID uuid.UUID) (tenancy.ProjectScope, error)
 }
 
-// Projeto recupera o escopo que ProjetoDoCaminho ou ProjetoPadrao pôs no
-// contexto. Mesmo contrato de UserID: false quando a rota não passou por eles.
+// Projeto recupera o escopo que ProjetoDoCaminho pôs no contexto. Mesmo
+// contrato de UserID: false quando a rota não passou por ele.
 func Projeto(ctx context.Context) (tenancy.ProjectScope, bool) {
 	sc, ok := ctx.Value(projectKey{}).(tenancy.ProjectScope)
 	return sc, ok
@@ -54,23 +52,6 @@ func ProjetoDoCaminho(res ResolvedorDeProjeto) func(http.Handler) http.Handler {
 			}
 			sc, err := res.Scope(r.Context(), userID, projectID)
 			seguirComEscopo(w, r, next, sc, err, "resolver projeto da rota")
-		})
-	}
-}
-
-// ProjetoPadrao põe no contexto o Projeto padrão do usuário, criando-o na
-// primeira vez: é o projeto das rotas antigas, sem {projectID}. Vem depois de
-// Authn.
-func ProjetoPadrao(res ResolvedorDeProjeto) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			userID, ok := UserID(r.Context())
-			if !ok {
-				apierr.WriteError(w, r, apierr.CodeUnauthorized)
-				return
-			}
-			sc, err := res.DefaultScope(r.Context(), userID)
-			seguirComEscopo(w, r, next, sc, err, "resolver Projeto padrão")
 		})
 	}
 }

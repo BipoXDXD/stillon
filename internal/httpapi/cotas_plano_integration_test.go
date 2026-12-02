@@ -78,16 +78,15 @@ func TestTargetQuotaErrorsOnBothRoutes(t *testing.T) {
 			padrao := testdb.ProjetoPadrao(t, a.userID)
 			encherAlvosComoAdmin(t, a.userID, padrao, c.alvos)
 
-			for _, caminho := range []string{"/api/v1/targets", "/api/v1/projects/" + padrao.String() + "/targets"} { // rota antiga até o 7.3
-				resp := chamar(t, a, http.MethodPost, caminho, tok, c.corpo)
-				codigo, campos := erroDoCorpo(t, resp)
-				resp.Body.Close()
-				if resp.StatusCode != c.status || codigo != c.codigo {
-					t.Errorf("POST %s: %d/%s, queria %d/%s", caminho, resp.StatusCode, codigo, c.status, c.codigo)
-				}
-				if c.campo != "" && (len(campos) != 1 || campos[0] != c.campo) {
-					t.Errorf("POST %s: campos %v, queria [%s]", caminho, campos, c.campo)
-				}
+			caminho := "/api/v1/projects/" + padrao.String() + "/targets"
+			resp := chamar(t, a, http.MethodPost, caminho, tok, c.corpo)
+			codigo, campos := erroDoCorpo(t, resp)
+			resp.Body.Close()
+			if resp.StatusCode != c.status || codigo != c.codigo {
+				t.Errorf("POST %s: %d/%s, queria %d/%s", caminho, resp.StatusCode, codigo, c.status, c.codigo)
+			}
+			if c.campo != "" && (len(campos) != 1 || campos[0] != c.campo) {
+				t.Errorf("POST %s: campos %v, queria [%s]", caminho, campos, c.campo)
 			}
 			if n := contarNoProjetoComoAdmin(t, "targets", padrao); n != int64(c.alvos) {
 				t.Errorf("%d alvos depois das recusas, queria %d", n, c.alvos)

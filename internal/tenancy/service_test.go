@@ -12,8 +12,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
 
-// repoFalso guarda o que EnsureDefault, Create, ChangeRole, Rename e Delete
-// receberam.
+// repoFalso guarda o que Create, ChangeRole, Rename e Delete receberam.
 type repoFalso struct {
 	nowRecebido   time.Time
 	escopo        tenancy.ProjectScope
@@ -58,11 +57,6 @@ func (r *repoFalso) Membership(context.Context, uuid.UUID, uuid.UUID) (tenancy.P
 	return r.escopo, nil
 }
 
-func (r *repoFalso) EnsureDefault(_ context.Context, _ uuid.UUID, now time.Time) (tenancy.ProjectScope, error) {
-	r.nowRecebido = now
-	return r.escopo, nil
-}
-
 func (r *repoFalso) ListForUser(context.Context, uuid.UUID) ([]tenancy.ProjectSummary, error) {
 	return nil, nil
 }
@@ -72,34 +66,11 @@ func (r *repoFalso) Create(_ context.Context, p tenancy.NewProject) (tenancy.Pro
 	return tenancy.ProjectSummary{ID: p.ID, Name: p.Name, Role: tenancy.RoleOwner, CreatedAt: p.Now}, nil
 }
 
-func TestServiceDefaultScopeUsesClock(t *testing.T) {
-	agora := time.Date(2026, 11, 22, 10, 30, 0, 0, time.UTC)
-	u, p := uuid.New(), uuid.New()
-	repo := &repoFalso{escopo: tenancy.ProjectScope{ProjectID: p, UserID: u, Role: tenancy.RoleOwner}}
-	svc := tenancy.NewService(repo, clock.NewFake(agora))
-
-	sc, err := svc.DefaultScope(context.Background(), u)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !repo.nowRecebido.Equal(agora) {
-		t.Errorf("now repassado = %v, queria %v (clk.Now())", repo.nowRecebido, agora)
-	}
-	if sc != repo.escopo {
-		t.Errorf("escopo = %+v, queria %+v", sc, repo.escopo)
-	}
-}
-
 // repoQueFalha reprova o teste se o Service chegar ao repositório.
 type repoQueFalha struct{ t *testing.T }
 
 func (r repoQueFalha) Membership(context.Context, uuid.UUID, uuid.UUID) (tenancy.ProjectScope, error) {
 	r.t.Error("Membership chamado com projeto nulo")
-	return tenancy.ProjectScope{}, nil
-}
-
-func (r repoQueFalha) EnsureDefault(context.Context, uuid.UUID, time.Time) (tenancy.ProjectScope, error) {
-	r.t.Error("EnsureDefault chamado")
 	return tenancy.ProjectScope{}, nil
 }
 

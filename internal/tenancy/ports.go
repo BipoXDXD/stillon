@@ -35,9 +35,6 @@ type ProjectRepository interface {
 	// Membership devolve o escopo de userID em projectID. Não membro, projeto
 	// inexistente e suspensão (do membro ou do titular) dão ErrProjectNotFound.
 	Membership(ctx context.Context, userID, projectID uuid.UUID) (ProjectScope, error)
-	// EnsureDefault garante o Projeto padrão de userID, com ele como owner, e
-	// devolve o escopo nele. Chamadas repetidas ou simultâneas criam um só.
-	EnsureDefault(ctx context.Context, userID uuid.UUID, now time.Time) (ProjectScope, error)
 	// ListForUser lista os projetos de que userID é membro, o padrão primeiro.
 	ListForUser(ctx context.Context, userID uuid.UUID) ([]ProjectSummary, error)
 	// Create grava o projeto (is_default = false) e o vínculo owner do titular

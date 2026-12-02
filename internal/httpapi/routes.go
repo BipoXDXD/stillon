@@ -87,8 +87,8 @@ type Deps struct {
 	Pings *heartbeat.PingService
 	// Heartbeats é o cadastro do dono.
 	Heartbeats *heartbeat.Service
-	// Projects resolve o projeto de cada rota de recurso: o do {projectID},
-	// com a pertença conferida, ou o Projeto padrão nas rotas antigas.
+	// Projects resolve o projeto de cada rota de recurso a partir de
+	// {projectID}, com a pertença conferida.
 	// Obrigatório; os testes sem banco passam um tenancy.Service sobre um
 	// repositório falso.
 	Projects *tenancy.Service
@@ -345,15 +345,12 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	// mutação que já passou pela guarda pode concluir; não há cancelamento
 	// retroativo em voo. O limite continua antes da consulta de sessão.
 	protegida := func(fn http.HandlerFunc) http.Handler { return authn(porUsuario(viva(fn))) }
-	// As rotas de recurso agem num projeto. As antigas, sem {projectID} no
-	// caminho, agem no Projeto padrão do usuário (criado na primeira chamada).
-	// O projeto vem depois da sessão viva: token de sessão revogada não cria
-	// projeto. /me e /sessions são da conta, não de um projeto, e ficam em
-	// protegida. As rotas /api/v1/projects/{projectID}/... são as gêmeas: a
-	// mesma cadeia, com o projeto lido do caminho (ProjetoDoCaminho) no lugar
-	// do padrão, e os mesmos handlers, que leem o escopo por escopo().
-	padrao := middleware.ProjetoPadrao(d.Projects)
-	recursoLegado := func(fn http.HandlerFunc) http.Handler { return authn(porUsuario(viva(padrao(fn)))) }
+	// As rotas de recurso agem no projeto lido do {projectID} no caminho
+	// (ProjetoDoCaminho). O projeto vem depois da sessão viva: token de sessão
+	// revogada é barrado antes de tocar no projeto. /me, /sessions e
+	// GET/POST /projects são da conta, sem projeto no contexto, e ficam em
+	// protegida/criacaoDeProjeto. Os handlers leem o escopo por
+	// middleware.Projeto.
 	doCaminho := middleware.ProjetoDoCaminho(d.Projects)
 	noProjeto := func(fn http.HandlerFunc) http.Handler { return authn(porUsuario(viva(doCaminho(fn)))) }
 
@@ -385,7 +382,7 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	mux.Handle("GET /api/v1/sessions", protegida(ah.ListSessions))
 	mux.Handle("DELETE /api/v1/sessions/{id}", protegida(ah.RevokeSession))
 	// A lista de projetos é da conta, como /me: protegida, sem projeto no
-	// contexto, e não garante o Projeto padrão.
+	// contexto.
 	mux.Handle("GET /api/v1/projects", protegida(ph.List))
 	// Criar também é da conta (o titular vem do token), com o balde próprio de
 	// criação depois do comum e antes da consulta de sessão.
@@ -393,8 +390,7 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	criacaoDeProjeto := func(fn http.HandlerFunc) http.Handler { return authn(porUsuario(porProjetoNovo(viva(fn)))) }
 	mux.Handle("POST /api/v1/projects", criacaoDeProjeto(criacao(ph.Create)))
 	// Renomear e a equipe são de um projeto: noProjeto, para o não membro
-	// receber o 404 de projeto inexistente. Membros só existem por projeto,
-	// sem rota antiga (TestEveryLegacyResourceRouteHasAProjectTwin).
+	// receber o 404 de projeto inexistente. Membros só existem por projeto.
 	mux.Handle("PATCH /api/v1/projects/{projectID}", noProjeto(ph.Rename))
 	mux.Handle("DELETE /api/v1/projects/{projectID}", noProjeto(ph.Delete))
 	mux.Handle("GET /api/v1/projects/{projectID}/members", noProjeto(mh.List))
@@ -426,41 +422,17 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	porReenvio := baldeUsuario(middleware.BaldeUsuario{Nome: "conta_reenvio", ACada: 10 * time.Minute, Rajada: 3})
 	mux.Handle("POST /api/v1/auth/email/resend", authn(porUsuario(porReenvio(viva(http.HandlerFunc(cad.ReenviarConfirmacao))))))
 
-	mux.Handle("GET /api/v1/targets", recursoLegado(th.List))
-	mux.Handle("POST /api/v1/targets", recursoLegado(criacao(th.Create)))
-	// O literal é mais específico que {id} e ganha no ServeMux, sem conflito.
-	mux.Handle("GET /api/v1/targets/summary", recursoLegado(th.Summary))
-	mux.Handle("GET /api/v1/targets/{id}", recursoLegado(th.Get))
-	mux.Handle("PATCH /api/v1/targets/{id}", recursoLegado(th.Update))
-	mux.Handle("DELETE /api/v1/targets/{id}", recursoLegado(th.Delete))
-	mux.Handle("GET /api/v1/targets/{id}/checks", recursoLegado(th.Checks))
-
 	mux.Handle("GET /api/v1/projects/{projectID}/targets", noProjeto(th.List))
 	mux.Handle("POST /api/v1/projects/{projectID}/targets", noProjeto(criacao(th.Create)))
+	// O literal é mais específico que {id} e ganha no ServeMux, sem conflito.
 	mux.Handle("GET /api/v1/projects/{projectID}/targets/summary", noProjeto(th.Summary))
 	mux.Handle("GET /api/v1/projects/{projectID}/targets/{id}", noProjeto(th.Get))
 	mux.Handle("PATCH /api/v1/projects/{projectID}/targets/{id}", noProjeto(th.Update))
 	mux.Handle("DELETE /api/v1/projects/{projectID}/targets/{id}", noProjeto(th.Delete))
 	mux.Handle("GET /api/v1/projects/{projectID}/targets/{id}/checks", noProjeto(th.Checks))
 
-	mux.Handle("GET /api/v1/incidents", recursoLegado(ih.List))
-	mux.Handle("POST /api/v1/incidents/{id}/ack", recursoLegado(ih.Ack))
 	mux.Handle("GET /api/v1/projects/{projectID}/incidents", noProjeto(ih.List))
 	mux.Handle("POST /api/v1/projects/{projectID}/incidents/{id}/ack", noProjeto(ih.Ack))
-
-	mux.Handle("GET /api/v1/heartbeats", recursoLegado(hb.List))
-	mux.Handle("POST /api/v1/heartbeats", recursoLegado(criacao(hb.Create)))
-	mux.Handle("GET /api/v1/heartbeats/cron-preview", recursoLegado(hb.CronPreview))
-	mux.Handle("GET /api/v1/heartbeats/{id}", recursoLegado(hb.Get))
-	mux.Handle("PATCH /api/v1/heartbeats/{id}", recursoLegado(hb.Update))
-	mux.Handle("DELETE /api/v1/heartbeats/{id}", recursoLegado(hb.Delete))
-	mux.Handle("POST /api/v1/heartbeats/{id}/token/rotate", recursoLegado(hb.RotateToken))
-	mux.Handle("POST /api/v1/heartbeats/{id}/clone", recursoLegado(criacao(hb.Clone)))
-	mux.Handle("POST /api/v1/heartbeats/{id}/ping-now", recursoLegado(hb.PingNow))
-	mux.Handle("GET /api/v1/heartbeats/{id}/events", recursoLegado(hb.Events))
-	mux.Handle("POST /api/v1/heartbeats/{id}/events/clear", recursoLegado(hb.ClearEvents))
-	mux.Handle("GET /api/v1/heartbeats/{id}/incidents", recursoLegado(hb.Incidents))
-	mux.Handle("POST /api/v1/heartbeats/{id}/incidents/{incident_id}/ack", recursoLegado(hb.AckIncident))
 
 	mux.Handle("GET /api/v1/projects/{projectID}/heartbeats", noProjeto(hb.List))
 	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats", noProjeto(criacao(hb.Create)))
@@ -477,25 +449,14 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats/{id}/incidents/{incident_id}/ack", noProjeto(hb.AckIncident))
 
 	porEnvio := baldeUsuario(middleware.BaldeUsuario{Nome: "canal_envio", ACada: envioACada, Rajada: envioBurst})
-	comEnvioLegado := func(fn http.HandlerFunc) http.Handler { return authn(porUsuario(porEnvio(viva(padrao(fn))))) }
-	mux.Handle("GET /api/v1/channels", recursoLegado(ch.List))
-	mux.Handle("POST /api/v1/channels", comEnvioLegado(criacao(ch.Create)))
-	mux.Handle("DELETE /api/v1/channels/{id}", recursoLegado(ch.Delete))
-	// Pausar e retomar não manda mensagem para fora: fica no
-	// limitador comum, e não no balde de envio.
-	mux.Handle("PATCH /api/v1/channels/{id}", recursoLegado(ch.SetEnabled))
-	mux.Handle("POST /api/v1/channels/{id}/verify/resend", comEnvioLegado(ch.Resend))
-
 	comEnvioNoProjeto := func(fn http.HandlerFunc) http.Handler { return authn(porUsuario(porEnvio(viva(doCaminho(fn))))) }
 	mux.Handle("GET /api/v1/projects/{projectID}/channels", noProjeto(ch.List))
 	mux.Handle("POST /api/v1/projects/{projectID}/channels", comEnvioNoProjeto(criacao(ch.Create)))
 	mux.Handle("DELETE /api/v1/projects/{projectID}/channels/{id}", noProjeto(ch.Delete))
+	// Pausar e retomar não manda mensagem para fora: fica no
+	// limitador comum, e não no balde de envio.
 	mux.Handle("PATCH /api/v1/projects/{projectID}/channels/{id}", noProjeto(ch.SetEnabled))
 	mux.Handle("POST /api/v1/projects/{projectID}/channels/{id}/verify/resend", comEnvioNoProjeto(ch.Resend))
-
-	mux.Handle("GET /api/v1/status-pages", recursoLegado(sp.List))
-	mux.Handle("POST /api/v1/status-pages", recursoLegado(criacao(sp.Create)))
-	mux.Handle("PATCH /api/v1/status-pages/{id}", recursoLegado(sp.Update))
 
 	mux.Handle("GET /api/v1/projects/{projectID}/status-pages", noProjeto(sp.List))
 	mux.Handle("POST /api/v1/projects/{projectID}/status-pages", noProjeto(criacao(sp.Create)))
