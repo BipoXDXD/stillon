@@ -4,6 +4,7 @@ package backup
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -17,6 +18,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -36,10 +38,11 @@ func defaultOptions() options {
 	return options{connectTimeout: 10 * time.Second, prepareTimeout: 30 * time.Second, dumpTimeout: 540 * time.Second, totalTimeout: 600 * time.Second, grace: 5 * time.Second, cleanup: 5 * time.Second, checkInterval: time.Second, psqlPath: "/usr/local/bin/psql", dumpPath: "/usr/local/bin/pg_dump", protectParent: true}
 }
 
-// Run não imprime nem inclui URI, senha ou stderr libpq nos erros. O sucesso
-// exige dump/Wait, ausência de outras sessões da execução e rollback/EOF/Wait
-// do exportador. A ausência posterior do próprio backend é verificada nos
-// ensaios por uma conexão observadora externa.
+// Run não imprime nem inclui URI ou senha nos erros; em falha dos clientes,
+// anexa diagnóstico sanitizado do stderr (com classe SQLSTATE quando houver).
+// O sucesso exige dump/Wait, ausência de outras sessões da execução e
+// rollback/EOF/Wait do exportador. A ausência posterior do próprio backend é
+// verificada nos ensaios por uma conexão observadora externa.
 func Run(ctx context.Context, publicURI, password, output string) (Reference, error) {
 	return run(ctx, publicURI, password, output, defaultOptions())
 }
@@ -159,15 +162,17 @@ type execucao struct {
 	exportName string
 	dumpName   string
 
-	exporterCtx    context.Context
-	cancelExporter context.CancelCauseFunc
-	p              pipes
-	null           *os.File
-	s              *supervisao
-	exporter       *exec.Cmd
-	exporterWaited bool
-	dump           *exec.Cmd // nil até o dump iniciar
-	dumpWaited     bool
+	exporterCtx       context.Context
+	cancelExporter    context.CancelCauseFunc
+	p                 pipes
+	null              *os.File
+	s                 *supervisao
+	exporter          *exec.Cmd
+	exporterStderr    stderrLimitado
+	exporterWaited    bool
+	falhaDoExportador bool
+	dump              *exec.Cmd // nil até o dump iniciar
+	dumpWaited        bool
 }
 
 // supervisionarExportador abre pipes, saída privada e exportador; a partir do
@@ -190,7 +195,7 @@ func (x *execucao) supervisionarExportador() (ref Reference, err error) {
 	}
 	x.null = null
 	defer null.Close()
-	x.exporter = novoExportador(exporterCtx, x.o, x.src, x.exportName, p, null)
+	x.exporter = novoExportador(exporterCtx, x.o, x.src, x.exportName, p, &x.exporterStderr)
 	if e = x.exporter.Start(); e != nil {
 		return ref, fmt.Errorf("exportador não iniciou: %w", e)
 	}
@@ -199,6 +204,9 @@ func (x *execucao) supervisionarExportador() (ref Reference, err error) {
 		// Em falha, a primeira causa já é sanitizada. Os resultados do cleanup
 		// são consumidos; não podem converter a falha em sucesso.
 		registrarFalhaTardia(&ref, &err, encerrarClientes(p, x.pendentes()...), "encerramento dos clientes falhou")
+		if err != nil && x.falhaDoExportador && !errors.Is(err, errEncerramentoExcedido) {
+			err = anexarDiagnosticoStderr(err, &x.exporterStderr, x.src)
+		}
 	}()
 	if e = errors.Join(closePipe(p.inRead), closePipe(p.outWrite)); e != nil {
 		return ref, fmt.Errorf("fechamento das extremidades dos filhos falhou: %w", e)
@@ -212,6 +220,7 @@ func (x *execucao) supervisionarExportador() (ref Reference, err error) {
 func (x *execucao) exportar() (Reference, error) {
 	snapshot, ref, e := x.s.prepararReferencia(x.o.prepareTimeout)
 	if e != nil {
+		x.falhaDoExportador = true
 		return Reference{}, e
 	}
 	if x.o.afterReference != nil {
@@ -231,7 +240,8 @@ func (x *execucao) exportar() (Reference, error) {
 }
 
 func (x *execucao) executarDump(ctx context.Context, snapshot string) error {
-	dump := novoDump(ctx, x.o, x.src, x.dumpName, snapshot, x.output, x.null)
+	var stderr stderrLimitado
+	dump := novoDump(ctx, x.o, x.src, x.dumpName, snapshot, x.output, x.null, &stderr)
 	if e := dump.Start(); e != nil {
 		return fmt.Errorf("dump não iniciou: %w", e)
 	}
@@ -241,7 +251,11 @@ func (x *execucao) executarDump(ctx context.Context, snapshot string) error {
 	if e != nil {
 		// O prazo do dump vence como sinal no processo; a causa que importa
 		// para o log é o prazo, e ela vai junto.
-		return fmt.Errorf("dump interrompido ou falhou: %w", errors.Join(e, context.Cause(ctx)))
+		return anexarDiagnosticoStderr(
+			fmt.Errorf("dump interrompido ou falhou: %w", errors.Join(e, context.Cause(ctx))),
+			&stderr,
+			x.src,
+		)
 	}
 	return nil
 }
@@ -254,18 +268,25 @@ func (x *execucao) encerrarExportador() (err error) {
 	prazo := iniciarPrazoDeEncerramento(x.cancelExporter, x.o.cleanup)
 	defer func() { prazo.concluir(&err) }()
 	if e := x.s.definirPrazos(x.o.cleanup); e != nil {
+		x.falhaDoExportador = true
 		return e
 	}
 	if e := x.s.aguardarSessoesEncerradas(x.o.cleanup/divisorDaEsperaPorSessoes, x.exportName, x.dumpName); e != nil {
+		x.falhaDoExportador = true
 		return e
 	}
 	if e := x.s.pedirFimDoExportador(); e != nil {
+		x.falhaDoExportador = true
 		return e
 	}
 	e := x.exporter.Wait()
 	x.exporterWaited = true
 	if e != nil {
-		return fmt.Errorf("exportador não encerrou corretamente: %w", e)
+		return anexarDiagnosticoStderr(
+			fmt.Errorf("exportador não encerrou corretamente: %w", e),
+			&x.exporterStderr,
+			x.src,
+		)
 	}
 	if e = errors.Join(context.Cause(x.ctx), context.Cause(x.exporterCtx)); e != nil {
 		return fmt.Errorf("prazo ou cancelamento antes da conclusão: %w", e)
@@ -468,28 +489,239 @@ func (p pipes) fecharTudo() {
 	_ = p.inRead.Close()
 }
 
-func novoExportador(ctx context.Context, o options, src origem, nome string, p pipes, null *os.File) *exec.Cmd {
+func novoExportador(ctx context.Context, o options, src origem, nome string, p pipes, stderr io.Writer) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, o.psqlPath, "-XAtq", "--no-password", "-v", "ON_ERROR_STOP=1", src.uri) // #nosec G204 -- Executável fixo no produto; testes privados trocam o path. URI validada é um argumento, sem shell/segredo.
 	cmd.Env = sourceEnv(os.Environ(), src.senha, nome, opcoesDoExportador(o), o.connectTimeout)
 	cmd.Stdin = p.inRead
 	cmd.Stdout = p.outWrite
-	configurarCliente(cmd, o, null)
+	configurarCliente(cmd, o, stderr)
 	return cmd
 }
 
-func novoDump(ctx context.Context, o options, src origem, nome, snapshot, output string, null *os.File) *exec.Cmd {
+func novoDump(ctx context.Context, o options, src origem, nome, snapshot, output string, null *os.File, stderr io.Writer) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, o.dumpPath, "--format=custom", "--no-password", "--snapshot="+snapshot, "--lock-wait-timeout="+strconv.FormatInt(milissegundos(o.connectTimeout), 10), "--file="+output, src.uri) // #nosec G204 -- Path fixo no produto e argumentos individuais; snapshot validado, SAIDA nova e URI sem segredo, nunca shell.
 	cmd.Env = sourceEnv(os.Environ(), src.senha, nome, "-c client_connection_check_interval="+strconv.FormatInt(milissegundos(o.checkInterval), 10), o.connectTimeout)
 	cmd.Stdout = null
-	configurarCliente(cmd, o, null)
+	configurarCliente(cmd, o, stderr)
 	return cmd
 }
 
-func configurarCliente(cmd *exec.Cmd, o options, null *os.File) {
+func configurarCliente(cmd *exec.Cmd, o options, stderr io.Writer) {
 	protectChild(cmd)
 	cmd.Cancel = func() error { return terminate(cmd) }
 	cmd.WaitDelay = o.grace
-	cmd.Stderr = null
+	cmd.Stderr = stderr
+}
+
+const (
+	// maxStderrBytes limita a memória retida do stderr de psql e pg_dump.
+	maxStderrBytes      = 8192
+	maxDiagnosticoBytes = 240
+)
+
+// stderrLimitado captura até maxStderrBytes do stderr de um cliente e drena
+// o restante sem erro para não bloquear ou gerar SIGPIPE no processo filho.
+type stderrLimitado struct {
+	mu       sync.Mutex
+	buf      bytes.Buffer
+	truncado bool
+}
+
+func (s *stderrLimitado) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	restante := maxStderrBytes - s.buf.Len()
+	if restante > 0 {
+		if len(p) > restante {
+			s.buf.Write(p[:restante])
+			s.truncado = true
+		} else {
+			s.buf.Write(p)
+		}
+	} else if len(p) > 0 {
+		s.truncado = true
+	}
+	return len(p), nil
+}
+
+func (s *stderrLimitado) resumo() (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.String(), s.truncado
+}
+
+var (
+	reURL             = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://[^\s'"<>)]+`)
+	reUserPass        = regexp.MustCompile(`[^\s/:@]+:[^\s/@]+@`)
+	reHeaderAuth      = regexp.MustCompile(`(?i)\b((?:proxy-)?authorization)[ \t]*[:=][ \t]*(?:bearer|basic|token|digest)[ \t]+(?:'[^'\r\n]*'|"[^"\r\n]*"|\S+)`)
+	reParamSegredo    = regexp.MustCompile(`(?i)\b(pgpassword|sslpassword|password|oauth_client_secret|scram_client_key|scram_server_key|passfile|pgsslkey|pass|pwd|secret|token|apikey|api_key|authorization)\s*[:=]\s*(?:'[^']*'|"[^"]*"|\S+)`)
+	reVerboseSQLSTATE = regexp.MustCompile(`\b(?:ERROR|FATAL|PANIC):\s+([0-9A-Z]{5}):`)
+	reSQLSTATE        = regexp.MustCompile(`(?i)\bSQLSTATE(?:\s*[:=]\s*|\s+)([0-9A-Z]{5})\b`)
+)
+
+func anexarDiagnosticoStderr(err error, s *stderrLimitado, src origem) error {
+	if err == nil || s == nil {
+		return err
+	}
+	raw, truncado := s.resumo()
+	diag := extrairDiagnosticoStderr(raw, truncado, src)
+	if diag == "" {
+		return err
+	}
+	return fmt.Errorf("%w (%s)", err, diag)
+}
+
+func extrairDiagnosticoStderr(raw string, truncado bool, src origem) string {
+	sanitizado := sanitizarStderr(raw, src)
+	code, classe := extrairSQLSTATE(sanitizado)
+	linha := escolherLinhaDiagnostico(sanitizado)
+	if code == "" && linha == "" {
+		return ""
+	}
+	var b strings.Builder
+	if code != "" {
+		fmt.Fprintf(&b, "SQLSTATE %s (classe %s", code, classe)
+		if desc := descricaoClasseSQLSTATE(classe); desc != "" {
+			b.WriteString(" - ")
+			b.WriteString(desc)
+		}
+		b.WriteByte(')')
+		if linha != "" {
+			b.WriteString(": ")
+			b.WriteString(linha)
+		}
+	} else {
+		b.WriteString("stderr: ")
+		b.WriteString(linha)
+	}
+	if truncado {
+		b.WriteString(" [stderr truncado]")
+	}
+	return b.String()
+}
+
+func sanitizarStderr(raw string, src origem) string {
+	s := raw
+	if src.uri != "" {
+		s = strings.ReplaceAll(s, src.uri, "[URI omitida]")
+	}
+	s = reURL.ReplaceAllString(s, "[URI omitida]")
+	s = reUserPass.ReplaceAllString(s, "[credencial]@")
+	s = reHeaderAuth.ReplaceAllString(s, "$1=[omitido]")
+	s = reParamSegredo.ReplaceAllString(s, "$1=[omitido]")
+	for _, segredo := range []string{src.senha, url.QueryEscape(src.senha), url.PathEscape(src.senha)} {
+		if len(segredo) >= 4 {
+			s = strings.ReplaceAll(s, segredo, "[segredo omitido]")
+		}
+	}
+	return s
+}
+
+func extrairSQLSTATE(texto string) (code, classe string) {
+	for _, re := range []*regexp.Regexp{reVerboseSQLSTATE, reSQLSTATE} {
+		if m := re.FindStringSubmatch(texto); len(m) == 2 {
+			cand := strings.ToUpper(m[1])
+			if temDigitoASCII(cand) {
+				return cand, cand[:2]
+			}
+		}
+	}
+	return "", ""
+}
+
+func temDigitoASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= '0' && s[i] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
+func descricaoClasseSQLSTATE(classe string) string {
+	switch classe {
+	case "08":
+		return "conexão"
+	case "22":
+		return "dados"
+	case "23":
+		return "integridade"
+	case "28":
+		return "autenticação"
+	case "3D":
+		return "banco inexistente"
+	case "40":
+		return "transação"
+	case "42":
+		return "sintaxe ou acesso"
+	case "53":
+		return "recursos insuficientes"
+	case "54":
+		return "limite do programa"
+	case "55":
+		return "estado ou trava"
+	case "57":
+		return "intervenção do servidor"
+	case "58":
+		return "sistema"
+	case "XX":
+		return "erro interno"
+	default:
+		return ""
+	}
+}
+
+func escolherLinhaDiagnostico(texto string) string {
+	primeira := ""
+	for _, bruto := range strings.Split(texto, "\n") {
+		linha := limparLinhaStderr(bruto)
+		if linha == "" {
+			continue
+		}
+		if primeira == "" {
+			primeira = linha
+		}
+		lower := strings.ToLower(linha)
+		if strings.Contains(lower, "error:") || strings.Contains(lower, "fatal:") || strings.Contains(lower, "panic:") || strings.Contains(lower, "sqlstate") {
+			return truncarUTF8(linha, maxDiagnosticoBytes)
+		}
+	}
+	return truncarUTF8(primeira, maxDiagnosticoBytes)
+}
+
+func limparLinhaStderr(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	espaco := false
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f || r == ' ' || r == '\t' {
+			if b.Len() > 0 {
+				espaco = true
+			}
+			continue
+		}
+		if espaco {
+			b.WriteByte(' ')
+			espaco = false
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func truncarUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	limite := max(maxBytes-3, 0)
+	corte := 0
+	for i := range s {
+		if i > limite {
+			break
+		}
+		corte = i
+	}
+	return s[:corte] + "..."
 }
 
 func opcoesDoExportador(o options) string {

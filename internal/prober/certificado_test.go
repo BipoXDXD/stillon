@@ -267,3 +267,58 @@ func TestSubstituirValidadeComBalanceadorAlternando(t *testing.T) {
 		t.Errorf("guardada = %+v, queria {%v %v}", guardada, a, agora.Add(-10*time.Minute))
 	}
 }
+
+// Quando observed_at veio do futuro por desvio de relógio (em.Before(ObservedAt)),
+// o atraso negativo não pode prender a renovação/troca até o relógio alcançar o
+// instante futuro: observed_at é trazido para em sem descartar o pior certificado.
+func TestSubstituirValidadeComDesvioDeRelogio(t *testing.T) {
+	pior := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+	a := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	b := time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)
+	agora := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+	futuro := agora.Add(24 * time.Hour)
+	const umMinuto = 60 * time.Second
+
+	t.Run("igual com observed_at no futuro traz observed_at para agora", func(t *testing.T) {
+		guardada := validadeGuardada{a, futuro}
+		nova, gravar := substituirValidade(&guardada, a, agora, umMinuto)
+		if !gravar || !nova.NotAfter.Equal(a) || !nova.ObservedAt.Equal(agora) {
+			t.Fatalf("em agora: (%+v, %v), queria ({%v %v}, true)", nova, gravar, a, agora)
+		}
+		// Depois de corrigido, respeita normalmente a janela de 1 h.
+		if _, gravar = substituirValidade(&nova, a, agora.Add(30*time.Minute), umMinuto); gravar {
+			t.Fatal("renovou antes de 1 h")
+		}
+		emRenovacao := agora.Add(time.Hour + time.Second)
+		renovada, gravar := substituirValidade(&nova, a, emRenovacao, umMinuto)
+		if !gravar || !renovada.ObservedAt.Equal(emRenovacao) {
+			t.Fatalf("após 1 h + 1 s: (%+v, %v), queria gravar %v", renovada, gravar, emRenovacao)
+		}
+	})
+
+	t.Run("maior com observed_at no futuro zera o atraso sem descartar o pior e troca após 6 h", func(t *testing.T) {
+		guardada := validadeGuardada{a, futuro}
+		nova, gravar := substituirValidade(&guardada, b, agora, umMinuto)
+		if !gravar || !nova.NotAfter.Equal(a) || !nova.ObservedAt.Equal(agora) {
+			t.Fatalf("em agora: (%+v, %v), queria manter %v e puxar observed_at para %v", nova, gravar, a, agora)
+		}
+		// Dentro da janela de 6 h a partir de agora, continua mantendo o pior.
+		if _, gravar = substituirValidade(&nova, b, agora.Add(6*time.Hour), umMinuto); gravar {
+			t.Fatal("trocou antes da janela de 6 h")
+		}
+		// Passada a janela a partir de agora (muito antes de futuro), B substitui A.
+		emTroca := agora.Add(6*time.Hour + time.Second)
+		trocada, gravar := substituirValidade(&nova, b, emTroca, umMinuto)
+		if !gravar || !trocada.NotAfter.Equal(b) || !trocada.ObservedAt.Equal(emTroca) {
+			t.Fatalf("após 6 h + 1 s: (%+v, %v), queria ({%v %v}, true)", trocada, gravar, b, emTroca)
+		}
+	})
+
+	t.Run("menor com observed_at no futuro substitui imediatamente", func(t *testing.T) {
+		guardada := validadeGuardada{a, futuro}
+		nova, gravar := substituirValidade(&guardada, pior, agora, umMinuto)
+		if !gravar || !nova.NotAfter.Equal(pior) || !nova.ObservedAt.Equal(agora) {
+			t.Fatalf("menor: (%+v, %v), queria ({%v %v}, true)", nova, gravar, pior, agora)
+		}
+	})
+}
