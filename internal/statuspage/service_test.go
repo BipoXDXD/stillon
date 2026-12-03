@@ -413,6 +413,10 @@ func TestConcurrentPatchesDoNotLoseFields(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	var pidOutra int32
+	if err := outra.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pidOutra); err != nil {
+		t.Fatal(err)
+	}
 
 	fim := make(chan error, 1)
 	sim := true
@@ -425,7 +429,7 @@ func TestConcurrentPatchesDoNotLoseFields(t *testing.T) {
 	for {
 		var esperando int
 		if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
-			WHERE wait_event_type = 'Lock' AND datname = current_database()`).Scan(&esperando); err != nil {
+			WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))`, pidOutra).Scan(&esperando); err != nil {
 			t.Fatal(err)
 		}
 		if esperando > 0 {

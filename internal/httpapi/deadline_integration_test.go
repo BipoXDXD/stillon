@@ -104,7 +104,7 @@ func TestDeadlineCancelaSQLEEsperaDoPool(t *testing.T) {
 		}
 		return n
 	}
-	for limite := time.Now().Add(5 * time.Second); blocked() != 10; {
+	for limite := time.Now().Add(5 * time.Second); blocked() < 10; {
 		if time.Now().After(limite) {
 			t.Fatalf("não reproduziu saturação: SQL=%d acquired=%d", blocked(), a.pool.Stat().AcquiredConns())
 		}

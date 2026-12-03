@@ -232,7 +232,9 @@ func confirmarNomeDaRestricao(t *testing.T, pool *pgxpool.Pool) {
 // latência de uma gravação que não aconteceu não mede o sondador.
 func enquantoOSondadorGrava(t *testing.T, pool *pgxpool.Pool, alvo uuid.UUID, op func() error) (time.Duration, time.Duration) {
 	t.Helper()
+	const gravacoesDeMargem = 20
 	parar := make(chan struct{})
+	gravacoes := make(chan struct{})
 	var (
 		wg     sync.WaitGroup
 		maior  time.Duration
@@ -255,15 +257,23 @@ func enquantoOSondadorGrava(t *testing.T, pool *pgxpool.Pool, alvo uuid.UUID, op
 				falhas++
 				t.Logf("INSERT do sondador falhou depois de %s: %v", lat.Round(time.Millisecond), err)
 			}
+			select {
+			case gravacoes <- struct{}{}:
+			default:
+			}
 		}
 	})
 	// Algumas gravações antes, para a medição incluir a fila que se forma
 	// atrás da trava, e não só o que chega depois.
-	time.Sleep(20 * intervaloDoSondador)
+	for range gravacoesDeMargem {
+		<-gravacoes
+	}
 	inicio := time.Now()
 	err := op()
 	duracao := time.Since(inicio)
-	time.Sleep(20 * intervaloDoSondador)
+	for range gravacoesDeMargem {
+		<-gravacoes
+	}
 	close(parar)
 	wg.Wait()
 	if err != nil {
