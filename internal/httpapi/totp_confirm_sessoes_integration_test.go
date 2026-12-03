@@ -62,21 +62,49 @@ func ligarPelaSessao(t *testing.T, a *api, token string) string {
 // Ligar o 2FA derruba as outras sessões do usuário e mantém a de quem ligou.
 func TestTOTPConfirmRevokesTheOtherSessions(t *testing.T) {
 	a := newAPI(t)
-	atual, _, _ := familiaComRefresh(t, a)
-	outra, _, _ := familiaComRefresh(t, a)
+	atual, _, familiaAtual := familiaComRefresh(t, a)
+	outra, _, outraFamilia := familiaComRefresh(t, a)
 	segredo := iniciarCadastroHTTP(t, a, atual)
 
 	resp := postComToken(t, http.DefaultClient, a.srv.URL+"/api/v1/auth/totp/confirm", atual,
 		map[string]string{"code": codigoDe(t, a, segredo)})
-	resp.Body.Close()
+	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("confirm devolveu %d", resp.StatusCode)
+	}
+	var confirmado struct {
+		RecoveryCodes []string `json:"recovery_codes"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&confirmado); err != nil {
+		t.Fatal(err)
+	}
+	if len(confirmado.RecoveryCodes) != 10 {
+		t.Fatalf("%d códigos de recuperação retornados, queria 10", len(confirmado.RecoveryCodes))
 	}
 	if st := statusEmMe(t, a, atual); st != http.StatusOK {
 		t.Errorf("a sessão que ligou o 2FA deu %d em /me, queria 200", st)
 	}
 	if st := statusEmMe(t, a, outra); st != http.StatusUnauthorized {
 		t.Errorf("a outra sessão deu %d em /me depois de ligar o 2FA, queria 401", st)
+	}
+
+	var totalAtual, revogadasAtual, totalOutra, revogadasOutra int
+	if err := testdb.Admin(t).QueryRow(context.Background(),
+		`SELECT
+			count(*) FILTER (WHERE family_id = $1),
+			count(revoked_at) FILTER (WHERE family_id = $1),
+			count(*) FILTER (WHERE family_id = $2),
+			count(revoked_at) FILTER (WHERE family_id = $2)
+		   FROM sessions
+		  WHERE user_id = $3`,
+		familiaAtual, outraFamilia, a.userID).Scan(&totalAtual, &revogadasAtual, &totalOutra, &revogadasOutra); err != nil {
+		t.Fatal(err)
+	}
+	if totalAtual == 0 || revogadasAtual != 0 {
+		t.Errorf("família atual: total=%d revogadas=%d; queria >= 1 com revoked_at NULL", totalAtual, revogadasAtual)
+	}
+	if totalOutra == 0 || revogadasOutra != totalOutra {
+		t.Errorf("outra família: total=%d revogadas=%d; queria todas com revoked_at preenchido", totalOutra, revogadasOutra)
 	}
 }
 
@@ -106,6 +134,10 @@ func TestTOTPConfirmRechecksTheFamilyUnderTheLock(t *testing.T) {
 	}
 	t.Cleanup(soltar)
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(`+chave+`)`); err != nil {
+		t.Fatal(err)
+	}
+	var pid int32
+	if err := conn.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
 
@@ -140,7 +172,7 @@ func TestTOTPConfirmRechecksTheFamilyUnderTheLock(t *testing.T) {
 		var n int
 		if err := a.pool.QueryRow(ctx,
 			`SELECT count(*) FROM pg_stat_activity
-			  WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'`).Scan(&n); err != nil {
+			  WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid))`, pid).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		if n > 0 {

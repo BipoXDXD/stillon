@@ -224,13 +224,12 @@ func TestSupervisorDoesNotAcceptFailedOrUnclosedClients(t *testing.T) {
 				o = comPrazosFolgados(o)
 			}
 			if mode == "remaining-session" {
-				// A espera pelas sessões usa metade do encerramento e deve vencer
-				// antes do prazo do pipe e do timer. Com 100ms essa folga era de
-				// 50ms e uma pausa do CI a comia (#317).
+				// A espera pelas sessões usa metade do encerramento (500 ms) e deve
+				// vencer antes do prazo do pipe e do timer (1 s). Com 100 ms essa
+				// folga era de 50 ms e uma pausa do CI a comia (#317).
 				o = comPrazosFolgados(o)
 				o.cleanup = time.Second
 			}
-			start := time.Now()
 			ref, err := run(context.Background(), "postgresql://backup@localhost/stillon?gssencmode=disable", "source-secret", filepath.Join(dir, "dump"), o)
 			if mode == "good" {
 				info, statErr := os.Stat(filepath.Join(dir, "dump"))
@@ -253,18 +252,22 @@ func TestSupervisorDoesNotAcceptFailedOrUnclosedClients(t *testing.T) {
 			if err != nil && (strings.Contains(err.Error(), "source-secret") || strings.Contains(err.Error(), "postgresql://")) {
 				t.Fatal("erro vazou credencial")
 			}
-			if mode == "closed-stdout" && time.Since(start) > 500*time.Millisecond {
-				t.Fatalf("Wait do exportador escapou do cleanup: %s", time.Since(start))
-			}
-			elapsed := time.Since(start)
-			if elapsed > 2*time.Second {
-				t.Fatalf("cancelamento/cleanup presos: %s", elapsed)
+			if mode == "closed-stdout" {
+				// Causa determinística: o Wait do exportador foi interrompido pelo
+				// prazo de encerramento (SIGKILL após WaitDelay), não pelo prazo total.
+				if !errors.Is(err, errEncerramentoExcedido) || errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("Wait do exportador não encerrou pelo prazo de encerramento: %v", err)
+				}
+				var exitErr *exec.ExitError
+				if !errors.As(err, &exitErr) || exitErr.ExitCode() != -1 {
+					t.Fatalf("exportador não foi encerrado por sinal após WaitDelay: %v", err)
+				}
 			}
 			// A falha por sessão aberta sai da espera própria (uma fração do
-			// cleanup), não do timer nem do pipe: se a espera usasse o cleanup
-			// inteiro, o tempo passaria dele e a falha voltaria à corrida de #317.
-			if mode == "remaining-session" && elapsed >= o.cleanup {
-				t.Fatalf("a espera pelas sessões não venceu antes do cleanup de %s: %s", o.cleanup, elapsed)
+			// cleanup), não do timer nem do pipe: se o cleanup tivesse vencido,
+			// prazo.concluir teria anexado errEncerramentoExcedido ao erro.
+			if mode == "remaining-session" && errors.Is(err, errEncerramentoExcedido) {
+				t.Fatalf("a espera pelas sessões não venceu antes do cleanup de %s: %v", o.cleanup, err)
 			}
 		})
 	}
@@ -634,5 +637,158 @@ func TestReplacedOutputIsRejectedAndTheImpostorKept(t *testing.T) {
 	}
 	if got, e := os.ReadFile(saida); e != nil || string(got) != "alheio" {
 		t.Fatalf("o descarte mexeu no arquivo alheio: %q %v", got, e)
+	}
+}
+
+func TestStderrLimitadoRespeitaTetoEDrenaSemErro(t *testing.T) {
+	var s stderrLimitado
+	bloco := []byte(strings.Repeat("a", 1500))
+	total := 0
+	for range 10 {
+		n, err := s.Write(bloco)
+		if err != nil || n != len(bloco) {
+			t.Fatalf("Write = (%d, %v), queria (%d, nil)", n, err, len(bloco))
+		}
+		total += n
+	}
+	texto, truncado := s.resumo()
+	if !truncado {
+		t.Fatalf("truncado = false após escrever %d bytes (teto %d)", total, maxStderrBytes)
+	}
+	if len(texto) != maxStderrBytes {
+		t.Fatalf("len(texto) = %d, queria exatamente %d", len(texto), maxStderrBytes)
+	}
+}
+
+func TestExtrairDiagnosticoStderrSQLSTATEESemSegredos(t *testing.T) {
+	src := origem{
+		uri:   "postgresql://backup@db.interno/stillon?sslmode=require",
+		senha: "segredo-super-confidencial",
+	}
+	for _, tc := range []struct {
+		nome     string
+		stderr   string
+		truncado bool
+		quer     []string
+		proibido []string
+	}{
+		{
+			nome:     "psql verbose com URI e senha no stderr",
+			stderr:   "psql: error: connection to server at \"db.interno\" failed: FATAL:  28P01: password authentication failed for user \"backup\" (URI postgresql://backup:segredo-super-confidencial@db.interno/stillon)\n",
+			quer:     []string{"SQLSTATE 28P01", "classe 28", "password authentication failed", "[URI omitida]"},
+			proibido: []string{"segredo-super-confidencial", "postgresql://", "backup:segredo"},
+		},
+		{
+			nome:     "pg_dump com SQLSTATE explícito e parâmetros secretos",
+			stderr:   "pg_dump: error: query failed: ERROR:  permission denied for table targets\nDETAIL:  SQLSTATE 42501; PGPASSWORD=segredo-super-confidencial sslpassword='chave-privada' pass=outra-senha\n",
+			quer:     []string{"SQLSTATE 42501", "classe 42", "permission denied for table targets"},
+			proibido: []string{"segredo-super-confidencial", "chave-privada", "outra-senha"},
+		},
+		{
+			nome:     "erro sem SQLSTATE com credencial user:pass@ e truncado",
+			stderr:   "pg_dump: error: could not connect to backup:segredo-super-confidencial@10.0.0.5:5432\n",
+			truncado: true,
+			quer:     []string{"could not connect to [credencial]@10.0.0.5:5432", "stderr truncado"},
+			proibido: []string{"segredo-super-confidencial", "backup:segredo"},
+		},
+		{
+			nome:     "cabeçalho Authorization Bearer omite o segredo",
+			stderr:   "curl: Authorization: Bearer token-secreto-abc123; falha TLS\n",
+			quer:     []string{"Authorization=[omitido]", "falha TLS"},
+			proibido: []string{"token-secreto-abc123", "Bearer"},
+		},
+		{
+			nome:     "cabeçalho Proxy-Authorization Basic omite o segredo",
+			stderr:   "Proxy-Authorization: Basic dXNlcjpzZW5oYQ==; proxy falhou\n",
+			quer:     []string{"Proxy-Authorization=[omitido]", "proxy falhou"},
+			proibido: []string{"dXNlcjpzZW5oYQ==", "Basic"},
+		},
+		{
+			nome:     "palavra ERROR sem código numérico não vira SQLSTATE",
+			stderr:   "psql: ERROR: falhou sem codigo\n",
+			quer:     []string{"stderr: psql: ERROR: falhou sem codigo"},
+			proibido: []string{"SQLSTATE"},
+		},
+	} {
+		t.Run(tc.nome, func(t *testing.T) {
+			diag := extrairDiagnosticoStderr(tc.stderr, tc.truncado, src)
+			for _, want := range tc.quer {
+				if !strings.Contains(diag, want) {
+					t.Errorf("diagnóstico %q não contém %q", diag, want)
+				}
+			}
+			for _, forbid := range tc.proibido {
+				if strings.Contains(diag, forbid) {
+					t.Errorf("diagnóstico %q vazou %q", diag, forbid)
+				}
+			}
+		})
+	}
+}
+
+func TestRunCapturesSQLSTATEAndCapsStderrWithoutSecrets(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("supervisor exige Linux")
+	}
+	for _, tc := range []struct {
+		nome     string
+		script   string
+		dumpFail bool
+		quer     []string
+		proibido []string
+	}{
+		{
+			nome: "psql falha com SQLSTATE 42501 e URI secreta",
+			script: `#!/bin/sh
+IFS= read -r line
+printf 'psql: error: ERROR:  42501: permission denied for table targets (postgresql://backup:source-secret@db/stillon)\n' >&2
+exit 3
+`,
+			quer:     []string{"protocolo da origem interrompido ou excessivo", "SQLSTATE 42501", "classe 42"},
+			proibido: []string{"source-secret", "postgresql://"},
+		},
+		{
+			nome:     "pg_dump falha com SQLSTATE 55P03 e stderr acima do teto",
+			dumpFail: true,
+			quer:     []string{"dump interrompido ou falhou", "SQLSTATE 55P03", "classe 55", "stderr truncado"},
+			proibido: []string{"source-secret", "postgresql://"},
+		},
+	} {
+		t.Run(tc.nome, func(t *testing.T) {
+			dir := t.TempDir()
+			psql, dump := clientesFalsos(t, dir)
+			if tc.dumpFail {
+				dump = filepath.Join(dir, "pg_dump_sqlstate")
+				ruido := strings.Repeat("Z", maxStderrBytes+2048)
+				dumpScript := "#!/bin/sh\nprintf 'pg_dump: error: ERROR:  55P03: lock not available URI postgresql://backup:source-secret@db/stillon\\n%s\\n' '" + ruido + "' >&2\nexit 1\n"
+				if err := os.WriteFile(dump, []byte(dumpScript), 0700); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("BACKUP_TEST_MODE", "good")
+			} else {
+				psql = filepath.Join(dir, "psql_sqlstate")
+				if err := os.WriteFile(psql, []byte(tc.script), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			o := comPrazosFolgados(opcoesDeTeste(psql, dump))
+			_, err := run(context.Background(), "postgresql://backup@localhost/stillon", "source-secret", filepath.Join(dir, "dump"), o)
+			if err == nil {
+				t.Fatal("run passou como sucesso")
+			}
+			if len(err.Error()) > maxStderrBytes {
+				t.Fatalf("erro excedeu teto: %d bytes", len(err.Error()))
+			}
+			for _, want := range tc.quer {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("erro %q não contém %q", err, want)
+				}
+			}
+			for _, forbid := range tc.proibido {
+				if strings.Contains(err.Error(), forbid) {
+					t.Errorf("erro %q vazou %q", err, forbid)
+				}
+			}
+		})
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BipoXDXD/stillon/internal/prober/safedial"
@@ -104,19 +105,25 @@ func TestProbeStatusBelowTheExpectedIsDown(t *testing.T) {
 
 // Spec §11.5: sucesso lento é degraded; limiar zero desliga a classificação.
 func TestProbeDegradedAboveThreshold(t *testing.T) {
-	srv, client := servidor(t, func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(150 * time.Millisecond)
-		w.WriteHeader(http.StatusOK)
+	synctest.Test(t, func(t *testing.T) {
+		client := &http.Client{Transport: transporteFunc(func(req *http.Request) (*http.Response, error) {
+			time.Sleep(150 * time.Millisecond)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader("")),
+				Request:    req,
+			}, nil
+		})}
+		s := especificacao("http://exemplo.com/")
+		s.DegradedThreshold = 50 * time.Millisecond
+		if res := Probe(t.Context(), client, s); res.Status != StatusDegraded || res.ErrorKind != "" || res.StatusCode != 200 || res.Latency != 150*time.Millisecond {
+			t.Errorf("com limiar de 50ms: %+v, queria degraded sem erro, status 200 e latência 150ms", res)
+		}
+		s.DegradedThreshold = 0
+		if res := Probe(t.Context(), client, s); res.Status != StatusUp {
+			t.Errorf("com limiar desligado: %+v, queria up", res)
+		}
 	})
-	s := especificacao(srv.URL)
-	s.DegradedThreshold = 50 * time.Millisecond
-	if res := Probe(t.Context(), client, s); res.Status != StatusDegraded || res.ErrorKind != "" || res.StatusCode != 200 {
-		t.Errorf("com limiar de 50ms: %+v, queria degraded sem erro e com status 200", res)
-	}
-	s.DegradedThreshold = 0
-	if res := Probe(t.Context(), client, s); res.Status != StatusUp {
-		t.Errorf("com limiar desligado: %+v, queria up", res)
-	}
 }
 
 // Os handlers que "nunca respondem" esperam no contexto da requisição ou em

@@ -160,13 +160,16 @@ type validadeGuardada struct {
 // guardada ficou sem ser vista por mais que a janela de troca.
 func substituirValidade(guardada *validadeGuardada, lida, em time.Time, intervalo time.Duration) (validadeGuardada, bool) {
 	nova := validadeGuardada{NotAfter: lida, ObservedAt: em}
-	if guardada == nil {
+	if guardada == nil || lida.Before(guardada.NotAfter) {
 		return nova, true
+	}
+	if em.Before(guardada.ObservedAt) {
+		// observed_at no futuro (desvio de relógio): trata o atraso negativo
+		// como zero e traz observed_at para em sem descartar o pior certificado.
+		return validadeGuardada{NotAfter: guardada.NotAfter, ObservedAt: em}, true
 	}
 	semSerVista := em.Sub(guardada.ObservedAt)
 	switch {
-	case lida.Before(guardada.NotAfter):
-		return nova, true
 	case lida.Equal(guardada.NotAfter):
 		if semSerVista > renovarVistoApos {
 			return nova, true

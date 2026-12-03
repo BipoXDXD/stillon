@@ -221,9 +221,23 @@ func TestListSessionsOrderAndTimes(t *testing.T) {
 		familias = append(familias, s.FamilyID)
 	}
 
-	time.Sleep(5 * time.Millisecond)
-	antesDoRefresh := time.Now()
+	// As sessões iniciais usam DEFAULT now() do Postgres; recuamos created_at
+	// delas para separar o instante do refresh sem time.Sleep, e balizamos o
+	// novo registro no relógio do próprio Postgres.
+	if _, err := testdb.Admin(t).Exec(ctx,
+		`UPDATE sessions SET created_at = created_at - interval '1 minute' WHERE user_id = $1`,
+		a.userID); err != nil {
+		t.Fatal(err)
+	}
+	var antesDoRefresh time.Time
+	if err := testdb.Admin(t).QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&antesDoRefresh); err != nil {
+		t.Fatal(err)
+	}
 	novo := accessTokenDaSessao(t, a, c) // renova a PRIMEIRA
+	var depoisDoRefresh time.Time
+	if err := testdb.Admin(t).QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&depoisDoRefresh); err != nil {
+		t.Fatal(err)
+	}
 
 	itens := listarSessoes(t, a, novo)
 	queria := []string{familias[1].String(), familias[0].String(), primeira.String()}
@@ -233,10 +247,11 @@ func TestListSessionsOrderAndTimes(t *testing.T) {
 	if !itens[0].CreatedAt.After(itens[1].CreatedAt) || !itens[1].CreatedAt.After(itens[2].CreatedAt) {
 		t.Errorf("created_at fora de ordem: %+v", itens)
 	}
-	// O refresh foi agora: last_used_at da primeira passa o das outras.
-	// Folga de 1 s entre o relógio do banco e o do processo.
-	if itens[2].LastUsedAt.Before(antesDoRefresh.Add(-time.Second)) || !itens[2].LastUsedAt.After(itens[0].LastUsedAt) {
-		t.Errorf("last_used_at da sessão renovada = %v; queria o instante do refresh (%v)", itens[2].LastUsedAt, antesDoRefresh)
+	// O refresh foi na janela [antesDoRefresh, depoisDoRefresh] do Postgres, e
+	// last_used_at da primeira passa o das outras.
+	if itens[2].LastUsedAt.Before(antesDoRefresh) || itens[2].LastUsedAt.After(depoisDoRefresh) || !itens[2].LastUsedAt.After(itens[0].LastUsedAt) {
+		t.Errorf("last_used_at da sessão renovada = %v; queria entre %v e %v e depois de %v",
+			itens[2].LastUsedAt, antesDoRefresh, depoisDoRefresh, itens[0].LastUsedAt)
 	}
 }
 
