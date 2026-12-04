@@ -5,4 +5,4 @@
 # compose.prod.yaml, no compose.yaml, na perna 18 do .github/workflows/ci.yml e
 # no internal/storage/testdb; o TestPostgres18DigestIsTheSameEverywhere fica
 # vermelho até todos andarem juntos.
-FROM postgres:18-alpine@sha256:123b17998ccaf47e53b502e8c6a1e79afd8f579c6f3eec83c563da026f957395
+FROM postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
