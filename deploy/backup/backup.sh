@@ -11,7 +11,9 @@
 #   PGHOST, PGPORT, PGUSER, PGPASSWORD
 #                o Postgres DESCARTÁVEL da restauração, como superusuário.
 #   SAIDA        caminho do dump (formato custom).
-#   VOLUME_BYTES opcional: tamanho do volume de produção, para o aviso de disco.
+#   VOLUME_BYTES opcional: inteiro decimal de 1 a 9223372036854775807, sem
+#                sinal/espaços; zeros iniciais são normalizados. Ausente ou
+#                vazio desliga o aviso de disco; inválido falha antes da cópia.
 #
 # Códigos: 0 = dump restaurado e conferido; 3 = uma checagem da cópia falhou
 # (o dump não serve); 4 = dump restaurado e conferido, MAS o disco de produção
@@ -22,6 +24,40 @@
 # nunca sai daqui: quem chama cifra o arquivo antes de guardá-lo.
 set -eu
 umask 077
+
+# Validar sem programas externos: até dirname e o parse da origem só podem
+# começar depois da recusa. Comparar dígitos evita ler um inteiro fora da faixa.
+normalizar_volume_bytes() {
+    volume=$1
+    case "$volume" in
+        "") return 0 ;;
+        *[!0123456789]*) ;;
+        *)
+            while [ "${volume#0}" != "$volume" ]; do volume=${volume#0}; done
+            if [ -n "$volume" ] && [ "${#volume}" -le 19 ]; then
+                excede=0
+                if [ "${#volume}" -eq 19 ]; then
+                    restante=$volume
+                    limite=9223372036854775807
+                    while [ -n "$restante" ]; do
+                        digito=${restante%"${restante#?}"}
+                        maximo=${limite%"${limite#?}"}
+                        if [ "$digito" -gt "$maximo" ]; then excede=1; break; fi
+                        if [ "$digito" -lt "$maximo" ]; then break; fi
+                        restante=${restante#?}
+                        limite=${limite#?}
+                    done
+                fi
+                if [ "$excede" -eq 0 ]; then
+                    printf '%s\n' "$volume"
+                    return 0
+                fi
+            fi ;;
+    esac
+    echo "backup: VOLUME_BYTES precisa ser um inteiro decimal entre 1 e 9223372036854775807" >&2
+    return 1
+}
+VOLUME_BYTES=$(normalizar_volume_bytes "${VOLUME_BYTES:-}") || exit 1
 
 : "${ORIGEM_URL:?defina ORIGEM_URL}"
 : "${SAIDA:?defina SAIDA}"
