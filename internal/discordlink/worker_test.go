@@ -238,6 +238,34 @@ func esperarEntrada(t *testing.T, entrou <-chan struct{}, fim <-chan error) {
 
 func mesmoInstante(a *time.Time, b time.Time) bool { return a != nil && a.Equal(b) }
 
+// exigirLockDoWorkerLivre disputa a chave por outra sessão, sem reutilizar o pool do worker.
+func exigirLockDoWorkerLivre(t *testing.T) {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), testdb.DSN(t))
+	if err != nil {
+		t.Fatalf("conectar a sessão independente da lock: %v", err)
+	}
+	defer func() {
+		if err := conn.Close(context.Background()); err != nil {
+			t.Errorf("fechar a sessão independente da lock: %v", err)
+		}
+	}()
+	var pegou bool
+	if err := conn.QueryRow(t.Context(), `SELECT pg_try_advisory_lock(hashtextextended('stillon.discord_worker', 0))`).Scan(&pegou); err != nil {
+		t.Fatalf("disputar a lock do worker: %v", err)
+	}
+	if !pegou {
+		t.Fatal("a sessão independente não adquiriu a lock do worker")
+	}
+	var soltou bool
+	if err := conn.QueryRow(t.Context(), `SELECT pg_advisory_unlock(hashtextextended('stillon.discord_worker', 0))`).Scan(&soltou); err != nil {
+		t.Fatalf("soltar a lock na sessão independente: %v", err)
+	}
+	if !soltou {
+		t.Fatal("a sessão independente não soltou a lock do worker")
+	}
+}
+
 // locksDoWorker conta as advisory locks de sessão no banco do teste.
 func locksDoWorker(t *testing.T) int {
 	t.Helper()
@@ -544,61 +572,132 @@ func TestWorkerUsaGuildECargoDaLinha(t *testing.T) {
 	}
 }
 
-// Com o cliente lento e o prazo curto, a rodada sai do lote no meio, solta a
-// lock, e a seguinte termina o resto.
+// O prazo próprio limita a espera por conexão; o cancelamento no segundo
+// membro libera a lock e permite retomar os vínculos ainda pendentes.
 func TestPrazoDaRodadaSoltaALock(t *testing.T) {
-	pool := testdb.New(t)
-	ids := []string{discordIDDeA, discordIDDeB, "100000000000000003"}
-	usuarios := make([]uuid.UUID, len(ids))
-	api := novoDiscord()
-	for i, d := range ids {
-		usuarios[i] = novoUsuario(t, pool)
-		prazo := agora.Add(time.Duration(i-10) * time.Second)
-		semear(t, usuarios[i], semente{discordID: d, next: &prazo})
-		api.membro(d, true, false, cargo)
-	}
-	lento := true
-	api.antesDoMembro = func(ctx context.Context, n int) error {
-		if lento && n == 2 {
-			// O teto de 15 s só solta a conexão se o prazo da rodada sumir.
-			select {
-			case <-ctx.Done():
+	t.Run("prazo_proprio_no_pool", func(t *testing.T) {
+		pool := testdb.New(t)
+		var retidas []*pgxpool.Conn
+		t.Cleanup(func() {
+			for _, conn := range retidas {
+				conn.Release()
+			}
+		})
+		aquisicao, cancelarAquisicao := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancelarAquisicao()
+		for range pool.Config().MaxConns {
+			conn, err := pool.Acquire(aquisicao)
+			if err != nil {
+				t.Fatalf("saturar o pool: %v", err)
+			}
+			retidas = append(retidas, conn)
+		}
+		api := novoDiscord()
+		w, _ := novoWorker(t, pool, api)
+		w.prazoDaRodada = 200 * time.Millisecond
+		pai, cancelar := context.WithCancel(context.Background())
+		defer cancelar()
+		fim := make(chan error, 1)
+		go func() { fim <- w.RunOnce(pai) }()
+
+		var err error
+		select {
+		case err = <-fim:
+		case <-time.After(10 * time.Second):
+			cancelar()
+			err = <-fim
+			t.Fatalf("a rodada não terminou com o pool saturado; após cancelar o pai: %v", err)
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("prazo próprio: %v", err)
+		}
+		if len(api.todas()) != 0 {
+			t.Fatal("houve chamada Discord sem vaga no pool")
+		}
+	})
+
+	t.Run("cancelamento_e_retomada", func(t *testing.T) {
+		pool := testdb.New(t)
+		ids := []string{discordIDDeA, discordIDDeB, "100000000000000003"}
+		usuarios := make([]uuid.UUID, len(ids))
+		agendas := make([]time.Time, len(ids))
+		api := novoDiscord()
+		for i, d := range ids {
+			usuarios[i] = novoUsuario(t, pool)
+			agendas[i] = agora.Add(time.Duration(i-10) * time.Second)
+			semear(t, usuarios[i], semente{discordID: d, next: &agendas[i]})
+			api.membro(d, true, false, cargo)
+		}
+		entrou := make(chan bool, 1)
+		api.antesDoMembro = func(ctx context.Context, n int) error {
+			if n == 2 {
+				_, temPrazo := ctx.Deadline()
+				entrou <- temPrazo
+				<-ctx.Done()
 				return ctx.Err()
-			case <-time.After(15 * time.Second):
-				return errors.New("a rodada não tem prazo")
+			}
+			return nil
+		}
+		w, _ := novoWorker(t, pool, api)
+		pai, cancelar := context.WithCancel(context.Background())
+		fim := make(chan error, 1)
+		terminou := false
+		t.Cleanup(func() {
+			cancelar()
+			if !terminou {
+				<-fim
+			}
+		})
+		go func() { fim <- w.RunOnce(pai) }()
+
+		var temPrazo bool
+		select {
+		case temPrazo = <-entrou:
+		case err := <-fim:
+			terminou = true
+			t.Fatalf("a rodada terminou sem chegar ao segundo membro: %v", err)
+		case <-time.After(10 * time.Second):
+			cancelar()
+			err := <-fim
+			terminou = true
+			t.Fatalf("a rodada não chegou ao segundo membro; após cancelar o pai: %v", err)
+		}
+		cancelar()
+		select {
+		case err := <-fim:
+			terminou = true
+			if err != nil {
+				t.Fatalf("rodada cancelada: %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			err := <-fim
+			terminou = true
+			t.Fatalf("a rodada não terminou após cancelar o pai: %v", err)
+		}
+		if !temPrazo {
+			t.Error("o contexto do segundo membro não tinha o prazo próprio do worker")
+		}
+		if l := exigirLinha(t, usuarios[0]); l.Observed != "present" || l.Attempts != 0 {
+			t.Errorf("primeiro vínculo: observed %q, attempts %d; queria present e zero tentativas", l.Observed, l.Attempts)
+		}
+		for i, u := range usuarios[1:] {
+			l := exigirLinha(t, u)
+			if l.Observed != "unknown" || l.Attempts != 0 || !mesmoInstante(l.NextAttemptAt, agendas[i+1]) {
+				t.Errorf("vínculo cancelado: observed %q, attempts %d, next %v; queria unknown, zero tentativas e agenda %v",
+					l.Observed, l.Attempts, l.NextAttemptAt, agendas[i+1])
 			}
 		}
-		return nil
-	}
-	w, _ := novoWorker(t, pool, api)
-	w.prazoDaRodada = 200 * time.Millisecond
+		exigirLockDoWorkerLivre(t)
 
-	fim := make(chan error, 1)
-	go func() { fim <- w.RunOnce(context.Background()) }()
-	select {
-	case <-fim:
-	case <-time.After(10 * time.Second):
-		t.Fatal("a rodada não respeitou o prazo")
-	}
-	if l := exigirLinha(t, usuarios[0]); l.Observed != "present" {
-		t.Errorf("a primeira linha: observed %q, queria present", l.Observed)
-	}
-	for _, u := range usuarios[1:] {
-		if l := exigirLinha(t, u); l.Observed != "unknown" || l.NextAttemptAt == nil || l.Attempts != 0 {
-			t.Errorf("linha fora do prazo tocada: observed %q, next %v, attempts %d", l.Observed, l.NextAttemptAt, l.Attempts)
+		// Só retire a barreira depois do retorno de RunOnce, incluindo seus defers.
+		api.antesDoMembro = nil
+		rodada(t, w)
+		for _, u := range usuarios {
+			if l := exigirLinha(t, u); l.Observed != "present" || l.Attempts != 0 {
+				t.Errorf("depois da retomada: observed %q, attempts %d; queria present e zero tentativas", l.Observed, l.Attempts)
+			}
 		}
-	}
-	if n := locksDoWorker(t); n != 0 {
-		t.Errorf("%d advisory locks depois do prazo, queria 0", n)
-	}
-
-	lento = false
-	rodada(t, w)
-	for _, u := range usuarios {
-		if l := exigirLinha(t, u); l.Observed != "present" {
-			t.Errorf("depois da segunda rodada: observed %q, queria present", l.Observed)
-		}
-	}
+	})
 }
 
 // 429 grava o prazo e encerra a rodada; a décima falha, 401, 403 e config
