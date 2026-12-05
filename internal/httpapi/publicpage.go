@@ -47,8 +47,8 @@ const (
 	// e de qualquer proxy (spec §10.1), igual ao cache da projeção.
 	cachePublico = "public, max-age=30"
 	// O limite por IP é folgado: o visitante de uma página em incidente
-	// recarrega. Com TRUSTED_PROXIES vazio atrás do proxy do Fly, todos os
-	// visitantes dividem um balde, e a página cai no pior momento (ver
+	// recarrega. Com TRUSTED_PROXIES vazio atrás de um proxy reverso confiável,
+	// todos os visitantes dividem um balde, e a página cai no pior momento (ver
 	// a configuração de TRUSTED_PROXIES).
 	publicPorMinuto = 120
 	publicBurst     = 60

@@ -65,7 +65,10 @@ type SpendIPRateLimitQuotaRow struct {
 //
 // O CTE apaga até 20 linhas paradas do MESMO balde (paradas além de
 // idle_before equivalem a um balde cheio), sem esperar quem as trava, e nunca a
-// da própria chave. É a limpeza: cada gasto paga um pouco, sem job.
+// da própria chave. É a limpeza: cada gasto paga um pouco, sem job. Note que a
+// CTE idle não é referenciada pelo INSERT abaixo (roda como limpeza
+// oportunista no mesmo statement); mudar essa estrutura exige rever a ordem
+// de locks e concorrência.
 func (q *Queries) SpendIPRateLimitQuota(ctx context.Context, arg SpendIPRateLimitQuotaParams) (SpendIPRateLimitQuotaRow, error) {
 	row := q.db.QueryRow(ctx, spendIPRateLimitQuota,
 		arg.Bucket,
