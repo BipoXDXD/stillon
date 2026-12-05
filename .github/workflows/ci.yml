@@ -44,10 +44,10 @@ env:
   # O nome com que o job image carrega a imagem e o e2e a usa: o mesmo do
   # compose.yaml, com STILLON_TAG=ci.
   #
-  # Nome repetido à mão: ghcr.io/bipoxdxd/stillon aqui, no ORIGEM do
-  # deploy.yml e nos dois image do compose.yaml (app e tools). Renomear é
-  # mexer nos quatro juntos. A tag local da VPS (stillon) é outra: fica no
-  # IMAGEM do deploy/vps/stillon-entrada e no image do compose.prod.yaml.
+  # Nome repetido à mão: ghcr.io/bipoxdxd/stillon aqui e nos dois image do
+  # compose.yaml (app e tools). Renomear é mexer nos três juntos. A tag local
+  # da VPS (stillon) é outra: fica no IMAGEM do deploy/vps/stillon-entrada e
+  # no image do compose.prod.yaml.
   IMAGEM: ghcr.io/bipoxdxd/stillon
 
 jobs:
@@ -733,5 +733,5 @@ jobs:
           {
             echo "Imagem publicada: \`$IMAGEM:$GITHUB_SHA\` = \`$IMAGEM@$DIGEST\`"
             echo
-            echo "Deploy: Actions → deploy → Run workflow com o SHA \`$GITHUB_SHA\`."
+            echo "Publicação na main: automática via workflow \`Coolify release\` (\`coolify.yml\`)."
           } >> "$GITHUB_STEP_SUMMARY"

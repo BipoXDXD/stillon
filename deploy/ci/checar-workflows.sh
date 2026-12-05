@@ -12,7 +12,6 @@ set -eu
 RAIZ=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$RAIZ"
 WF=.github/workflows
-DEPLOY=$WF/deploy.yml
 BACKUP=$WF/backup.yml
 REVALIDAR=$WF/revalidar-backup.yml
 falhas=0
@@ -101,8 +100,8 @@ for f in "$WF"/*.yml; do
 done
 contar_marcas
 
-# 3. Deploy: só à mão, por SHA, sem cancelar um deploy no meio, com o mínimo
-#    de permissão, e com a conversa com a VPS inteira no vps.sh.
+# 3. Backup: sem cancelar no meio, com o mínimo de permissão e com a
+#    conversa com a VPS inteira no vps.sh (o deploy.yml manual foi aposentado).
 tem() { grep -Eq "$2" "$1" || falhar "$1: $3"; }
 # nao_tem olha só o código: um comentário pode citar o que é proibido.
 nao_tem() {
@@ -111,23 +110,16 @@ nao_tem() {
     fi
 }
 
-gatilhos=$(sed -n '/^on:/,/^[a-z]/p' "$DEPLOY" | grep -E '^  [a-z_]+:' | tr -d ' :' | tr '\n' ' ')
-[ "$gatilhos" = "workflow_dispatch " ] || falhar "$DEPLOY: gatilhos \"$gatilhos\", queria só workflow_dispatch"
-tem "$DEPLOY" '^      sha:$' "sem o input sha"
-for f in "$DEPLOY" "$BACKUP"; do
+for f in "$BACKUP"; do
     tem "$f" '^concurrency:$' "sem concurrency"
     tem "$f" '^  cancel-in-progress: false$' "concurrency tem de ser cancel-in-progress: false"
-    nao_tem "$f" 'cancel-in-progress: true' "um deploy ou backup não é cancelado no meio"
+    nao_tem "$f" 'cancel-in-progress: true' "um backup não é cancelado no meio"
     nao_tem "$f" ':[[:space:]]*write' "permissão de escrita (acima): o job só lê"
     nao_tem "$f" '(^|[^.])\bssh[[:space:]]+(-|deploy@|"\$)' "ssh direto no workflow (acima): use deploy/ci/vps.sh"
     nao_tem "$f" 'VPS_SSH_KEY\}\}.*>' "a chave privada gravada pelo workflow (acima): o vps.sh a grava e apaga"
 done
-perms=$(sed -n '/^permissions:/,/^[a-z]/p' "$DEPLOY" | grep -E '^  ' | tr -d ' ' | sort | tr '\n' ' ')
-[ "$perms" = "contents:read packages:read " ] || falhar "$DEPLOY: permissions \"$perms\", queria contents: read e packages: read"
 perms=$(sed -n '/^permissions:/,/^[a-z]/p' "$BACKUP" | grep -E '^  ' | tr -d ' ' | sort | tr '\n' ' ')
 [ "$perms" = "contents:read " ] || falhar "$BACKUP: permissions \"$perms\", queria só contents: read"
-# shellcheck disable=SC2016 # o $SHA e o $IMAGE_ID são texto do workflow
-tem "$DEPLOY" 'sh deploy/ci/vps\.sh deploy "\$SHA" "\$IMAGE_ID"$' "a entrega não passa por deploy/ci/vps.sh deploy"
 tem "$BACKUP" 'sh deploy/ci/vps\.sh backup ' "o backup não passa por deploy/ci/vps.sh backup"
 
 # Os passos de guarda rodam aqui de verdade, com o bash do runner (o
@@ -156,62 +148,13 @@ guarda() {
     [ "$r" = "$3" ] || falhar "$1: o passo \"$2\" com $4=$(printf '%s' "$5" | tr '\n' '|') $r, e devia: $3"
 }
 # Só da main (revisão dos workflows, M4): o vps.sh que fala com a VPS, com os
-# secrets dela, é o que passou por PR. Vale para o deploy e para o backup.
-for f in "$DEPLOY" "$BACKUP"; do
+# secrets dela, é o que passou por PR. Vale para o backup.
+for f in "$BACKUP"; do
     guarda "$f" "só da main" passa GITHUB_REF refs/heads/main
     for ruim in refs/heads/outro refs/tags/v1.0.0 refs/heads/main2 refs/heads/x/refs/heads/main ""; do
         guarda "$f" "só da main" recusa GITHUB_REF "$ruim"
     done
 done
-# O SHA inteiro, numa linha só (M1): o grep -x casaria UMA das linhas de um
-# input com quebra de linha, que o workflow_dispatch pela API aceita.
-SHA_BOM=0123456789abcdef0123456789abcdef01234567
-guarda "$DEPLOY" "conferir o SHA" passa SHA "$SHA_BOM"
-for ruim in "x
-$SHA_BOM" "$SHA_BOM
-x" "$SHA_BOM
-" "${SHA_BOM}0" "0123456789ABCDEF0123456789abcdef01234567" "$SHA_BOM-tools" ""; do
-    guarda "$DEPLOY" "conferir o SHA" recusa SHA "$ruim"
-done
-
-# O index.json do layout: o deploy.yml o confere com o MESMO programa do jq
-# que a entrada da VPS (revisão final, M3), para parar no runner com a causa
-# em vez de um 3 genérico na VPS. programa_jq <arquivo>: o texto entre as
-# aspas simples do `jq -e -s`, com os espaços juntados.
-programa_jq() {
-    sed -n "/jq -e -s --arg id /,/\$id)'/p" "$1" |
-        sed "1s/^[^']*'//; \$s/'[^']*\$//" | tr -s ' \n' '  ' | sed 's/^ //; s/ $//'
-}
-ENTRADA=deploy/vps/stillon-entrada
-prog_vps=$(programa_jq "$ENTRADA")
-prog_wf=$(programa_jq "$DEPLOY")
-[ -n "$prog_vps" ] || falhar "$ENTRADA: sem o jq -e -s que confere o index.json"
-[ "$prog_wf" = "$prog_vps" ] ||
-    falhar "$DEPLOY: o jq do index.json não é o da entrada da VPS ($ENTRADA): '$prog_wf' contra '$prog_vps'"
-# E o programa faz o que diz: aceita o index.json do crane e recusa o com
-# annotations no descritor.
-ID_BOM=sha256:1111111111111111111111111111111111111111111111111111111111111111
-indice='{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"'$ID_BOM'","size":1234,"platform":{"architecture":"amd64","os":"linux"}}]}'
-printf '%s' "$indice" | jq -e -s --arg id "$ID_BOM" "$prog_wf" >/dev/null ||
-    falhar "$DEPLOY: o jq do index.json recusa o layout do crane"
-printf '%s' "$indice" | jq -c '.manifests[0].annotations = {"org.opencontainers.image.ref.name": "x"}' |
-    jq -e -s --arg id "$ID_BOM" "$prog_wf" >/dev/null &&
-    falhar "$DEPLOY: o jq do index.json aceita annotations no descritor"
-# O crane v0.22.1 de verdade (log do primeiro deploy, 2026-10-14) grava também
-# o artifactType no descritor. O deploy.yml o tira antes da conferência, com o
-# programa do `jq -c 'del(...)'`; a VPS continua sem aceitá-lo.
-prog_limpa=$(sed -n "s/^ *jq -c '\(del([^']*)\)' .*index\.json.*/\1/p" "$DEPLOY")
-[ -n "$prog_limpa" ] || falhar "$DEPLOY: sem o jq -c 'del(...)' que tira o artifactType do index.json"
-indice_crane=$(printf '%s' "$indice" | jq -c '.manifests[0].artifactType = "application/vnd.oci.image.config.v1+json"')
-printf '%s' "$indice_crane" | jq -e -s --arg id "$ID_BOM" "$prog_vps" >/dev/null &&
-    falhar "controle: a conferência da VPS aceita o artifactType"
-if [ -n "$prog_limpa" ]; then
-    printf '%s' "$indice_crane" | jq -c "$prog_limpa" | jq -e -s --arg id "$ID_BOM" "$prog_wf" >/dev/null ||
-        falhar "$DEPLOY: o index.json do crane v0.22.1, depois da limpeza, ainda é recusado"
-    printf '%s' "$indice_crane" | jq -c '.manifests[0].annotations = {"io.containerd.image.name": "x"}' |
-        jq -c "$prog_limpa" | jq -e -s --arg id "$ID_BOM" "$prog_wf" >/dev/null &&
-        falhar "$DEPLOY: a limpeza do index.json deixa passar annotations"
-fi
 
 # 4. Backup: diário às 06:17 UTC e à mão, desligado até BACKUP_ENABLED=1,
 #    artifact por 30 dias.
@@ -223,14 +166,12 @@ tem "$BACKUP" "^    if: vars\\.BACKUP_ENABLED == '1'$" "o job não está desliga
 tem "$BACKUP" '^          retention-days: 30$' "o artifact não fica 30 dias"
 tem "$BACKUP" '^          if-no-files-found: error$' "o upload sem arquivo tem de falhar"
 
-# 5. Secrets: só os três da VPS (e o GITHUB_TOKEN do GHCR, no deploy). A
-#    chave pública do age mora na VPS; a senha do banco e tokens de outra
-#    plataforma não passam pelo GitHub.
-for f in "$DEPLOY" "$BACKUP"; do
+# 5. Secrets: só os três da VPS no backup. A chave pública do age mora na VPS;
+#    a senha do banco e tokens de outra plataforma não passam pelo GitHub.
+for f in "$BACKUP"; do
     grep -Eo 'secrets\.[A-Za-z_]+' "$f" | sort -u | while IFS= read -r s; do
         case $s in
             secrets.VPS_HOST | secrets.VPS_SSH_KEY | secrets.VPS_HOST_KEY) ;;
-            secrets.GITHUB_TOKEN) [ "$f" = "$DEPLOY" ] || echo "FALHOU: $f: $s" >&2 ;;
             *) echo "FALHOU: $f: secret fora da lista: $s" >&2 ;;
         esac
     done
