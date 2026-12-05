@@ -110,14 +110,12 @@ nao_tem() {
     fi
 }
 
-for f in "$BACKUP"; do
-    tem "$f" '^concurrency:$' "sem concurrency"
-    tem "$f" '^  cancel-in-progress: false$' "concurrency tem de ser cancel-in-progress: false"
-    nao_tem "$f" 'cancel-in-progress: true' "um backup não é cancelado no meio"
-    nao_tem "$f" ':[[:space:]]*write' "permissão de escrita (acima): o job só lê"
-    nao_tem "$f" '(^|[^.])\bssh[[:space:]]+(-|deploy@|"\$)' "ssh direto no workflow (acima): use deploy/ci/vps.sh"
-    nao_tem "$f" 'VPS_SSH_KEY\}\}.*>' "a chave privada gravada pelo workflow (acima): o vps.sh a grava e apaga"
-done
+tem "$BACKUP" '^concurrency:$' "sem concurrency"
+tem "$BACKUP" '^  cancel-in-progress: false$' "concurrency tem de ser cancel-in-progress: false"
+nao_tem "$BACKUP" 'cancel-in-progress: true' "um backup não é cancelado no meio"
+nao_tem "$BACKUP" ':[[:space:]]*write' "permissão de escrita (acima): o job só lê"
+nao_tem "$BACKUP" '(^|[^.])\bssh[[:space:]]+(-|deploy@|"\$)' "ssh direto no workflow (acima): use deploy/ci/vps.sh"
+nao_tem "$BACKUP" 'VPS_SSH_KEY\}\}.*>' "a chave privada gravada pelo workflow (acima): o vps.sh a grava e apaga"
 perms=$(sed -n '/^permissions:/,/^[a-z]/p' "$BACKUP" | grep -E '^  ' | tr -d ' ' | sort | tr '\n' ' ')
 [ "$perms" = "contents:read " ] || falhar "$BACKUP: permissions \"$perms\", queria só contents: read"
 tem "$BACKUP" 'sh deploy/ci/vps\.sh backup ' "o backup não passa por deploy/ci/vps.sh backup"
@@ -149,11 +147,9 @@ guarda() {
 }
 # Só da main (revisão dos workflows, M4): o vps.sh que fala com a VPS, com os
 # secrets dela, é o que passou por PR. Vale para o backup.
-for f in "$BACKUP"; do
-    guarda "$f" "só da main" passa GITHUB_REF refs/heads/main
-    for ruim in refs/heads/outro refs/tags/v1.0.0 refs/heads/main2 refs/heads/x/refs/heads/main ""; do
-        guarda "$f" "só da main" recusa GITHUB_REF "$ruim"
-    done
+guarda "$BACKUP" "só da main" passa GITHUB_REF refs/heads/main
+for ruim in refs/heads/outro refs/tags/v1.0.0 refs/heads/main2 refs/heads/x/refs/heads/main ""; do
+    guarda "$BACKUP" "só da main" recusa GITHUB_REF "$ruim"
 done
 
 # 4. Backup: diário às 06:17 UTC e à mão, desligado até BACKUP_ENABLED=1,
@@ -168,13 +164,11 @@ tem "$BACKUP" '^          if-no-files-found: error$' "o upload sem arquivo tem d
 
 # 5. Secrets: só os três da VPS no backup. A chave pública do age mora na VPS;
 #    a senha do banco e tokens de outra plataforma não passam pelo GitHub.
-for f in "$BACKUP"; do
-    grep -Eo 'secrets\.[A-Za-z_]+' "$f" | sort -u | while IFS= read -r s; do
-        case $s in
-            secrets.VPS_HOST | secrets.VPS_SSH_KEY | secrets.VPS_HOST_KEY) ;;
-            *) echo "FALHOU: $f: secret fora da lista: $s" >&2 ;;
-        esac
-    done
+grep -Eo 'secrets\.[A-Za-z_]+' "$BACKUP" | sort -u | while IFS= read -r s; do
+    case $s in
+        secrets.VPS_HOST | secrets.VPS_SSH_KEY | secrets.VPS_HOST_KEY) ;;
+        *) echo "FALHOU: $BACKUP: secret fora da lista: $s" >&2 ;;
+    esac
 done 2>&1 | tee "$marcas" >&2
 contar_marcas
 
