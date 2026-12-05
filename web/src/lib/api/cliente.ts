@@ -237,12 +237,14 @@ export type ApiDoProjeto = ReturnType<typeof criarApiDoProjeto>
 
 export type Api = ReturnType<typeof criarApi>
 
-// O prazo dos confirms do 2FA (E3 do Plano 10). O diálogo trava enquanto o
-// confirm voa, e sem prazo uma rede presa o prendia sem saída; estourado, o
-// painel diz que não sabe se o servidor gravou (a resposta se perdeu).
+// O prazo dos confirms do 2FA (E3 do Plano 10) e das mutações comuns. O
+// diálogo trava enquanto o confirm voa; nas demais mutações autenticadas sem
+// sinal próprio, 20 s ficam acima do deadline de 15 s do servidor para o 503
+// ainda chegar, mas impedem espera infinita em rede presa.
 export const PRAZO_DO_CONFIRM = 30_000
+export const PRAZO_DA_MUTACAO_MS = 20_000
 
-export type OpcoesDaApi = { prazoDoConfirmMs?: number }
+export type OpcoesDaApi = { prazoDoConfirmMs?: number; prazoDaMutacaoMs?: number }
 
 export function criarApi(sessao: Sessao, buscar: Buscar, o: OpcoesDaApi = {}) {
   const prazoDoConfirm = () => AbortSignal.timeout(o.prazoDoConfirmMs ?? PRAZO_DO_CONFIRM)
@@ -282,14 +284,37 @@ export function criarApi(sessao: Sessao, buscar: Buscar, o: OpcoesDaApi = {}) {
     return r
   }
 
-  function pedir(p: Omit<Pedido, 'token'>, esquema: null): Promise<void>
-  function pedir<T>(p: Omit<Pedido, 'token'>, esquema: z.ZodType<T>): Promise<T>
-  async function pedir<T>(p: Omit<Pedido, 'token'>, esquema: z.ZodType<T> | null): Promise<T | undefined> {
+  async function executarPedido<T>(p: Omit<Pedido, 'token'>, esquema: z.ZodType<T> | null): Promise<T | undefined> {
     const r = await pedirResposta(p)
     if (esquema === null) return undefined
     // Com esquema, um 204 ou um corpo vazio não é um T: o lerCorpo falha com o
     // ApiError 'unexpected' de sempre, em vez de devolver undefined com tipo T.
     return lerCorpo(r, esquema)
+  }
+
+  function pedir(p: Omit<Pedido, 'token'>, esquema: null): Promise<void>
+  function pedir<T>(p: Omit<Pedido, 'token'>, esquema: z.ZodType<T>): Promise<T>
+  async function pedir<T>(p: Omit<Pedido, 'token'>, esquema: z.ZodType<T> | null): Promise<T | undefined> {
+    if (p.sinal !== undefined) return executarPedido(p, esquema)
+    const controlador = new AbortController()
+    const prazo = AbortSignal.timeout(o.prazoDaMutacaoMs ?? PRAZO_DA_MUTACAO_MS)
+    let vencer!: (erro: unknown) => void
+    const expirada = new Promise<never>((_, rejeitar) => {
+      vencer = (erro) => {
+        rejeitar(erro)
+        controlador.abort(erro)
+      }
+    })
+    const abortarPorPrazo = () => vencer(erroDeRede())
+    prazo.addEventListener('abort', abortarPorPrazo, { once: true })
+    try {
+      return await Promise.race([
+        executarPedido({ ...p, sinal: controlador.signal }, esquema),
+        expirada,
+      ])
+    } finally {
+      prazo.removeEventListener('abort', abortarPorPrazo)
+    }
   }
 
   // Uma resposta da conta anterior não pode produzir arquivo nem sucesso

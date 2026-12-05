@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 import { PING_URL, PROJETO_PADRAO } from '@/test/api-falsa'
@@ -206,9 +206,23 @@ describe('cadastro', () => {
 
     it('sem expressão, nada de prévia nem de consulta', async () => {
       const r = await renderizarPainel('/heartbeats/new')
-      await r.usuario.click(screen.getByRole('radio', { name: 'Expressão cron' }))
-      await new Promise((resolver) => setTimeout(resolver, ESPERA_DA_PREVIA_MS + 50))
-      expect(r.falsa.estado.previasPedidas).toEqual([])
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        fireEvent.click(screen.getByRole('radio', { name: 'Expressão cron' }))
+        await vi.advanceTimersByTimeAsync(ESPERA_DA_PREVIA_MS)
+        expect(r.falsa.estado.previasPedidas).toEqual([])
+        expect(screen.queryByText(/Próximos disparos/)).not.toBeInTheDocument()
+
+        // Perna positiva: ao digitar uma expressão válida, o mesmo timer dispara após ESPERA_DA_PREVIA_MS.
+        fireEvent.change(screen.getByLabelText('Expressão'), { target: { value: '0 3 * * *' } })
+        await vi.advanceTimersByTimeAsync(ESPERA_DA_PREVIA_MS - 1)
+        expect(r.falsa.estado.previasPedidas).toEqual([])
+        await vi.advanceTimersByTimeAsync(1)
+      } finally {
+        vi.useRealTimers()
+      }
+      expect(await screen.findByText(/Próximos disparos/)).toBeInTheDocument()
+      expect(r.falsa.estado.previasPedidas.at(-1)).toMatch(/^\?expr=0\+3\+\*\+\*\+\*&timezone=/)
     })
   })
 

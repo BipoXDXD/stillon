@@ -15,11 +15,21 @@ export function usarApiFalsa() {
 }
 
 export function novaSessao(
-  o: { travar?: Travar; canal?: Canal | null; buscar?: Buscar; prazoMs?: number; prazoDoConfirmMs?: number } = {},
+  o: {
+    travar?: Travar
+    canal?: Canal | null
+    buscar?: Buscar
+    prazoMs?: number
+    prazoDoConfirmMs?: number
+    prazoDaMutacaoMs?: number
+  } = {},
 ) {
   const buscar = o.buscar ?? buscarDoTeste
   const sessao = criarSessao({ buscar, travar: o.travar, canal: o.canal ?? null, prazoMs: o.prazoMs })
-  const api = criarApi(sessao, buscar, { prazoDoConfirmMs: o.prazoDoConfirmMs })
+  const api = criarApi(sessao, buscar, {
+    prazoDoConfirmMs: o.prazoDoConfirmMs,
+    prazoDaMutacaoMs: o.prazoDaMutacaoMs,
+  })
   return { sessao, api }
 }
 
