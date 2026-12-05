@@ -200,7 +200,7 @@ describe('cadastro', () => {
     await usuario.click(screen.getByRole('button', { name: 'Criar conta' }))
     await screen.findByRole('heading', { name: 'Confira seu e-mail' })
     expect(falsa.corpos('POST /auth/signup')).toEqual([
-      expect.objectContaining({ accepted_terms_version: '2026-11-28' }),
+      expect.objectContaining({ accepted_terms_version: '2026-12-05' }),
     ])
   })
 

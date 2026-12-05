@@ -6,8 +6,7 @@ import { renderizarPainel } from '@/test/renderizar'
 import versaoDosTermos from './versao.json'
 
 // Os Termos de Uso e a Política de Privacidade: aparecem só com o cadastro
-// aberto, como o cadastro que leva até eles, e sem nome nem CNPJ de empresa até
-// o dono aprovar o texto.
+// aberto, como o cadastro que leva até eles, e sem CNPJ de empresa.
 const PAGINAS = [
   { rota: '/termos', titulo: 'Termos de Uso' },
   { rota: '/privacidade', titulo: 'Política de Privacidade' },
@@ -24,17 +23,19 @@ describe('páginas legais', () => {
     expect(document.title).toBe(`${titulo} — StillOn`)
     expect(falsa.chamadas('GET /me')).toBe(0)
     const main = screen.getByRole('main')
-    expect(main).toHaveTextContent('Versão 2026-11-28')
+    expect(main).toHaveTextContent('Versão 2026-12-05')
     expect(within(main).getByRole('link', { name: 'Criar conta' })).toHaveAttribute('href', '/signup')
   })
 
-  // Sabotagem prevista: colar um CNPJ de exemplo no texto.
-  it.each(PAGINAS)('textos legais não citam empresa: $rota', async ({ rota, titulo }) => {
+  // Sabotagem prevista: colar um CNPJ de exemplo no texto ou recolocar um marcador.
+  it.each(PAGINAS)('textos legais identificam o operador sem marcadores nem CNPJ: $rota', async ({ rota, titulo }) => {
     await renderizarPainel(rota, { logado: false })
     await screen.findByRole('heading', { name: titulo, level: 1 })
     const texto = screen.getByRole('main').textContent ?? ''
-    expect(texto).toContain('[operador]')
-    expect(texto).toContain('[contato do operador]')
+    expect(texto).toContain('Return to Monkey Corporation')
+    expect(texto).toContain('contato@stillon.tech')
+    expect(texto).not.toContain('[operador]')
+    expect(texto).not.toContain('[contato do operador]')
     expect(texto).not.toMatch(CNPJ)
   })
 
@@ -55,7 +56,8 @@ describe('páginas legais', () => {
       expect(await screen.findByRole('heading', { name: 'Página não encontrada', level: 1 })).toBeInTheDocument()
       expect(cliente.getQueryState(chaves.configDoCadastro)?.status).toBe(caso === 'desligado' ? 'success' : 'error')
       const texto = document.body.textContent ?? ''
-      expect(texto).not.toContain('[operador]')
+      expect(texto).not.toContain('Return to Monkey Corporation')
+      expect(texto).not.toContain('contato@stillon.tech')
       expect(texto).not.toContain('Versão ')
       expect(screen.queryByRole('link', { name: 'Criar conta' })).not.toBeInTheDocument()
     },
@@ -65,7 +67,8 @@ describe('páginas legais', () => {
   it.each(PAGINAS)('enquanto a config carrega, $rota não mostra o texto', async ({ rota, titulo }) => {
     const { sessao } = await renderizarPainel(rota, { logado: false, atrasoDoBoot: 100 })
     expect(screen.getByText('Carregando…')).toBeInTheDocument()
-    expect(document.body.textContent).not.toContain('[operador]')
+    expect(document.body.textContent).not.toContain('Return to Monkey Corporation')
+    expect(document.body.textContent).not.toContain('contato@stillon.tech')
     await waitFor(() => expect(sessao.estado()).toBe('anonimo'))
     expect(await screen.findByRole('heading', { name: titulo, level: 1 })).toBeInTheDocument()
   })
@@ -106,7 +109,7 @@ describe('páginas legais', () => {
 // O SHA-256 do texto renderizado (o <main> inteiro) de cada página, na versão
 // em que foi aprovado.
 const HASH_DOS_TEXTOS = {
-  versao: '2026-11-28',
-  termos: 'a61b4e8742e392d845c8731989938b30aee6cbacde06d7b9927fb04848982c6e',
-  privacidade: '9c7fa7769e040d56a223dd99b03caeace08459171413e87db42b671d6573bfa1',
+  versao: '2026-12-05',
+  termos: '4a69583b59a6e22152e1e07f9d8cd524140367bf40d4747063c4587caa86bc21',
+  privacidade: '633e0cf4e101bf2991bfbe1c731a1cd9aec07e00cbe3381742e458ef9062057b',
 }

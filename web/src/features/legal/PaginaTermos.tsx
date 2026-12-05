@@ -1,13 +1,12 @@
 import { LinkEmProsa } from '@/features/conta/comum'
 import { Lista, MolduraLegal, Secao } from './MolduraLegal'
 
-// Os Termos de Uso. Mudar o texto é mudar a versão (versao.json e
-// internal/legal), e o operador continua "[operador]" até o dono aprovar.
+// Os Termos de Uso. Mudar o texto é mudar a versão (versao.json e internal/legal).
 export function PaginaTermos() {
   return (
     <MolduraLegal titulo="Termos de Uso">
       <p>
-        Estes termos são o acordo entre você e [operador], que opera o StillOn. Ao criar a conta e marcar que aceita,
+        Estes termos são o acordo entre você e a Return to Monkey Corporation, que opera o StillOn. Ao criar a conta e marcar que aceita,
         você concorda com eles e com a{' '}
         <LinkEmProsa para="/privacidade">Política de Privacidade</LinkEmProsa>. Se não concordar, não crie a conta.
       </p>
@@ -37,8 +36,8 @@ export function PaginaTermos() {
           <li>Guarde a sua senha e não a compartilhe. Recomendamos ligar a verificação em duas etapas.</li>
           <li>Você responde pelo que é feito com a sua conta.</li>
           <li>
-            Se suspeitar de acesso indevido, troque a senha, encerre as outras sessões e fale com o [contato do
-            operador].
+            Se suspeitar de acesso indevido, troque a senha, encerre as outras sessões e fale pelo e-mail
+            contato@stillon.tech.
           </li>
         </Lista>
       </Secao>
@@ -73,7 +72,7 @@ export function PaginaTermos() {
 
       <Secao titulo="Responsabilidade">
         <p>
-          Nos limites da lei, [operador] não responde por prejuízos causados por falhas, atrasos ou interrupções do
+          Nos limites da lei, a Return to Monkey Corporation não responde por prejuízos causados por falhas, atrasos ou interrupções do
           serviço, nem pelo uso que você faz dele. Nada nestes termos afasta os direitos que a lei garante a você,
           inclusive como consumidor.
         </p>
@@ -82,7 +81,7 @@ export function PaginaTermos() {
       <Secao titulo="Suspensão e encerramento">
         <Lista>
           <li>
-            Você pode excluir a sua conta quando quiser, pelo painel (Configurações) ou pelo [contato do operador].
+            Você pode excluir a sua conta quando quiser, pelo painel (Configurações) ou pelo e-mail contato@stillon.tech.
           </li>
           <li>
             Podemos suspender ou encerrar uma conta que viole estes termos, avisando pelo e-mail da conta sempre que
@@ -110,7 +109,7 @@ export function PaginaTermos() {
       </Secao>
 
       <Secao titulo="Contato">
-        <p>Dúvidas sobre estes termos: [contato do operador].</p>
+        <p>Dúvidas sobre estes termos: contato@stillon.tech.</p>
       </Secao>
     </MolduraLegal>
   )
