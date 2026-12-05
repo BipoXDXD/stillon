@@ -50,6 +50,9 @@ func variaveisDoRecurso() map[string]string {
 		"PROBE_BLOCKED_CIDRS":  "203.0.113.10,2001:db8::/64",
 		"EMAIL_FROM":           "StillOn <alertas@exemplo.test>",
 		"RESEND_API_KEY":       "re_sintetico_do_teste",
+		"ACCOUNT_EMAIL_FROM":   "StillOn <avisos@exemplo.test>",
+		"TURNSTILE_SITE_KEY":   "0x4AAAAAAAsinteticoSite",
+		"TURNSTILE_SECRET_KEY": "0x4AAAAAAAsinteticoSecret",
 	}
 }
 
