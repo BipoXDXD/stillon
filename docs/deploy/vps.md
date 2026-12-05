@@ -4505,51 +4505,87 @@ escolhe o ID. (O backup pela chave só entrega o dump **cifrado**: sem a sua cha
 ### Cadastro público: Turnstile e remetente de conta
 
 O cadastro público fica desligado até o app ter o par do Turnstile e o e-mail configurados
-(`SignupEnabled`). Este roteiro guarda as chaves e liga a configuração no recurso do app no
-Coolify. Um passo por vez; só siga depois do **Confira**.
+(`SignupEnabled`). O remetente de conta definido em produção é `StillOn <avisos@stillon.tech>`
+no domínio raiz, com caixa no Zoho e envio pelo Resend. Um passo por vez; nunca cole chaves no
+chat (copie do painel direto para o Bitwarden e do Bitwarden direto para o Coolify) e só siga
+depois do **Confira**.
 
-1. **Bitwarden.** Na pasta "StillOn", crie a entrada **"StillOn / Turnstile"**, ainda vazia.
-   **Por quê:** as chaves vão do painel da Cloudflare direto para ela, sem passar pelo chat nem
-   por arquivo. **Confira:** a entrada aparece na pasta.
+1. **Bitwarden.** Na pasta "StillOn", crie a entrada **"StillOn / Turnstile"** com os campos
+   "site key" e "secret key" ainda vazios.
+   **Por quê:** as chaves vão do painel da Cloudflare direto para o cofre, sem passar pelo chat
+   nem por arquivo no disco.
+   **Confira:** a entrada aparece na pasta com os dois campos criados.
 2. **Cloudflare.** No painel, abra **Turnstile → Add widget**: nome `StillOn`, hostname
-   `stillon.tech`, modo **Managed**. Copie a **site key** e o **secret key** e cole cada uma num
-   campo da entrada do passo 1. **Por quê:** o hostname faz a Cloudflare recusar token gerado em
-   outro site. **Confira:** a entrada tem os dois valores, e o widget aparece na lista do
-   Turnstile.
-3. **Resend.** Se for usar um domínio separado para o remetente de conta, adicione-o em
-   **Domains → Add domain** (por exemplo, `conta.stillon.tech`). Crie na área **DNS records**
-   do domínio na Hostinger cada registro que o Resend mostrar. Em **Nameservers**, a Hostinger
-   retorna "invalid nameserver structure".
-   **Por quê:** o remetente de conta separado não mistura a reputação dos avisos com a dos
-   e-mails de cadastro. **Confira:** os registros aparecem na lista de DNS records da Hostinger.
-4. **Resend.** Se adicionou o domínio, clique em **Verify** e espere. **Confira:** o domínio fica
-   **Verified** (de minutos a algumas horas). A ativação depende de o Resend autorizar o envio do
-   remetente de conta com a `RESEND_API_KEY`. A chave do passo 1.5 é restrita a envios no domínio
-   dos avisos. Com essa chave, deixe `ACCOUNT_EMAIL_FROM` vazia para usar o `EMAIL_FROM`, ou
-   escolha um endereço de conta autorizado nesse mesmo domínio.
-5. **Coolify.** No recurso do app, em **Environment Variables**, cadastre
-   `TURNSTILE_SITE_KEY` e `TURNSTILE_SECRET_KEY` colando do Bitwarden. Preencha
-   `ACCOUNT_EMAIL_FROM` se escolheu um remetente autorizado no passo 4. Confira também o par
-   `RESEND_API_KEY` e `EMAIL_FROM` no recurso. **Por quê:** o Coolify usa as variáveis do recurso
-   para preencher os valores referenciados pelo manifesto na publicação. **Confira:** as chaves
-   do Turnstile aparecem na lista, com o secret mascarado.
-6. **Ativação.** Após a publicação dos termos de uso, salvo decisão contrária do dono, siga a
-   seção "Ativação em produção" do
-   [plano do cadastro público](../superpowers/plans/2026-11-23-pr3-cadastro-publico.md)
-   para atualizar `deploy/coolify/app.json`, fixar o novo commit de infraestrutura no recurso
-   pelo Passo 7 e publicá-lo. **Por quê:** o par do Turnstile e `ACCOUNT_EMAIL_FROM` só chegam
-   ao processo quando a publicação usa um manifesto que os repassa em
-   `services.app.environment`. Na inicialização desse contêiner, o app recusa um par de e-mail
-   ou Turnstile incompleto, uma chave de teste da Cloudflare (prefixos `1x00000000`, `2x00000000`
-   e `3x00000000`) ou `ACCOUNT_EMAIL_FROM` sem o par de e-mail. O Resend verifica a autorização
-   do remetente no envio.
+   `stillon.tech`, modo **Managed**. Copie a **site key** e o **secret key** para a entrada do
+   passo 1.
+   **Por quê:** o hostname faz a Cloudflare recusar token gerado em outro site.
+   **Confira:** o widget lista o hostname `stillon.tech` e a entrada do Bitwarden tem os dois
+   campos preenchidos.
+3. **Zoho e Resend (`avisos@stillon.tech`).** No Zoho, garanta a caixa `avisos@stillon.tech` no
+   domínio raiz `stillon.tech`. No Resend, adicione o domínio `stillon.tech` em **Domains → Add
+   domain** (se ainda não estiver listado), crie na área **DNS records** da Hostinger os registros
+   de envio mostrados pelo Resend (sem alterar **Nameservers**, onde a Hostinger retorna "invalid
+   nameserver structure") e clique em **Verify**. Em **API Keys**, confira se a `RESEND_API_KEY`
+   atual tem **Sending access** cobrindo `stillon.tech`; se a chave do passo 1.5 for restrita só
+   ao subdomínio de avisos, crie uma nova com **Sending access** para os dois domínios, guarde-a no
+   Bitwarden e prepare a troca da `RESEND_API_KEY` no passo seguinte (só apague a chave antiga após
+   o passo 8).
+   **Por quê:** o remetente `StillOn <avisos@stillon.tech>` usa caixa real no Zoho no domínio raiz
+   e exige domínio verificado e chave autorizada no Resend para entregar sem cair no spam nem
+   falhar com 403.
+   **Confira:** o domínio `stillon.tech` aparece **Verified** no Resend, os limites de domínios e
+   envios do plano comportam o fluxo, e a chave ativa autoriza o envio por `stillon.tech`.
+4. **Coolify.** No recurso do app, em **Environment Variables**, cadastre
+   `ACCOUNT_EMAIL_FROM` como `StillOn <avisos@stillon.tech>`, além de `TURNSTILE_SITE_KEY` e
+   `TURNSTILE_SECRET_KEY` (marcada como segredo) colando do Bitwarden. Se criou uma nova chave no
+   passo 3, atualize também `RESEND_API_KEY` e confira `EMAIL_FROM`. Não faça Redeploy ainda se o
+   commit de infraestrutura atual não repassar as novas variáveis.
+   **Por quê:** o Coolify injeta essas variáveis na publicação quando o manifesto em
+   `deploy/coolify/app.json` as referencia; sem `RESEND_API_KEY` e `EMAIL_FROM` válidos ou com
+   chaves de teste da Cloudflare (`1x00000000`, `2x00000000`, `3x00000000`), o app recusa subir.
+   **Confira:** `ACCOUNT_EMAIL_FROM`, `TURNSTILE_SITE_KEY` e `TURNSTILE_SECRET_KEY` aparecem na
+   lista de variáveis do recurso, com o secret mascarado.
+5. **PR `6.6a` e release do código.** Abra o PR `6.6a` (atualizando `deploy/coolify/app.json`, os
+   testes de manifesto/infraestrutura e este runbook), aguarde a CI verde e faça o merge na `main`.
+   **Por quê:** o manifesto atualizado precisa estar na `main` com CI aprovada antes de fixá-lo no
+   recurso do Coolify; enquanto o recurso apontar para o commit anterior, o release automático troca
+   só a imagem e mantém o cadastro desligado.
+   **Confira:** o workflow `Coolify release` do SHA termina verde e
+   `curl -s https://stillon.tech/api/v1/auth/signup-config` ainda responde `"enabled":false`.
+6. **Passo 7 (atualizar o commit de infraestrutura).** Confira na VPS que não há `pending.json` na
+   fila e que nenhuma `Coolify release` está em andamento (`gh run list --workflow coolify.yml --limit 5`).
+   Revise `git diff <infra-fixada-atual>..<SHA-do-merge-6.6a> -- deploy/coolify/`, troque o commit
+   de infraestrutura no recurso do app no Coolify para o SHA do merge de `6.6a` e publique o
+   recurso.
+   **Por quê:** somente após esse Passo 7 o `deploy/coolify/app.json` novo passa a repassar
+   `ACCOUNT_EMAIL_FROM`, `TURNSTILE_SITE_KEY` e `TURNSTILE_SECRET_KEY` ao contêiner.
+   **Confira:** o deploy aparece como `finished`, `curl -s -o /dev/null -w '%{http_code}' https://stillon.tech/readyz`
+   retorna `200`, e `curl -s https://stillon.tech/api/v1/auth/signup-config` mostra `"enabled":true`
+   e `terms_version`.
+7. **PR `6.6b`.** Abra e faça o merge do PR `6.6b` atualizando `deploy/coolify/infra-fixada` para o
+   SHA do merge de `6.6a` e registrando no `CLAUDE.md` que o cadastro público está ligado com
+   remetente `StillOn <avisos@stillon.tech>`.
+   **Por quê:** mantém `TestOAppDesteCommitSobeNaInfraestruturaFixada` sincronizado com o commit de
+   infraestrutura que está realmente no ar no Coolify.
+   **Confira:** CI verde e merge concluído na `main`.
+8. **Cadastro real.** Em janela anônima e com um e-mail secundário real, acesse `/signup`, marque o
+   aceite dos termos, conclua o cadastro, abra `/termos` e `/privacidade`, confirme a conta pelo
+   e-mail recebido de `StillOn <avisos@stillon.tech>` (olhe também o spam) e exclua essa conta pelo
+   painel.
+   **Por quê:** valida ponta a ponta o Turnstile real, o envio pelo Resend com remetente no domínio
+   raiz e o fluxo completo de cadastro, páginas legais e exclusão de conta.
+   **Confira:** os dois e-mails chegaram (confirmação de cadastro e aviso de exclusão de conta), a
+   exclusão concluiu e o mesmo e-mail pode se cadastrar novamente; só depois disso apague eventual
+   `RESEND_API_KEY` antiga substituída no passo 3.
 
-   **Confira:** no seu computador, `curl -s https://stillon.tech/api/v1/auth/signup-config` mostra
-   `"enabled":true`. Faça um cadastro com seu e-mail e confirme que a mensagem chegou do
-   remetente esperado.
+**Rollback seguro:** se precisar desligar o cadastro após o Passo 7, volte o commit de
+infraestrutura do recurso no Coolify para o SHA anterior (Passo 7 ao contrário) e publique o
+recurso: o `app.json` antigo deixa de repassar as variáveis e o cadastro desliga. **Nunca** apague
+apenas uma das chaves do Turnstile no Coolify, porque a produção recusa o par incompleto e o app
+não sobe.
 
-Para trocar o secret do Turnstile: em **Turnstile → widget → Rotate secret key** na Cloudflare,
-cole o novo no Bitwarden e no Coolify e publique de novo.
+**Troca do secret do Turnstile:** em **Turnstile → widget → Rotate secret key** na Cloudflare,
+copie o novo secret para o Bitwarden e para o Coolify e publique novamente o recurso.
 
 ### Suspender uma conta
 
