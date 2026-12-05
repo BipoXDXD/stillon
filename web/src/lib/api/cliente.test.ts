@@ -17,6 +17,7 @@ import versaoDosTermos from '@/features/legal/versao.json'
 import { alvo, canal, convite, membro, projeto } from '@/test/fixtures'
 import { buscarDoTeste, novaSessao, usarApiFalsa } from '@/test/ambiente'
 import { servidor } from '@/test/setup'
+import { PRAZO_DO_CONFIRM, PRAZO_DA_MUTACAO_MS } from './cliente'
 import { ApiError, type Buscar } from './http'
 import { mensagemDe } from './mensagens'
 
@@ -194,6 +195,158 @@ describe('prazo das consultas', () => {
     }
     await expect(ativa).resolves.toEqual({ items: [] })
     expect(buscar.mock.calls.filter(([entrada]) => entrada.includes('/targets?'))).toHaveLength(1)
+    expect(buscar.mock.calls.filter(([entrada]) => entrada.includes('/heartbeats?'))).toHaveLength(2)
+    expect(sessao.token()).toBe('novo')
+    expect(sessao.estado()).toBe('autenticado')
+  })
+})
+
+describe('prazo das mutações comuns', () => {
+  it.each(['antes dos cabeçalhos', 'durante o corpo'])('mutação comum sem resposta vence em 20 s com erroDeRede (%s)', async (fase) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const prazos: AbortController[] = []
+    const criarPrazo = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controlador = new AbortController()
+      prazos.push(controlador)
+      setTimeout(() => controlador.abort(new DOMException('Prazo vencido.', 'TimeoutError')), ms)
+      return controlador.signal
+    })
+    try {
+      const corpoAbortado = vi.fn<() => void>()
+      const buscar = vi.fn<Buscar>(async (_entrada, { signal }) => {
+        if (fase === 'antes dos cabeçalhos') {
+          return new Promise<Response>((_, rejeitar) => {
+            signal?.addEventListener('abort', () => rejeitar(signal.reason), { once: true })
+          })
+        }
+        return new Response(new ReadableStream<Uint8Array>({
+          start(corpo) {
+            signal?.addEventListener('abort', () => {
+              corpoAbortado()
+              corpo.error(signal.reason)
+            }, { once: true })
+          },
+        }), { headers: { 'Content-Type': 'application/json' } })
+      })
+      const { api } = novaSessao({ buscar })
+      const terminou = vi.fn<(resultado: unknown) => void>()
+      void api.criarProjeto({ name: 'Loja' }).then(terminou, terminou)
+
+      expect(PRAZO_DA_MUTACAO_MS).toBe(20_000)
+      expect(criarPrazo).toHaveBeenCalledExactlyOnceWith(20_000)
+      const prazoSignal = prazos[0]!.signal
+      const remover = vi.spyOn(prazoSignal, 'removeEventListener')
+
+      await vi.advanceTimersByTimeAsync(19_999)
+      expect(terminou).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+
+      expect(terminou).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 'network', status: 0 }))
+      expect(buscar).toHaveBeenCalledTimes(1)
+      expect(buscar.mock.calls[0]?.[1].signal?.aborted).toBe(true)
+      expect(corpoAbortado).toHaveBeenCalledTimes(fase === 'durante o corpo' ? 1 : 0)
+      expect(remover).toHaveBeenCalledTimes(1)
+    } finally {
+      criarPrazo.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('mutação que passa p.sinal (confirm 30 s e exportar 10 min) não é cortada por prazoDaMutacaoMs', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const criarPrazo = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controlador = new AbortController()
+      setTimeout(() => controlador.abort(new DOMException('Prazo vencido.', 'TimeoutError')), ms)
+      return controlador.signal
+    })
+    try {
+      const buscar = vi.fn<Buscar>((entrada) =>
+        new Promise<Response>((resolve) => {
+          setTimeout(() => {
+            if (entrada.endsWith('/me/export')) {
+              resolve(new Response('{"ok":true}', { status: 200 }))
+              return
+            }
+            if (entrada.endsWith('/me') || entrada.includes('/projects/')) {
+              resolve(new Response(null, { status: 204 }))
+              return
+            }
+            if (entrada.endsWith('/auth/totp/rotate')) {
+              resolve(Response.json({ otpauth_uri: 'otpauth://totp/StillOn:x?secret=AAAA', rotation: rotacao(1) }))
+              return
+            }
+            resolve(Response.json({ recovery_codes: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'] }))
+          }, 100)
+        }),
+      )
+      const { sessao, api } = novaSessao({ buscar, prazoDaMutacaoMs: 50, prazoDoConfirmMs: 500 })
+      const pLogin = buscar.mockImplementationOnce(async () => Response.json({ access_token: 'tok', expires_in: 900 }))
+      await sessao.entrar(EMAIL, SENHA)
+      void pLogin
+
+      const todas = Promise.all([
+        api.totpConfirmar(TOTP_OK),
+        api.totpTrocar(SENHA, TOTP_OK),
+        api.totpConfirmarTroca(TOTP_NOVO, rotacao(1)),
+        api.excluirConta({ password: SENHA }),
+        api.excluirProjeto(PROJETO_PADRAO, 'Principal'),
+        api.exportarDados(),
+      ])
+      await vi.advanceTimersByTimeAsync(100)
+      await todas
+
+      expect(PRAZO_DO_CONFIRM).toBe(30_000)
+      expect(criarPrazo).toHaveBeenCalledWith(500)
+      expect(criarPrazo).toHaveBeenCalledWith(10 * 60_000)
+      expect(criarPrazo).not.toHaveBeenCalledWith(50)
+    } finally {
+      criarPrazo.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('mutação comum que estoura prazo durante refresh compartilhado não aborta o POST /auth/refresh nem derruba consulta paralela', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const criarPrazo = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controlador = new AbortController()
+      setTimeout(() => controlador.abort(new DOMException('Prazo vencido.', 'TimeoutError')), ms)
+      return controlador.signal
+    })
+    let responderRefresh!: (r: Response) => void
+    const refresh = new Promise<Response>((resolve) => { responderRefresh = resolve })
+    const buscar = vi.fn<Buscar>(async (entrada, init) => {
+      if (entrada.endsWith('/auth/login')) return Response.json({ access_token: 'antes', expires_in: 900 })
+      if (entrada.endsWith('/auth/refresh')) return refresh
+      if (new Headers(init.headers).get('Authorization') === 'Bearer antes') {
+        return Response.json({ error: { code: 'unauthorized' } }, { status: 401 })
+      }
+      return Response.json({ items: [] })
+    })
+    const { api, sessao } = novaSessao({ buscar, prazoDaMutacaoMs: 50 })
+    await sessao.entrar(EMAIL, SENHA)
+    const renovar = vi.spyOn(sessao, 'renovar')
+    const terminou = vi.fn<(resultado: unknown) => void>()
+    const mutacao = api.criarProjeto({ name: 'Loja' })
+    const ativa = api.doProjeto(PROJETO_PADRAO).heartbeats()
+    void mutacao.then(terminou, terminou)
+    const ambas = Promise.allSettled([mutacao, ativa])
+    try {
+      for (let i = 0; i < 20 && renovar.mock.calls.length < 2; i++) await Promise.resolve()
+      expect(renovar).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(50)
+      expect(terminou).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 'network', status: 0 }))
+      const refreshes = buscar.mock.calls.filter(([entrada]) => entrada.endsWith('/auth/refresh'))
+      expect(refreshes).toHaveLength(1)
+      expect(refreshes[0]?.[1].signal?.aborted).toBe(false)
+    } finally {
+      responderRefresh(Response.json({ access_token: 'novo', expires_in: 900 }))
+      await ambas
+      renovar.mockRestore()
+      criarPrazo.mockRestore()
+      vi.useRealTimers()
+    }
+    await expect(ativa).resolves.toEqual({ items: [] })
+    expect(buscar.mock.calls.filter(([entrada]) => entrada === '/api/v1/projects')).toHaveLength(1)
     expect(buscar.mock.calls.filter(([entrada]) => entrada.includes('/heartbeats?'))).toHaveLength(2)
     expect(sessao.token()).toBe('novo')
     expect(sessao.estado()).toBe('autenticado')
