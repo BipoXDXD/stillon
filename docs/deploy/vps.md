@@ -2049,8 +2049,7 @@ sudo docker network inspect edge --format "$F"
    devolve o SHA **anterior**, que pode não ter o último conserto. Se as duas linhas divergirem e
    o commit que falta mexe em código do deploy, não faça o deploy do `$SHA` às cegas: publique a
    ponta por outro caminho (um PR de código, que roda o `ci` completo) antes.
-2. **Actions → deploy → Run workflow**, na `main`, com o SHA no campo `sha`. Ou, pelo
-   terminal, no mesmo terminal do item 1 (ele usa o `$SHA`):
+2. **(Caminho anterior aposentado — o workflow `deploy.yml` foi removido; hoje o deploy na `main` é automático via `Coolify release` / `coolify.yml`):** antigamente se usava **Actions → deploy → Run workflow**, na `main`, com o SHA no campo `sha`, ou pelo terminal:
 
    **1/3 · Mac.** Rode só este e espere a saída:
 
@@ -4458,7 +4457,7 @@ escolhe o ID. (O backup pela chave só entrega o dump **cifrado**: sem a sua cha
    de ~1 MiB; se não existir, o `cat` diz `No such file or directory`, e tudo bem.) Compare cada
    `deploy de <sha>` do `entrada.log` e do `entrada.log.1`, e cada SHA do `historico` com as
    execuções do `deploy` na aba Actions
-   (`gh run list --repo BipoXDXD/stillon --workflow deploy.yml --limit 20`): um deploy que não
+   (`gh run list --repo BipoXDXD/stillon --workflow coolify.yml --limit 20`, ou o antigo e aposentado `deploy.yml` para histórico anterior): um deploy que não
    saiu de lá foi de outra pessoa. Anote a data do primeiro.
 3. **Apague todas as imagens `stillon` locais**, para nenhuma etiqueta apontar para uma imagem
    dele (o próximo deploy baixa a certa do GHCR):
@@ -4586,8 +4585,8 @@ Registro: o repositório ficou público em 2026-10-14, e o pacote do GHCR segue 
 > **privado** (item 4): por isso o `docker login` do 7.2 segue necessário.
 
 O repositório era **privado por decisão do dono**. A lista abaixo é o que se fazia no dia de
-abrir. O item 6 (`environment` com revisor) ainda não foi adotado no `deploy.yml` nem no
-`backup.yml` deste runbook. O `coolify.yml` e o `revalidar-backup.yml` usam `environment`.
+abrir. O item 6 (`environment` com revisor) não foi adotado no `backup.yml` nem no antigo e aposentado
+`deploy.yml` deste runbook. O `coolify.yml` e o `revalidar-backup.yml` usam `environment`.
 
 1. Varredura do histórico inteiro: `gitleaks git . --redact -v` (o job `secrets` do CI já faz
    isso em todo PR). O falso positivo conhecido está no `.gitleaksignore`, com o motivo.
