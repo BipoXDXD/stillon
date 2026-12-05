@@ -33,7 +33,7 @@ describe('páginas legais', () => {
     await screen.findByRole('heading', { name: titulo, level: 1 })
     const texto = screen.getByRole('main').textContent ?? ''
     expect(texto).toContain('Return to Monkey Corporation')
-    expect(texto).toContain('contato@stillon.tech')
+    expect(texto).toContain('contact@stillon.tech')
     expect(texto).not.toContain('[operador]')
     expect(texto).not.toContain('[contato do operador]')
     expect(texto).not.toMatch(CNPJ)
@@ -57,7 +57,7 @@ describe('páginas legais', () => {
       expect(cliente.getQueryState(chaves.configDoCadastro)?.status).toBe(caso === 'desligado' ? 'success' : 'error')
       const texto = document.body.textContent ?? ''
       expect(texto).not.toContain('Return to Monkey Corporation')
-      expect(texto).not.toContain('contato@stillon.tech')
+      expect(texto).not.toContain('contact@stillon.tech')
       expect(texto).not.toContain('Versão ')
       expect(screen.queryByRole('link', { name: 'Criar conta' })).not.toBeInTheDocument()
     },
@@ -68,7 +68,7 @@ describe('páginas legais', () => {
     const { sessao } = await renderizarPainel(rota, { logado: false, atrasoDoBoot: 100 })
     expect(screen.getByText('Carregando…')).toBeInTheDocument()
     expect(document.body.textContent).not.toContain('Return to Monkey Corporation')
-    expect(document.body.textContent).not.toContain('contato@stillon.tech')
+    expect(document.body.textContent).not.toContain('contact@stillon.tech')
     await waitFor(() => expect(sessao.estado()).toBe('anonimo'))
     expect(await screen.findByRole('heading', { name: titulo, level: 1 })).toBeInTheDocument()
   })
@@ -110,6 +110,6 @@ describe('páginas legais', () => {
 // em que foi aprovado.
 const HASH_DOS_TEXTOS = {
   versao: '2026-12-05',
-  termos: '4a69583b59a6e22152e1e07f9d8cd524140367bf40d4747063c4587caa86bc21',
-  privacidade: '633e0cf4e101bf2991bfbe1c731a1cd9aec07e00cbe3381742e458ef9062057b',
+  termos: '04c8818882219e409d3b8fa6a6995f477c410e9aa40df874d3537b901a47c8ec',
+  privacidade: '3b61f61ad39c0b6b28e5986df72649555be44513fb4ac371ad307e157e9aba91',
 }

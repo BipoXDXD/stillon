@@ -37,7 +37,7 @@ export function PaginaTermos() {
           <li>Você responde pelo que é feito com a sua conta.</li>
           <li>
             Se suspeitar de acesso indevido, troque a senha, encerre as outras sessões e fale pelo e-mail
-            contato@stillon.tech.
+            contact@stillon.tech.
           </li>
         </Lista>
       </Secao>
@@ -81,7 +81,7 @@ export function PaginaTermos() {
       <Secao titulo="Suspensão e encerramento">
         <Lista>
           <li>
-            Você pode excluir a sua conta quando quiser, pelo painel (Configurações) ou pelo e-mail contato@stillon.tech.
+            Você pode excluir a sua conta quando quiser, pelo painel (Configurações) ou pelo e-mail contact@stillon.tech.
           </li>
           <li>
             Podemos suspender ou encerrar uma conta que viole estes termos, avisando pelo e-mail da conta sempre que
@@ -109,7 +109,7 @@ export function PaginaTermos() {
       </Secao>
 
       <Secao titulo="Contato">
-        <p>Dúvidas sobre estes termos: contato@stillon.tech.</p>
+        <p>Dúvidas sobre estes termos: contact@stillon.tech.</p>
       </Secao>
     </MolduraLegal>
   )
