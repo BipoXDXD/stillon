@@ -175,6 +175,10 @@ func TestBackupVolumeNoShellDeProducao(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				// O host continua dono mesmo se o probe root escrever sob umask 077.
+				if err := os.WriteFile(filepath.Join(caso, "chamadas"), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
 				for _, programa := range []string{"dirname", "awk", "mktemp", "snapshot-helper", "psql", "pg_dump", "pg_restore", "wc", "tail", "rm", "ls", "env", "sh", "sed"} {
 					writeScript(t, filepath.Join(caso, programa), "#!/bin/sh\nprintf '%s\\n' '"+programa+"' >> \"$REGISTRO/chamadas\"\nexit 73\n")
 				}
@@ -191,7 +195,7 @@ func TestBackupVolumeNoShellDeProducao(t *testing.T) {
 				env["VOLUME_BYTES"] = volume
 				texto, codigo := executarBackupVolume(t, snapshotExec(ctx, cid, env, "/bin/sh", script))
 				chamadas, err := os.ReadFile(filepath.Join(caso, "chamadas"))
-				if err != nil && !os.IsNotExist(err) {
+				if err != nil {
 					t.Fatal(err)
 				}
 				if codigo != 1 || len(chamadas) != 0 || !strings.Contains(texto, "VOLUME_BYTES") {
@@ -220,6 +224,12 @@ func TestBackupVolumeNoShellDeProducao(t *testing.T) {
 			caso, err := os.MkdirTemp(dir, "caso-")
 			if err != nil {
 				t.Fatal(err)
+			}
+			// Redirecionamentos do shell root preservam o dono dos registros existentes.
+			for _, registro := range []string{"chamadas", "volume"} {
+				if err := os.WriteFile(filepath.Join(caso, registro), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			helper := filepath.Join(caso, "snapshot-helper")
 			writeScript(t, helper, `#!/bin/sh
