@@ -1,6 +1,6 @@
 # StillOn — desenho do próximo lote da #411
 
-Data: 2026-12-04. Estado: proposta concreta para aprovação, antes do plano de implementação.
+Data: 2026-12-04. Estado: aprovado pelo dono nesta conversa em 2026-12-04; plano detalhado solicitado com writing-plans.
 Raiz exclusiva: /Users/01bipo/Documents/Projetos/Go/StillOn.
 Base conferida na árvore local e na main remota: `f3e7db580cbac9ffb928a9a7f5533d6799c71fae`.
 Branch local: `codex/retomada-411-20261204`.
@@ -17,7 +17,7 @@ A entrega visa reduzir pendências reais e falsos negativos de teste, preservand
 2. Um PR por apontamento: facilita separação, mas multiplicaria execuções completas de Actions.
 3. Um lote com toda a issue: exigiria misturar decisões operacionais, produto, desempenho e hipóteses não reproduzidas.
 
-A escolha 1 corresponde à terceira sugestão aceita pelo dono. A seleção concreta das duas correções abaixo é proposta do coordenador, apoiada pela reconciliação.
+A escolha 1 corresponde à terceira sugestão aceita pelo dono. A seleção concreta das duas correções abaixo foi proposta pelo coordenador, apoiada pela reconciliação, e aprovada pelo dono junto a este desenho.
 
 ## Evidências e limites atuais
 
