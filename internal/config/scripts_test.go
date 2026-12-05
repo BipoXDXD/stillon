@@ -40,43 +40,7 @@ cat > "$REGISTRO/stdin"
 }
 
 func TestBackupKeepsSourcePasswordOutOfArguments(t *testing.T) {
-	dir := t.TempDir()
-	writeScript(t, filepath.Join(dir, "psql"), `#!/bin/sh
-set -eu
-printf '%s\n' "$@" >> "$REGISTRO/argv"
-case "$*" in
- *goose_db_version*) echo 1 ;;
- *'count(*) FROM users'*) echo 1 ;;
- *'count(*) FROM targets'*) echo 0 ;;
- *pg_database_size*)
-   printf 'consulta\n' >> "$REGISTRO/size-calls"
-   printf '%s' "$PGPASSWORD" > "$REGISTRO/size-password"
-   env | sed -n '/^PG[A-Z_]*=/p' > "$REGISTRO/size-env"
-   echo 1234 ;;
-esac
-`)
-	writeScript(t, filepath.Join(dir, "env"), `#!/bin/sh
-set -eu
-if [ "${1:-}" = -i ]; then printf '%s\n' "$@" >> "$REGISTRO/argv"; fi
-exec /usr/bin/env "$@"
-`)
-	writeScript(t, filepath.Join(dir, "pg_dump"), `#!/bin/sh
-printf '%s\n' "$@" >> "$REGISTRO/argv"
-printf '%s' "$PGPASSWORD" > "$REGISTRO/password"
-for arg; do case "$arg" in --file=*) echo publico > "${arg#--file=}" ;; esac; done
-`)
-	writeScript(t, filepath.Join(dir, "pg_restore"), "#!/bin/sh\nprintf '%s' \"$PGPASSWORD\" > \"$REGISTRO/restore-password\"\n")
-	helper := filepath.Join(dir, "snapshot-helper")
-	writeScript(t, helper, `#!/bin/sh
-set -eu
-printf '%s\n' "$@" >> "$REGISTRO/argv"
-printf '%s' "$PGPASSWORD" > "$REGISTRO/password"
-printf '%s' "$STILLON_ORIGEM_PUBLICA" > "$REGISTRO/helper-uri"
-[ "$#" -eq 1 ] && [ "$1" = backup-snapshot ] || exit 1
-echo publico > "$SAIDA"
-printf 'stillon-backup-snapshot-v1|1|1|0\n'
-`)
-	script := backupScriptWithHelper(t, dir, helper)
+	dir, script := prepararBackupDeFronteira(t, 1234)
 	for _, c := range []struct{ name, encoded, password string }{
 		{"simples", "sentinela-publica-backup", "sentinela-publica-backup"},
 		{"escapes", "sentinela%27%5C%3A%40%25%20fim", "sentinela'\\:@% fim"},
@@ -121,6 +85,48 @@ printf 'stillon-backup-snapshot-v1|1|1|0\n'
 			}
 		})
 	}
+}
+
+// Probes de shell: observam fluxo e credenciais, sem afirmar semântica SQL.
+func prepararBackupDeFronteira(t *testing.T, ocupado int64) (dir, script string) {
+	t.Helper()
+	dir = t.TempDir()
+	writeScript(t, filepath.Join(dir, "psql"), `#!/bin/sh
+set -eu
+printf '%s\n' "$@" >> "$REGISTRO/argv"
+case "$*" in
+ *goose_db_version*) echo 1 ;;
+ *'count(*) FROM users'*) echo 1 ;;
+ *'count(*) FROM targets'*) echo 0 ;;
+ *pg_database_size*)
+   printf 'consulta\n' >> "$REGISTRO/size-calls"
+   printf '%s' "$PGPASSWORD" > "$REGISTRO/size-password"
+   env | sed -n '/^PG[A-Z_]*=/p' > "$REGISTRO/size-env"
+   echo `+fmt.Sprint(ocupado)+` ;;
+esac
+`)
+	writeScript(t, filepath.Join(dir, "env"), `#!/bin/sh
+set -eu
+if [ "${1:-}" = -i ]; then printf '%s\n' "$@" >> "$REGISTRO/argv"; fi
+exec /usr/bin/env "$@"
+`)
+	writeScript(t, filepath.Join(dir, "pg_dump"), `#!/bin/sh
+printf '%s\n' "$@" >> "$REGISTRO/argv"
+printf '%s' "$PGPASSWORD" > "$REGISTRO/password"
+for arg; do case "$arg" in --file=*) echo publico > "${arg#--file=}" ;; esac; done
+`)
+	writeScript(t, filepath.Join(dir, "pg_restore"), "#!/bin/sh\nprintf '%s' \"$PGPASSWORD\" > \"$REGISTRO/restore-password\"\n")
+	helper := filepath.Join(dir, "snapshot-helper")
+	writeScript(t, helper, `#!/bin/sh
+set -eu
+printf '%s\n' "$@" >> "$REGISTRO/argv"
+printf '%s' "$PGPASSWORD" > "$REGISTRO/password"
+printf '%s' "$STILLON_ORIGEM_PUBLICA" > "$REGISTRO/helper-uri"
+[ "$#" -eq 1 ] && [ "$1" = backup-snapshot ] || exit 1
+echo publico > "$SAIDA"
+printf 'stillon-backup-snapshot-v1|1|1|0\n'
+`)
+	return dir, backupScriptWithHelper(t, dir, helper)
 }
 
 func TestBackupValidatesSnapshotManifestAndExit(t *testing.T) {

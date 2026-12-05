@@ -174,16 +174,20 @@ ALTER TABLE checks_2026 ENABLE ROW LEVEL SECURITY; ALTER TABLE checks_2026 FORCE
 	public := "postgresql://stillon_backup@127.0.0.1:5432/stillon?sslmode=disable&gssencmode=disable"
 	for index, c := range []struct {
 		name, change string
+		volume       *string
 		damage       bool
 		code         int
 		realCLI      bool
 	}{
 		{name: "controle", code: 0},
+		{name: "volume vazio", volume: snapshotVolume(""), code: 0},
+		{name: "volume máximo com zeros", volume: snapshotVolume("0009223372036854775807"), code: 0},
+		{name: "volume decimal oito", volume: snapshotVolume("0008"), code: 4},
 		{name: "exclusão concorrente", change: "DELETE FROM targets WHERE id=2;", code: 0},
 		{name: "inclusão concorrente", change: "INSERT INTO targets VALUES(3,1);", code: 0},
 		{name: "remoção artificial", damage: true, code: 3},
 		{name: "inclusão não mascara remoção", change: "INSERT INTO targets VALUES(3,1);", damage: true, code: 3},
-		{name: "disco preserva cópia", code: 4},
+		{name: "disco preserva cópia", volume: snapshotVolume("1"), code: 4},
 		{name: "CLI definitivo sem hook", code: 0, realCLI: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -202,8 +206,8 @@ ALTER TABLE checks_2026 ENABLE ROW LEVEL SECURITY; ALTER TABLE checks_2026 FORCE
 			if c.damage {
 				childEnv["SNAPSHOT_TEST_DAMAGE"] = "1"
 			}
-			if c.code == 4 {
-				childEnv["VOLUME_BYTES"] = "1"
+			if c.volume != nil {
+				childEnv["VOLUME_BYTES"] = *c.volume
 			}
 			script := "/test/deploy/backup/backup.sh"
 			if c.realCLI {
