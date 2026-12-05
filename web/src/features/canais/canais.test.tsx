@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Canal } from '@/lib/api/schemas'
 import { dataHora } from '@/lib/format'
 import { PROJETO_PADRAO, type ErroForcado } from '@/test/api-falsa'
@@ -266,23 +266,33 @@ describe('canais', () => {
         return new Response(null, { status: 204 })
       }),
     )
-    const primeiro = await screen.findByRole('button', { name: 'Reenviar verificação do canal a***@exemplo.com' })
-    const segundo = screen.getByRole('button', { name: 'Reenviar verificação do canal b***@exemplo.com' })
-    await r.usuario.click(primeiro)
-    await waitFor(() => expect(chegou).toBe(1))
-    await r.usuario.click(segundo)
-    await waitFor(() => expect(chegou).toBe(2))
-    // Os dois seguem em voo: nenhum dos botões solta.
-    expect(primeiro).toBeDisabled()
-    expect(segundo).toBeDisabled()
-    // Um clique que chegue ao handler antes do React desabilitar o botão
-    // (dois eventos no mesmo tique) também não manda outro POST.
-    act(() => onClickDoReact(primeiro)())
-    await new Promise((res) => setTimeout(res, 50))
-    expect(chegou).toBe(2)
-    soltar()
-    await waitFor(() => expect(primeiro).toBeEnabled())
-    await waitFor(() => expect(segundo).toBeEnabled())
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    try {
+      const primeiro = await screen.findByRole('button', { name: 'Reenviar verificação do canal a***@exemplo.com' })
+      const segundo = screen.getByRole('button', { name: 'Reenviar verificação do canal b***@exemplo.com' })
+      const reenvios = () => fetchSpy.mock.calls.filter(([url]) => String(url).includes('/verify/resend')).length
+      await r.usuario.click(primeiro)
+      await waitFor(() => expect(chegou).toBe(1))
+      await r.usuario.click(segundo)
+      await waitFor(() => expect(chegou).toBe(2))
+      // Os dois seguem em voo: nenhum dos botões solta.
+      expect(primeiro).toBeDisabled()
+      expect(segundo).toBeDisabled()
+      // Um clique que chegue ao handler antes do React desabilitar o botão
+      // (dois eventos no mesmo tique) também não manda outro POST.
+      act(() => onClickDoReact(primeiro)())
+      expect(reenvios()).toBe(2)
+      soltar()
+      await waitFor(() => expect(primeiro).toBeEnabled())
+      await waitFor(() => expect(segundo).toBeEnabled())
+      expect(chegou).toBe(2)
+      // Perna positiva: após liberar o primeiro canal, um novo clique dispara o 3º POST.
+      await r.usuario.click(primeiro)
+      await waitFor(() => expect(chegou).toBe(3))
+      expect(reenvios()).toBe(3)
+    } finally {
+      fetchSpy.mockRestore()
+    }
   })
 
   it('reenviar: limite de envios, e-mail não configurado e entrega que falha viram texto', async () => {
@@ -483,8 +493,13 @@ describe('canais', () => {
     expect(within(confirmar).getByRole('button', { name: 'Pausar canal' })).toBeEnabled()
     soltar()
     expect((await screen.findAllByText('Canal discord.com/…/abcd retomado.'))[0]).toBeInTheDocument()
-    // Um tique para o finally do Retomar rodar, se fosse fechar o diálogo.
-    await new Promise((res) => setTimeout(res, 50))
+    // O botão (atrás do diálogo modal, com aria-hidden) volta a "Pausar"
+    // habilitado quando o finally de alternar() termina.
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Pausar o canal discord.com/…/abcd', hidden: true }),
+      ).not.toHaveAttribute('aria-disabled'),
+    )
     expect(screen.getByRole('alertdialog')).toBe(confirmar)
     // A perna positiva: o Confirmar que ficou pausa o canal certo.
     await waitFor(() => expect(within(confirmar).getByRole('button', { name: 'Pausar canal' })).toBeEnabled())
