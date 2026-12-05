@@ -3,8 +3,7 @@ import { Lista, MolduraLegal, Secao } from './MolduraLegal'
 
 // A Política de Privacidade. Os prazos saem de internal/storage/maintenance.go
 // e do workflow de backup; a exclusão segue as decisões D3, D4, D5 e D8 do
-// plano do PR 6. Mudar o texto é mudar a versão (versao.json e
-// internal/legal), e o operador continua "[operador]" até o dono aprovar.
+// plano do PR 6. Mudar o texto é mudar a versão (versao.json e internal/legal).
 export function PaginaPrivacidade() {
   return (
     <MolduraLegal titulo="Política de Privacidade">
@@ -16,9 +15,9 @@ export function PaginaPrivacidade() {
 
       <Secao titulo="Quem cuida dos seus dados">
         <p>
-          O StillOn é operado por [operador], que decide como os dados são tratados (o controlador, na linguagem da
-          LGPD). Para qualquer assunto sobre os seus dados, inclusive para falar com o encarregado, use o [contato do
-          operador].
+          O StillOn é operado pela Return to Monkey Corporation, que decide como os dados são tratados (o controlador, na linguagem da
+          LGPD). Para qualquer assunto sobre os seus dados, inclusive para falar com o encarregado, use o e-mail
+          contact@stillon.tech.
         </p>
       </Secao>
 
@@ -127,8 +126,8 @@ export function PaginaPrivacidade() {
         <Lista>
           <li>
             A conta e os projetos só seus são apagados, com tudo o que eles contêm. Enquanto você for titular de um
-            projeto com outros membros, a exclusão da conta é recusada: remova os outros membros antes ou fale com o
-            [contato do operador].
+            projeto com outros membros, a exclusão da conta é recusada: remova os outros membros antes ou fale pelo
+            e-mail contact@stillon.tech.
           </li>
           <li>
             O que você criou em projetos de outras pessoas continua com elas, sem ligação com você. Os canais de aviso
@@ -153,9 +152,9 @@ export function PaginaPrivacidade() {
           legítimo interesse.
         </p>
         <p>
-          Exportar os dados e excluir a conta: pelo painel (Configurações) ou pelo [contato do operador]. A exportação
+          Exportar os dados e excluir a conta: pelo painel (Configurações) ou pelo e-mail contact@stillon.tech. A exportação
           traz os dados da conta e dos projetos, inclusive incidentes e médias por hora, mas não o resultado de cada
-          check. Para os outros pedidos, use o [contato do operador].
+          check. Para os outros pedidos, escreva para contact@stillon.tech.
         </p>
         <p>
           Você também pode reclamar à Autoridade Nacional de Proteção de Dados (ANPD).
