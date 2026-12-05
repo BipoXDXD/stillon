@@ -64,6 +64,8 @@ push na `main` termina com sucesso, confere o SHA exato e envia as imagens à VP
 - O environment `production` do GitHub guarda as chaves do release (`COOLIFY_RELEASE_*`).
 - A `main` tem ruleset (PR obrigatório e checks). Migrations vão até a 00059 (`project_id NOT NULL`, guarda só por projeto); a 00015 segue vaga para sempre porque `storage.Migrate` recusa número menor que o aplicado. Rotas de recursos vivem só sob `/api/v1/projects/{projectID}/...` (sem rotas legadas nem `ProjetoPadrao`).
 
+**Cadastro público ativado em produção (2026-12-05).** O fluxo `/signup` foi ligado em produção após o Passo 7 no commit de infraestrutura `8743e97c`, usando remetente `StillOn <avisos@stillon.tech>` no domínio raiz `stillon.tech` (caixa no Zoho e envio pelo Resend), Cloudflare Turnstile em modo Managed e textos legais na versão `2026-12-05` com operador `Return to Monkey Corporation` (`contact@stillon.tech`).
+
 **VPS (conferido na API da Hostinger em 2026-11-05).** A produção tem Coolify, está paga até
 2027-10-17 e sem renovação automática. A anterior foi cancelada de propósito e venceu em 2026-10-25:
 não perguntar sobre a renovação dela.
