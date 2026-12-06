@@ -246,6 +246,7 @@ func run(ctx context.Context, cfg *config.Config) error {
 		teto := storage.NewTetoDeEmailsDeConta(pool, clk, contaemail.TetoDiario, contaemail.TetoDiarioPorConta)
 		enviador := enviadorDeConta(cfg, teto, limitesIP)
 		links := account.Links{Base: cfg.PublicBaseURL}
+		sp := statuspage.NewService(pool, clk)
 		deps := httpapi.Deps{
 			Store:    store,
 			Sessions: auth.NewManager(store, clk, cfg.IPHashKey),
@@ -254,10 +255,12 @@ func run(ctx context.Context, cfg *config.Config) error {
 			// A trava de criação confere a conta do token a cada pedido.
 			EmailConfirmado: contas,
 			Proofs:          provas,
-			Targets:         targets.NewService(pool, box, clk, targets.ComTetoDeRegrasPorHost(cfg.ContentRulesPerHost)),
-			Incidents:       history.NewService(pool, clk),
-			Channels:        notify.NewChannelService(pool, box, clk, notify.NewDiscord(), verificador(cfg, enviador), cfg.PublicBaseURL),
-			StatusPages:     statuspage.NewService(pool, clk),
+			Targets: targets.NewService(pool, box, clk,
+				targets.ComTetoDeRegrasPorHost(cfg.ContentRulesPerHost),
+				targets.ComAoInvalidarPaginaPublica(sp.InvalidateSlugs)),
+			Incidents:   history.NewService(pool, clk),
+			Channels:    notify.NewChannelService(pool, box, clk, notify.NewDiscord(), verificador(cfg, enviador), cfg.PublicBaseURL),
+			StatusPages: sp,
 			Pings:           heartbeat.NewPingService(pool, clk),
 			Heartbeats:      heartbeat.NewService(pool, clk),
 			Projects:        tenancy.NewService(pgstore.New(pool, pgstore.ComTetoDeRegrasPorHost(cfg.ContentRulesPerHost)), clk),

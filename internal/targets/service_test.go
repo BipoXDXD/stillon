@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -1056,5 +1057,104 @@ func TestSameRuleOrOtherFieldKeepsTheHysteresis(t *testing.T) {
 				t.Errorf("next_run_at = %v, queria %v intacto", proximo.UTC(), agendado)
 			}
 		})
+	}
+}
+
+// Update (quando altera enabled ou interval_sec) e Delete disparam o callback
+// de invalidação apenas para páginas publicadas, e nunca quando a operação falha
+// ou quando o projeto não tem página publicada.
+func TestPauseAndDeleteTargetNotifyPublishedStatusPageSlug(t *testing.T) {
+	a := novoAmbiente(t)
+	ctx := context.Background()
+	var invalidados []string
+	svc := targets.NewService(a.pool, caixa(t), a.clk, targets.ComAoInvalidarPaginaPublica(func(slugs ...string) {
+		invalidados = append(invalidados, slugs...)
+	}))
+
+	// 1. Projeto sem página de status: pausar e apagar não falham nem notificam.
+	donoSemPagina := a.usuario(t)
+	scSemPagina := targets.EscopoDe(t, a.pool, donoSemPagina)
+	alvoSemPagina, err := svc.Create(ctx, scSemPagina, entrada())
+	if err != nil {
+		t.Fatal(err)
+	}
+	falso := false
+	if _, err := svc.Update(ctx, scSemPagina, alvoSemPagina.ID, targets.Patch{Enabled: &falso}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Delete(ctx, scSemPagina, alvoSemPagina.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(invalidados) != 0 {
+		t.Fatalf("sem status page invalidou %v, queria vazio", invalidados)
+	}
+
+	// 2. Projeto com rascunho: pausar, mudar cadência e apagar não notificam.
+	donoRascunho := a.usuario(t)
+	scRascunho := targets.EscopoDe(t, a.pool, donoRascunho)
+	if _, err := a.admin.Exec(ctx, `INSERT INTO status_pages (id, user_id, slug, title, published, created_at, project_id)
+		VALUES ($1, $2, $3, $4, false, $5, $6)`,
+		uuid.Must(uuid.NewV7()), donoRascunho, "rascunho-srv", "Rascunho", a.clk.Now(), scRascunho.ProjectID); err != nil {
+		t.Fatal(err)
+	}
+	alvoRascunho, err := svc.Create(ctx, scRascunho, entrada())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cadencia := int32(600)
+	if _, err := svc.Update(ctx, scRascunho, alvoRascunho.ID, targets.Patch{Enabled: &falso, IntervalSec: &cadencia}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Delete(ctx, scRascunho, alvoRascunho.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(invalidados) != 0 {
+		t.Fatalf("rascunho invalidou %v, queria vazio", invalidados)
+	}
+
+	// 3. Projeto com página publicada: só mudança relevante ou Delete bem-sucedido notifica.
+	donoPub := a.usuario(t)
+	scPub := targets.EscopoDe(t, a.pool, donoPub)
+	if _, err := a.admin.Exec(ctx, `INSERT INTO status_pages (id, user_id, slug, title, published, created_at, project_id)
+		VALUES ($1, $2, $3, $4, true, $5, $6)`,
+		uuid.Must(uuid.NewV7()), donoPub, "empresa-pub", "Empresa", a.clk.Now(), scPub.ProjectID); err != nil {
+		t.Fatal(err)
+	}
+	alvoPub, err := svc.Create(ctx, scPub, entrada())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	outroNome := "API Renomeada"
+	if _, err := svc.Update(ctx, scPub, alvoPub.ID, targets.Patch{Name: &outroNome}); err != nil {
+		t.Fatal(err)
+	}
+	if len(invalidados) != 0 {
+		t.Errorf("mudar só o nome invalidou %v, queria vazio", invalidados)
+	}
+
+	if _, err := svc.Update(ctx, scPub, alvoPub.ID, targets.Patch{Enabled: &falso}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Update(ctx, scPub, alvoPub.ID, targets.Patch{IntervalSec: &cadencia}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Operações que falham não disparam invalidação.
+	inexistente := uuid.Must(uuid.NewV7())
+	if _, err := svc.Update(ctx, scPub, inexistente, targets.Patch{Enabled: &falso}); !errors.Is(err, targets.ErrNotFound) {
+		t.Fatalf("Update inexistente = %v, queria ErrNotFound", err)
+	}
+	if err := svc.Delete(ctx, scPub, inexistente); !errors.Is(err, targets.ErrNotFound) {
+		t.Fatalf("Delete inexistente = %v, queria ErrNotFound", err)
+	}
+
+	if err := svc.Delete(ctx, scPub, alvoPub.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	quer := []string{"empresa-pub", "empresa-pub", "empresa-pub"}
+	if !slices.Equal(invalidados, quer) {
+		t.Errorf("invalidados = %v, queria %v", invalidados, quer)
 	}
 }

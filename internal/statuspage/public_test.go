@@ -582,3 +582,38 @@ func TestPublicCutEdgeSplitsRollupsAndRawAtTheExactInstant(t *testing.T) {
 		t.Errorf("uptime de hoje = %s, queria 61/62", texto(u))
 	}
 }
+
+// InvalidateSlugs limpa imediatamente o cache quente dos slugs informados e
+// ignora strings vazias, permitindo que alterações em alvos apareçam na hora.
+func TestInvalidateSlugsClearsHotCache(t *testing.T) {
+	a := novoAmbiente(t)
+	ctx := context.Background()
+	dono := a.usuario(t)
+	p := a.publicar(t, dono, "empresa", true)
+
+	v, err := a.svc.Public(ctx, "empresa")
+	if err != nil || v.Title != "Status" {
+		t.Fatalf("aquecimento = %+v, %v; queria título Status", v, err)
+	}
+
+	// Simula mudança externa (outro serviço/processo) antes de o cache vencer.
+	err = testdb.NoProjetoPadrao(t, a.pool, dono, func(q *db.Queries, projeto uuid.UUID) error {
+		_, err := q.UpdateStatusPage(ctx, db.UpdateStatusPageParams{
+			ProjectID: projeto, ID: p.ID, Slug: "empresa", Title: "Status Atualizado", Published: true,
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a.clk.Advance(10 * time.Second)
+	if v, err := a.svc.Public(ctx, "empresa"); err != nil || v.Title != "Status" {
+		t.Fatalf("antes de invalidar veio %q (%v), queria versão em cache", v.Title, err)
+	}
+
+	a.svc.InvalidateSlugs("", "empresa", "")
+	if v, err := a.svc.Public(ctx, "empresa"); err != nil || v.Title != "Status Atualizado" {
+		t.Errorf("depois de InvalidateSlugs veio %q (%v), queria Status Atualizado", v.Title, err)
+	}
+}

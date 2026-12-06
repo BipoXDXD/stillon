@@ -83,6 +83,18 @@ type View struct {
 	GeneratedAt time.Time
 }
 
+// InvalidateSlugs remove os slugs informados do cache em memória deste processo
+// e avança suas gerações para impedir que uma projeção em voo regrave o estado
+// anterior. Slugs vazios são ignorados.
+func (s *Service) InvalidateSlugs(slugs ...string) {
+	for _, slug := range slugs {
+		if slug == "" {
+			continue
+		}
+		s.cache.forget(slug)
+	}
+}
+
 // Public devolve a projeção da página publicada do slug, ou ErrNotFound. A
 // página inexistente e o rascunho são o mesmo ErrNotFound: o público não
 // distingue os dois. Os dados ficam em cache por cacheTTL.
