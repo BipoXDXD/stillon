@@ -5,6 +5,7 @@ import { Marca } from '@/components/Marca'
 import { BotaoQueSome, TITULO_DA_TELA, useReservaDeFoco } from '@/components/ui/botao'
 import { estiloDeCartao } from '@/components/ui/cartao'
 import { Esqueleto } from '@/components/ui/esqueleto'
+import { PaginaInicial } from '@/features/inicio/PaginaInicial'
 import { cn } from '@/lib/utils'
 import { useSessao } from './contexto'
 
@@ -69,6 +70,7 @@ export function ExigirSessao() {
     )
   }
   if (estado === 'anonimo') {
+    if (local.pathname === '/' && !motivo) return <PaginaInicial />
     const next = local.pathname + local.search
     const q = next === '/' ? '' : `?next=${encodeURIComponent(next)}`
     return <Navigate to={`/login${q}`} replace state={{ motivo }} />

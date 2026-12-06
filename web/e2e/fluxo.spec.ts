@@ -122,7 +122,7 @@ test('login, cadastro de alvo, status, F5, detalhe, apagar, encerrar a sessão e
     sobra = { rota: 'targets', nomes: [nomeDoAlvo] }
 
     // 1. Sem sessão: o splash e depois o login; nunca o painel piscando.
-    await page.goto('/')
+    await page.goto('/login')
     await expect(page.getByRole('heading', { name: 'Entrar no StillOn' })).toBeVisible()
     await controlePositivo(page, 'o login')
 
@@ -290,7 +290,7 @@ test('heartbeat: cadastro, URL, sinais reais, incidente, pausa, retomada, rotaç
       expect((await request.post(destino)).status(), `POST em ${new URL(destino).pathname.replace(/[\w-]{43}/, '…')}`).toBe(status)
 
     // 1. Entrar.
-    await page.goto('/')
+    await page.goto('/login')
     await page.getByLabel('E-mail').fill(credenciais.email)
     await page.getByLabel('Senha').fill(credenciais.senha)
     await page.getByRole('button', { name: 'Entrar' }).click()
@@ -438,7 +438,7 @@ test('heartbeat: editar, reconhecer o incidente e o sucesso que o fecha', async 
       expect((await request.post(destino)).status(), `POST em ${new URL(destino).pathname.replace(/[\w-]{43}/, '…')}`).toBe(200)
 
     // 1. Entrar e cadastrar, com a URL lida do diálogo.
-    await page.goto('/')
+    await page.goto('/login')
     await page.getByLabel('E-mail').fill(credenciais.email)
     await page.getByLabel('Senha').fill(credenciais.senha)
     await page.getByRole('button', { name: 'Entrar' }).click()
