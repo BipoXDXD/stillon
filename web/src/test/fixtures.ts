@@ -1,6 +1,7 @@
 import type { z } from 'zod'
 import type {
   Alvo,
+  AtualizacaoDeStatus,
   Canal,
   Convite,
   DiscordStatus,
@@ -9,6 +10,7 @@ import type {
   Incidente,
   IncidenteDeHeartbeat,
   ItemDoResumo,
+  Manutencao,
   Me,
   Membro,
   PaginaDeStatus,
@@ -222,6 +224,33 @@ export function resumoDeSLA(p: Partial<z.input<typeof ResumoDeSLA>> = {}): z.inp
     uptime_30d: 0.9998,
     p50_24h_ms: 112,
     p95_24h_ms: 245,
+    ...p,
+  }
+}
+
+export function atualizacaoDeStatus(p: Partial<z.input<typeof AtualizacaoDeStatus>> = {}): z.input<typeof AtualizacaoDeStatus> {
+  return {
+    id: 'upd-1',
+    incident_id: 'inc-1',
+    maintenance_id: null,
+    status: 'investigating',
+    body: 'Analisando a instabilidade.',
+    created_at: '2026-09-24T11:10:00Z',
+    ...p,
+  }
+}
+
+export function manutencao(p: Partial<z.input<typeof Manutencao>> = {}): z.input<typeof Manutencao> {
+  return {
+    id: 'mw-1',
+    title: 'Atualização do banco',
+    message: 'Breve indisponibilidade durante a janela.',
+    starts_at: '2026-09-24T13:00:00Z',
+    ends_at: '2026-09-24T14:00:00Z',
+    scope: 'all',
+    target_ids: [],
+    updates: [],
+    created_at: '2026-09-24T10:00:00Z',
     ...p,
   }
 }

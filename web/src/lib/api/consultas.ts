@@ -43,6 +43,7 @@ export const chaves = {
       incidentesDoHeartbeat: (hb: string) => [...p, 'heartbeats', hb, 'incidents'] as const,
       canais: [...p, 'channels'] as const,
       paginas: [...p, 'status-pages'] as const,
+      manutencoes: [...p, 'maintenances'] as const,
       membros: [...p, 'members'] as const,
       convites: [...p, 'invitations'] as const,
     }
@@ -338,6 +339,11 @@ export function useCanais() {
 export function usePaginas() {
   const { api, chave } = useDoProjeto()
   return useQuery({ queryKey: chave.paginas, queryFn: ({ signal }) => api.paginas(signal) })
+}
+
+export function useManutencoes() {
+  const { api, chave } = useDoProjeto()
+  return useQuery({ queryKey: chave.manutencoes, queryFn: ({ signal }) => api.manutencoes(signal) })
 }
 
 export function useSessoes() {

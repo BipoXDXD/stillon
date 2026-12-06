@@ -26,6 +26,7 @@ var tabelasDoProjeto = []string{
 	"heartbeats", "heartbeat_events", "heartbeat_tags",
 	"notif_channels", "notifications", "channel_health",
 	"status_pages", "status_page_items",
+	"maintenance_windows", "maintenance_window_targets", "status_updates",
 	"project_invitations",
 }
 
@@ -69,9 +70,9 @@ func emEscopoDeProjeto(t *testing.T, pool *pgxpool.Pool, usuario, projeto uuid.U
 
 // recursosDeProjeto são as linhas que semearProjeto grava num projeto.
 type recursosDeProjeto struct {
-	alvo, heartbeat, canal uuid.UUID
-	incAlvo, incHeartbeat  uuid.UUID
-	pingHash               []byte
+	alvo, heartbeat, canal, manutencao uuid.UUID
+	incAlvo, incHeartbeat              uuid.UUID
+	pingHash                           []byte
 }
 
 // semearProjeto grava, por fora da RLS, uma linha por tabela do projeto, todas
@@ -81,7 +82,7 @@ func semearProjeto(t *testing.T, dono, projeto uuid.UUID, nome, slug string) rec
 	t.Helper()
 	ctx := context.Background()
 	admin := testdb.Admin(t)
-	r := recursosDeProjeto{alvo: novoID(), heartbeat: novoID(), canal: novoID(),
+	r := recursosDeProjeto{alvo: novoID(), heartbeat: novoID(), canal: novoID(), manutencao: novoID(),
 		incAlvo: novoID(), incHeartbeat: novoID(), pingHash: hashDe("ping-" + nome)}
 	passos := []struct {
 		sql  string
@@ -118,6 +119,14 @@ func semearProjeto(t *testing.T, dono, projeto uuid.UUID, nome, slug string) rec
 		{`INSERT INTO project_invitations (id, project_id, email, role, token_hash, created_at, expires_at)
 		  VALUES ($1, $2, $3, 'viewer', $4, $5, $5::timestamptz + interval '7 days')`,
 			[]any{novoID(), projeto, "convite-" + nome + "@exemplo.com", hashDe("convite-" + nome), agora}},
+		{`INSERT INTO maintenance_windows (id, project_id, title, message, starts_at, ends_at, scope, created_by, created_at)
+		  VALUES ($1, $2, $3, 'Janela', $4, $4::timestamptz + interval '1 hour', 'targets', $5, $4)`,
+			[]any{r.manutencao, projeto, "Manutenção " + nome, agora, dono}},
+		{`INSERT INTO maintenance_window_targets (maintenance_id, target_id) VALUES ($1, $2)`,
+			[]any{r.manutencao, r.alvo}},
+		{`INSERT INTO status_updates (id, project_id, incident_id, status, body, created_by, created_at)
+		  VALUES ($1, $2, $3, 'investigating', 'Atualização', $4, $5)`,
+			[]any{novoID(), projeto, r.incAlvo, dono, agora}},
 	}
 	if slug != "" {
 		pagina := novoID()

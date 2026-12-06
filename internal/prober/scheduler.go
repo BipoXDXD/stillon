@@ -659,6 +659,27 @@ func (s *Scheduler) avaliar(ctx context.Context, q *db.Queries, a db.ClaimDueTar
 		Open:                 temAberto,
 	}, em, a.IntervalSec)
 	emOrdem = anterior.Aceita(em)
+	if emOrdem && res.Status == StatusDown {
+		emManutencao, err := q.HasActiveMaintenanceForTarget(ctx, db.HasActiveMaintenanceForTargetParams{
+			TargetID: a.ID,
+			At:       em,
+		})
+		if err != nil {
+			return incident.ActionNone, false, fmt.Errorf("verificar manutenção ativa do alvo: %w", err)
+		}
+		if emManutencao {
+			if err := q.SaveTargetHealth(ctx, db.SaveTargetHealthParams{
+				TargetID:             a.ID,
+				ConsecutiveFailures:  0,
+				ConsecutiveSuccesses: 0,
+				StreakSince:          nil,
+				LastCheckedAt:        em,
+			}); err != nil {
+				return incident.ActionNone, false, fmt.Errorf("gravar histerese do alvo: %w", err)
+			}
+			return incident.ActionNone, emOrdem, nil
+		}
+	}
 	estado, acao := s.detector.Evaluate(anterior, paraDetector(em, res))
 
 	// Depois de qualquer Evaluate os dois instantes estão preenchidos: um

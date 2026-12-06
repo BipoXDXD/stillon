@@ -3,6 +3,7 @@ package history_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -51,7 +52,7 @@ func TestAckPreservesDatabaseErrorAndRecoversComplementar(t *testing.T) {
 		t.Fatalf("Ack confundiu falha do banco com incidente inexistente: %v", err)
 	}
 	assertRelationErrorComplementar(t, err, "reconhecer incidente: ")
-	if got != (history.Incident{}) {
+	if !reflect.DeepEqual(got, history.Incident{}) {
 		t.Fatalf("Ack devolveu incidente reconhecido apesar da falha do banco: %+v", got)
 	}
 

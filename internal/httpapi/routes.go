@@ -17,6 +17,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/heartbeat"
 	"github.com/BipoXDXD/stillon/internal/httpapi/middleware"
 	"github.com/BipoXDXD/stillon/internal/incident/history"
+	"github.com/BipoXDXD/stillon/internal/maintenance"
 	"github.com/BipoXDXD/stillon/internal/notify"
 	"github.com/BipoXDXD/stillon/internal/statuspage"
 	"github.com/BipoXDXD/stillon/internal/targets"
@@ -80,7 +81,9 @@ type Deps struct {
 	Proofs    *auth.FamilyProofs
 	Targets   *targets.Service
 	Incidents *history.Service
-	Channels  *notify.ChannelService
+	// Maintenances gerencia janelas de manutenção e atualizações manuais de status.
+	Maintenances *maintenance.Service
+	Channels     *notify.ChannelService
 	// StatusPages serve o cadastro do dono e a página pública /p/{slug}.
 	StatusPages *statuspage.Service
 	// Pings recebe os sinais das tarefas em /ping/{token}.
@@ -205,6 +208,11 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	h := NewAuthHandlers(d.Store, d.Sessions, d.TOTP, d.Clock, cfg.JWTSecret, secureCookie, proxiesDe(cfg), provas, dispositivos)
 	th := NewTargetHandlers(d.Targets, d.Clock)
 	ih := NewIncidentHandlers(d.Incidents)
+	maintSvc := d.Maintenances
+	if maintSvc == nil {
+		maintSvc = maintenance.NewService(nil, d.Clock)
+	}
+	mwh := NewMaintenanceHandlers(maintSvc)
 	hb := NewHeartbeatHandlers(d.Heartbeats, cfg.PublicBaseURL)
 	ch := NewChannelHandlers(d.Channels)
 	sp := NewStatusPageHandlers(d.StatusPages, cfg.PublicBaseURL)
@@ -434,6 +442,12 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 
 	mux.Handle("GET /api/v1/projects/{projectID}/incidents", noProjeto(ih.List))
 	mux.Handle("POST /api/v1/projects/{projectID}/incidents/{id}/ack", noProjeto(ih.Ack))
+	mux.Handle("POST /api/v1/projects/{projectID}/incidents/{id}/updates", noProjeto(criacao(mwh.AddIncidentUpdate)))
+
+	mux.Handle("GET /api/v1/projects/{projectID}/maintenances", noProjeto(mwh.List))
+	mux.Handle("POST /api/v1/projects/{projectID}/maintenances", noProjeto(criacao(mwh.Create)))
+	mux.Handle("DELETE /api/v1/projects/{projectID}/maintenances/{id}", noProjeto(mwh.Delete))
+	mux.Handle("POST /api/v1/projects/{projectID}/maintenances/{id}/updates", noProjeto(criacao(mwh.AddMaintenanceUpdate)))
 
 	mux.Handle("GET /api/v1/projects/{projectID}/heartbeats", noProjeto(hb.List))
 	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats", noProjeto(criacao(hb.Create)))

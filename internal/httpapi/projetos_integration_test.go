@@ -143,12 +143,12 @@ func TestListProjectsReturnsOwnProjectsWithRole(t *testing.T) {
 type recursosDoDono struct {
 	projeto, titular                                  string
 	alvo, incidente, hb, incidenteDoHB, canal, pagina string
-	convite                                           string
+	convite, manutencao                               string
 }
 
 // dados são o que a resposta a outro usuário não pode trazer.
 func (r recursosDoDono) dados() []string {
-	return []string{r.alvo, r.incidente, r.hb, r.incidenteDoHB, r.canal, r.pagina,
+	return []string{r.alvo, r.incidente, r.hb, r.incidenteDoHB, r.canal, r.pagina, r.manutencao,
 		"webhook …6789", "pagina-do-dono", "Titulo-do-dono", "Vitrine-do-dono"}
 }
 
@@ -163,7 +163,7 @@ func (r recursosDoDono) caminho(t *testing.T, rota, projeto string) string {
 	recurso, _, _ := strings.Cut(resto, "/")
 	ids := map[string]string{
 		"targets": r.alvo, "incidents": r.incidente, "heartbeats": r.hb,
-		"channels": r.canal, "status-pages": r.pagina,
+		"channels": r.canal, "status-pages": r.pagina, "maintenances": r.manutencao,
 	}
 	trocas := map[string]string{
 		"{projectID}": projeto, "{id}": ids[recurso], "{incident_id}": r.incidenteDoHB, "{userID}": r.titular,
@@ -192,6 +192,10 @@ var corpoDaGemea = map[string]any{
 	"PATCH /api/v1/projects/{projectID}/targets/{id}":                               map[string]any{"name": "alterado"},
 	"DELETE /api/v1/projects/{projectID}/targets/{id}":                              nil,
 	"POST /api/v1/projects/{projectID}/incidents/{id}/ack":                          nil,
+	"POST /api/v1/projects/{projectID}/incidents/{id}/updates":                      map[string]any{"status": "investigating", "body": "Verificando."},
+	"POST /api/v1/projects/{projectID}/maintenances":                                map[string]any{"title": "Deploy programado", "message": "Breve pausa.", "starts_at": "2026-09-24T13:00:00Z", "ends_at": "2026-09-24T14:00:00Z", "scope": "all"},
+	"DELETE /api/v1/projects/{projectID}/maintenances/{id}":                         nil,
+	"POST /api/v1/projects/{projectID}/maintenances/{id}/updates":                   map[string]any{"status": "in_progress", "body": "Em andamento."},
 	"POST /api/v1/projects/{projectID}/heartbeats":                                  corpoDePeriodo,
 	"PATCH /api/v1/projects/{projectID}/heartbeats/{id}":                            map[string]any{"name": "alterado"},
 	"DELETE /api/v1/projects/{projectID}/heartbeats/{id}":                           nil,
@@ -269,6 +273,17 @@ func prepararDono(t *testing.T, a *api, dono string) recursosDoDono {
 		`SELECT id::text FROM project_invitations WHERE project_id = $1`, r.projeto).Scan(&r.convite); err != nil {
 		t.Fatal(err)
 	}
+	stMW, corpoMW := lerCru(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/maintenances"), dono, map[string]any{
+		"title":      "Manutenção-do-dono",
+		"message":    "Janela programada.",
+		"starts_at":  a.clk.Now().Add(time.Hour),
+		"ends_at":    a.clk.Now().Add(2 * time.Hour),
+		"scope":      "all",
+	})
+	if stMW != http.StatusCreated {
+		t.Fatalf("criar a manutenção do dono deu %d: %s", stMW, corpoMW)
+	}
+	r.manutencao, _ = decodificar(t, corpoMW)["id"].(string)
 	return r
 }
 

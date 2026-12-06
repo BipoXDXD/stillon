@@ -228,8 +228,8 @@ test('status page pelo painel: publicar com um alvo, abrir a página pública e 
     await aba(page, 'Status').click()
     await expect(page.getByRole('heading', { level: 1, name: 'Status page' })).toBeVisible()
     // Sem status page, o slug é o sugerido pelo título ao sair do campo.
-    await page.getByLabel('Título').fill(titulo)
-    await page.getByLabel('Título').blur()
+    await page.getByLabel('Título', { exact: true }).fill(titulo)
+    await page.getByLabel('Título', { exact: true }).blur()
     if (!original) await expect(page.getByLabel('Endereço (slug)')).toHaveValue(`status-e2e-${marca}`)
     const slug = await page.getByLabel('Endereço (slug)').inputValue()
     await page.getByLabel(/^Publicada/).check()

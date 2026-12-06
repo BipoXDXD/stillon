@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { incidente } from '@/test/fixtures'
+import { atualizacaoDeStatus, incidente } from '@/test/fixtures'
 import { renderizarPainel } from '@/test/renderizar'
 import { servidor } from '@/test/setup'
 
@@ -442,7 +442,7 @@ describe('incidentes', () => {
 
       expect(cartao(abertos, 'Site')).not.toHaveClass('border-l-4')
       expect(within(cartao(abertos, 'Site')).getByText(/· lembretes parados$/)).toBeInTheDocument()
-      expect(within(cartao(abertos, 'Site')).queryByRole('button')).not.toBeInTheDocument()
+      expect(within(cartao(abertos, 'Site')).queryByRole('button', { name: /Reconhecer/ })).not.toBeInTheDocument()
 
       expect(cartao(resolvidos, 'Banco')).not.toHaveClass('border-l-4')
       expect(within(resolvidos).getByRole('link', { name: 'Banco' })).toHaveClass('text-apagado')
@@ -470,6 +470,38 @@ describe('incidentes', () => {
       r.falsa.estado.incidentes = [incidente({ cause: '' })]
       await r.cliente.refetchQueries()
       expect(await screen.findByText(/^Causa não registrada · início /)).toBeInTheDocument()
+    })
+
+    it('publica atualização manual de status no incidente e exibe na timeline', async () => {
+      const r = await renderizarPainel('/incidents')
+      r.falsa.estado.incidentes = [
+        incidente({
+          updates: [atualizacaoDeStatus({ status: 'investigating', body: 'Equipe acionada.' })],
+        }),
+      ]
+      await r.cliente.refetchQueries()
+      expect(await screen.findByText(/Equipe acionada\./)).toBeInTheDocument()
+
+      await r.usuario.click(screen.getByRole('button', { name: 'Atualizar status do incidente de API' }))
+      await r.usuario.selectOptions(screen.getByLabelText('Situação'), 'identified')
+      await r.usuario.type(screen.getByLabelText('Mensagem da atualização'), 'Causa raiz identificada no gateway.')
+      await r.usuario.click(screen.getByRole('button', { name: 'Publicar' }))
+
+      await waitFor(() => expect(r.falsa.chamadas('POST /projects/:projectId/incidents/:id/updates')).toBe(1))
+      expect(r.falsa.corpos('POST /projects/:projectId/incidents/:id/updates')[0]).toEqual({
+        status: 'identified',
+        body: 'Causa raiz identificada no gateway.',
+      })
+      expect(await screen.findByText(/Causa raiz identificada no gateway\./)).toBeInTheDocument()
+    })
+
+    it('viewer não vê o compositor de atualização de incidente', async () => {
+      const r = await renderizarPainel('/incidents')
+      r.falsa.definirPapel('proj-padrao', 'viewer')
+      r.falsa.estado.incidentes = [incidente()]
+      await r.cliente.refetchQueries()
+      await screen.findByText('API')
+      expect(screen.queryByRole('button', { name: /Atualizar status/ })).not.toBeInTheDocument()
     })
   })
 })

@@ -38,6 +38,8 @@ func recursosPersistidos(t *testing.T, a *api) string {
 		(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM status_page_items t),
 		(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM heartbeats t),
 		(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM heartbeat_events t),
+		(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM maintenance_windows t),
+		(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM status_updates t),
 		(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM project_invitations t)
 	)::text`).Scan(&estado)
 	if err != nil {
@@ -90,6 +92,20 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 	if status, _, corpo := pingar(t, a, "/ping/"+ping, nil); status != http.StatusOK {
 		t.Fatalf("preparar evento: %d %s", status, corpo)
 	}
+	var mw struct {
+		ID string `json:"id"`
+	}
+	resp = chamar(t, a, http.MethodPost, noProjeto+"/maintenances", token, map[string]any{
+		"title":     "Janela viva",
+		"message":   "Em andamento.",
+		"starts_at": a.clk.Now().Add(time.Hour),
+		"ends_at":   a.clk.Now().Add(2 * time.Hour),
+		"scope":     "all",
+	})
+	lerCorpo(t, resp, &mw)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("preparar manutenção: %d", resp.StatusCode)
+	}
 	antes := recursosPersistidos(t, a)
 	a.email.mu.Lock()
 	enviosAntes := len(a.email.links)
@@ -140,6 +156,11 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 		{"GET /api/v1/projects/{projectID}/targets/{id}/checks", noProjeto + "/targets/" + alvo + "/checks", nil},
 		{"GET /api/v1/projects/{projectID}/incidents", noProjeto + "/incidents", nil},
 		{"POST /api/v1/projects/{projectID}/incidents/{id}/ack", noProjeto + "/incidents/" + incidentes[0] + "/ack", nil},
+		{"POST /api/v1/projects/{projectID}/incidents/{id}/updates", noProjeto + "/incidents/" + incidentes[0] + "/updates", map[string]string{"status": "investigating", "body": "Sem sessão"}},
+		{"GET /api/v1/projects/{projectID}/maintenances", noProjeto + "/maintenances", nil},
+		{"POST /api/v1/projects/{projectID}/maintenances", noProjeto + "/maintenances", map[string]any{"title": "Sem sessão", "starts_at": "2026-09-24T13:00:00Z", "ends_at": "2026-09-24T14:00:00Z", "scope": "all"}},
+		{"DELETE /api/v1/projects/{projectID}/maintenances/{id}", noProjeto + "/maintenances/" + mw.ID, nil},
+		{"POST /api/v1/projects/{projectID}/maintenances/{id}/updates", noProjeto + "/maintenances/" + mw.ID + "/updates", map[string]string{"status": "in_progress", "body": "Sem sessão"}},
 		{"GET /api/v1/projects/{projectID}/channels", noProjeto + "/channels", nil},
 		{"POST /api/v1/projects/{projectID}/channels", noProjeto + "/channels", map[string]string{"kind": "email", "email": "outro@exemplo.com"}},
 		{"PATCH /api/v1/projects/{projectID}/channels/{id}", noProjeto + "/channels/" + canal.ID, map[string]bool{"enabled": false}},

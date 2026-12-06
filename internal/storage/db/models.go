@@ -163,6 +163,23 @@ type IpRateLimit struct {
 	UpdatedAt   time.Time
 }
 
+type MaintenanceWindow struct {
+	ID        uuid.UUID
+	ProjectID uuid.UUID
+	Title     string
+	Message   string
+	StartsAt  time.Time
+	EndsAt    time.Time
+	Scope     string
+	CreatedBy *uuid.UUID
+	CreatedAt time.Time
+}
+
+type MaintenanceWindowTarget struct {
+	MaintenanceID uuid.UUID
+	TargetID      uuid.UUID
+}
+
 type NotifChannel struct {
 	ID uuid.UUID
 	// Quem criou. NULL depois da exclusão da conta. Não concede acesso.
@@ -260,6 +277,17 @@ type StatusPageItem struct {
 	TargetID     uuid.UUID
 	DisplayName  string
 	Position     int32
+}
+
+type StatusUpdate struct {
+	ID            uuid.UUID
+	ProjectID     uuid.UUID
+	IncidentID    *uuid.UUID
+	MaintenanceID *uuid.UUID
+	Status        string
+	Body          string
+	CreatedBy     *uuid.UUID
+	CreatedAt     time.Time
 }
 
 type Target struct {

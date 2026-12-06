@@ -68,19 +68,45 @@ type PublicItem struct {
 	LatencyMS *int32
 }
 
+type PublicStatusUpdate struct {
+	Status    string
+	Body      string
+	CreatedAt time.Time
+}
+
+type PublicMaintenance struct {
+	Title       string
+	Message     string
+	StartsAt    time.Time
+	EndsAt      time.Time
+	InProgress  bool
+	AllServices bool
+	Services    []string
+	Updates     []PublicStatusUpdate
+}
+
+type PublicActiveIncident struct {
+	Name      string
+	StartedAt time.Time
+	Updates   []PublicStatusUpdate
+}
+
 type PublicIncident struct {
 	Name       string
 	StartedAt  time.Time
 	ResolvedAt time.Time
+	Updates    []PublicStatusUpdate
 }
 
 func (i PublicIncident) Duration() time.Duration { return i.ResolvedAt.Sub(i.StartedAt) }
 
 type View struct {
-	Title       string
-	Items       []PublicItem
-	Incidents   []PublicIncident // resolvidos, do mais recente ao mais antigo
-	GeneratedAt time.Time
+	Title           string
+	Items           []PublicItem
+	Maintenances    []PublicMaintenance
+	ActiveIncidents []PublicActiveIncident
+	Incidents       []PublicIncident // resolvidos, do mais recente ao mais antigo
+	GeneratedAt     time.Time
 }
 
 // InvalidateSlugs remove os slugs informados do cache em memória deste processo
@@ -187,6 +213,39 @@ func (s *Service) projetar(ctx context.Context, slug string, agora time.Time) (V
 		if err != nil {
 			return fmt.Errorf("listar incidentes públicos: %w", err)
 		}
+		manutencoes, err := q.ListPublicMaintenances(ctx, db.ListPublicMaintenancesParams{
+			PageID: pagina.ID, Now: agora, Until: agora.Add(7 * 24 * time.Hour),
+		})
+		if err != nil {
+			return fmt.Errorf("listar manutenções públicas: %w", err)
+		}
+		incUpdates, err := q.ListPublicIncidentUpdates(ctx, db.ListPublicIncidentUpdatesParams{
+			PageID: pagina.ID, Since: janela.Desde(),
+		})
+		if err != nil {
+			return fmt.Errorf("listar atualizações de incidentes públicos: %w", err)
+		}
+
+		var mwTargets []db.ListPublicMaintenanceTargetsRow
+		var mwUpdates []db.ListPublicMaintenanceUpdatesRow
+		if len(manutencoes) > 0 {
+			mwIDs := make([]uuid.UUID, 0, len(manutencoes))
+			for _, mw := range manutencoes {
+				mwIDs = append(mwIDs, mw.ID)
+			}
+			mwTargets, err = q.ListPublicMaintenanceTargets(ctx, db.ListPublicMaintenanceTargetsParams{
+				PageID: pagina.ID, MaintenanceIds: mwIDs,
+			})
+			if err != nil {
+				return fmt.Errorf("listar serviços das manutenções públicas: %w", err)
+			}
+			mwUpdates, err = q.ListPublicMaintenanceUpdates(ctx, db.ListPublicMaintenanceUpdatesParams{
+				PageID: pagina.ID, MaintenanceIds: mwIDs,
+			})
+			if err != nil {
+				return fmt.Errorf("listar atualizações das manutenções públicas: %w", err)
+			}
+		}
 
 		porAlvo := map[uuid.UUID][]db.ListPublicDailyUptimeRow{}
 		for _, d := range dias {
@@ -205,9 +264,81 @@ func (s *Service) projetar(ctx context.Context, slug string, agora time.Time) (V
 			}
 			v.Items = append(v.Items, pi)
 		}
+
+		servicosPorMW := map[uuid.UUID][]string{}
+		for _, mt := range mwTargets {
+			servicosPorMW[mt.MaintenanceID] = append(servicosPorMW[mt.MaintenanceID], mt.DisplayName)
+		}
+		updatesPorMW := map[uuid.UUID][]PublicStatusUpdate{}
+		for _, mu := range mwUpdates {
+			if mu.MaintenanceID == nil {
+				continue
+			}
+			updatesPorMW[*mu.MaintenanceID] = append(updatesPorMW[*mu.MaintenanceID], PublicStatusUpdate{
+				Status: mu.Status, Body: mu.Body, CreatedAt: mu.CreatedAt.UTC(),
+			})
+		}
+		v.Maintenances = make([]PublicMaintenance, 0, len(manutencoes))
+		for _, mw := range manutencoes {
+			v.Maintenances = append(v.Maintenances, PublicMaintenance{
+				Title:       mw.Title,
+				Message:     mw.Message,
+				StartsAt:    mw.StartsAt.UTC(),
+				EndsAt:      mw.EndsAt.UTC(),
+				InProgress:  !agora.Before(mw.StartsAt) && agora.Before(mw.EndsAt),
+				AllServices: mw.Scope == "all",
+				Services:    servicosPorMW[mw.ID],
+				Updates:     updatesPorMW[mw.ID],
+			})
+		}
+
+		type chaveResolvido struct {
+			nome       string
+			inicio     int64
+			resolvido  int64
+		}
+		updatesResolvidos := map[chaveResolvido][]PublicStatusUpdate{}
+		ativosOrdem := make([]uuid.UUID, 0)
+		ativosMap := map[uuid.UUID]*PublicActiveIncident{}
+		for _, u := range incUpdates {
+			psu := PublicStatusUpdate{Status: u.Status, Body: u.Body, CreatedAt: u.CreatedAt.UTC()}
+			if u.ResolvedAt == nil {
+				if u.IncidentID == nil {
+					continue
+				}
+				at, ok := ativosMap[*u.IncidentID]
+				if !ok {
+					at = &PublicActiveIncident{Name: u.DisplayName, StartedAt: u.StartedAt.UTC()}
+					ativosMap[*u.IncidentID] = at
+					ativosOrdem = append(ativosOrdem, *u.IncidentID)
+				}
+				at.Updates = append(at.Updates, psu)
+			} else {
+				k := chaveResolvido{
+					nome:      u.DisplayName,
+					inicio:    u.StartedAt.UTC().UnixNano(),
+					resolvido: u.ResolvedAt.UTC().UnixNano(),
+				}
+				updatesResolvidos[k] = append(updatesResolvidos[k], psu)
+			}
+		}
+		for _, id := range ativosOrdem {
+			v.ActiveIncidents = append(v.ActiveIncidents, *ativosMap[id])
+		}
+
 		v.Incidents = make([]PublicIncident, 0, len(incidentes))
 		for _, x := range incidentes {
-			v.Incidents = append(v.Incidents, PublicIncident{Name: x.DisplayName, StartedAt: x.StartedAt.UTC(), ResolvedAt: x.ResolvedAt.UTC()})
+			k := chaveResolvido{
+				nome:      x.DisplayName,
+				inicio:    x.StartedAt.UTC().UnixNano(),
+				resolvido: x.ResolvedAt.UTC().UnixNano(),
+			}
+			v.Incidents = append(v.Incidents, PublicIncident{
+				Name:       x.DisplayName,
+				StartedAt:  x.StartedAt.UTC(),
+				ResolvedAt: x.ResolvedAt.UTC(),
+				Updates:    updatesResolvidos[k],
+			})
 		}
 		return nil
 	})

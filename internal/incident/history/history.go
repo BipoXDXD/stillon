@@ -25,6 +25,14 @@ import (
 
 var ErrNotFound = errors.New("incidente não encontrado")
 
+type StatusUpdate struct {
+	ID         uuid.UUID
+	IncidentID uuid.UUID
+	Status     string
+	Body       string
+	CreatedAt  time.Time
+}
+
 type Incident struct {
 	ID         uuid.UUID
 	TargetID   uuid.UUID
@@ -33,6 +41,7 @@ type Incident struct {
 	ResolvedAt *time.Time // nil enquanto aberto
 	Cause      string
 	AckAt      *time.Time
+	Updates    []StatusUpdate
 }
 
 // Filter: Open nil lista tudo; true só abertos; false só resolvidos. Before
@@ -77,8 +86,15 @@ func (s *Service) List(ctx context.Context, scope tenancy.ProjectScope, f Filter
 			return fmt.Errorf("listar incidentes: %w", err)
 		}
 		out = make([]Incident, 0, len(rows))
+		ids := make([]uuid.UUID, 0, len(rows))
 		for _, r := range rows {
 			out = append(out, toIncident(r))
+			ids = append(ids, r.ID)
+		}
+		if len(ids) > 0 {
+			if err := carregarUpdates(ctx, q, atual.ProjectID, ids, out); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -101,10 +117,45 @@ func (s *Service) Ack(ctx context.Context, scope tenancy.ProjectScope, id uuid.U
 		if err != nil {
 			return fmt.Errorf("reconhecer incidente: %w", err)
 		}
-		out = toIncident(db.ListIncidentsRow(r))
+		lista := []Incident{toIncident(db.ListIncidentsRow(r))}
+		if err := carregarUpdates(ctx, q, atual.ProjectID, []uuid.UUID{id}, lista); err != nil {
+			return err
+		}
+		out = lista[0]
 		return nil
 	})
 	return out, err
+}
+
+func carregarUpdates(ctx context.Context, q *db.Queries, projectID uuid.UUID, ids []uuid.UUID, out []Incident) error {
+	rows, err := q.ListStatusUpdatesByIncidents(ctx, db.ListStatusUpdatesByIncidentsParams{
+		ProjectID:   projectID,
+		IncidentIds: ids,
+	})
+	if err != nil {
+		return fmt.Errorf("listar atualizações de incidentes: %w", err)
+	}
+	porIncidente := make(map[uuid.UUID][]StatusUpdate, len(ids))
+	for _, r := range rows {
+		if r.IncidentID == nil {
+			continue
+		}
+		porIncidente[*r.IncidentID] = append(porIncidente[*r.IncidentID], StatusUpdate{
+			ID:         r.ID,
+			IncidentID: *r.IncidentID,
+			Status:     r.Status,
+			Body:       r.Body,
+			CreatedAt:  r.CreatedAt,
+		})
+	}
+	for i := range out {
+		if ups := porIncidente[out[i].ID]; ups != nil {
+			out[i].Updates = ups
+		} else {
+			out[i].Updates = []StatusUpdate{}
+		}
+	}
+	return nil
 }
 
 // toIncident converte uma linha do histórico. O sqlc gera um tipo por
@@ -114,6 +165,6 @@ func (s *Service) Ack(ctx context.Context, scope tenancy.ProjectScope, id uuid.U
 func toIncident(r db.ListIncidentsRow) Incident {
 	return Incident{
 		ID: r.ID, TargetID: r.TargetID, TargetName: r.TargetName, StartedAt: r.StartedAt,
-		ResolvedAt: r.ResolvedAt, Cause: r.Cause, AckAt: r.AckAt,
+		ResolvedAt: r.ResolvedAt, Cause: r.Cause, AckAt: r.AckAt, Updates: []StatusUpdate{},
 	}
 }
