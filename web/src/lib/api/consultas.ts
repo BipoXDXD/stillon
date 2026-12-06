@@ -30,6 +30,7 @@ export const chaves = {
       todosOsAlvos: [...p, 'targets'] as const,
       todosOsIncidentes: [...p, 'incidents'] as const,
       resumo: [...p, 'targets', 'summary'] as const,
+      sla: [...p, 'sla-summary'] as const,
       resumoFiltrado: (f: FiltroDoResumo) => [...p, 'targets', 'summary', f.tags, f.estados] as const,
       alvos: [...p, 'targets', 'list'] as const,
       alvo: (alvo: string) => [...p, 'targets', alvo] as const,
@@ -133,6 +134,15 @@ export function useResumo() {
   return useQuery({
     queryKey: chave.resumo,
     queryFn: ({ signal }) => api.resumo(undefined, signal),
+    refetchInterval: INTERVALO_DO_RESUMO_MS,
+  })
+}
+
+export function useResumoDeSLA() {
+  const { api, chave } = useDoProjeto()
+  return useQuery({
+    queryKey: chave.sla,
+    queryFn: ({ signal }) => api.resumoDeSLA(signal),
     refetchInterval: INTERVALO_DO_RESUMO_MS,
   })
 }

@@ -31,6 +31,8 @@ import { buscaDaLista, linhasDaLista } from './lista'
 import type { LinhaDeMonitor } from './linhas'
 import { detalheDaManchete, fraseDoUltimoResolvido, manchete, mancheteSemRede, metaDoPainel, textoDaManchete, type Manchete as DadosDaManchete, type Tarefas } from './manchete'
 import { comOrdem, lerOrdem, type Ordem } from './ordem'
+import { FaixaDeSLA } from './FaixaDeSLA'
+import { OnboardingDoProjeto } from './OnboardingDoProjeto'
 import { TabelaDeMonitores } from './TabelaDeMonitores'
 import { anunciaveis, mapaDeEstados, transicoes } from './transicoes'
 
@@ -112,11 +114,14 @@ function AvisoDasTarefas({ erro, aoTentar }: { erro: unknown; aoTentar: () => vo
 type PropsDosMonitores = { itens: ItemDoResumo[]; tarefas: Tarefas; atualizadoEm: Date }
 
 function Monitores({ itens, tarefas, atualizadoEm }: PropsDosMonitores) {
+  const totalMonitores = itens.length + tarefas.itens.length
   return (
     <div className="space-y-6">
       {/* A manchete fala do conjunto inteiro: um filtro nunca esconde um incêndio. */}
       <Manchete itens={itens} tarefas={tarefas} atualizadoEm={atualizadoEm} />
-      {itens.length + tarefas.itens.length > 0 && <MonitoresFiltrados itens={itens} tarefas={tarefas} atualizadoEm={atualizadoEm} />}
+      {itens.length > 0 && <FaixaDeSLA />}
+      {totalMonitores === 0 && <OnboardingDoProjeto totalMonitores={totalMonitores} />}
+      {totalMonitores > 0 && <MonitoresFiltrados itens={itens} tarefas={tarefas} atualizadoEm={atualizadoEm} />}
     </div>
   )
 }

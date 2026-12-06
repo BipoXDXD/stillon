@@ -13,6 +13,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/incident/history"
 	"github.com/BipoXDXD/stillon/internal/notify"
 	"github.com/BipoXDXD/stillon/internal/statuspage"
+	"github.com/BipoXDXD/stillon/internal/targets"
 )
 
 // Allowlist de saída (Secure APIs 4.6.2): cada DTO abaixo tem exatamente estas
@@ -52,6 +53,10 @@ func TestDTOsDeSaidaTemExatamenteAsChavesDoContrato(t *testing.T) {
 			[]string{"confirmed_at", "display_name", "enabled", "invite_url", "last_result", "retry_at", "state"},
 		},
 		"início do Discord": {discordStartResponse{}, []string{"authorization_url", "expires_at"}},
+		"resumo SLA": {
+			toProjectSLASummaryResponse(targets.ProjectSLASummary{}),
+			[]string{"open_incidents", "p50_24h_ms", "p95_24h_ms", "targets_total", "targets_up", "uptime_24h", "uptime_30d", "uptime_7d"},
+		},
 	}
 	for nome, c := range casos {
 		t.Run(nome, func(t *testing.T) {

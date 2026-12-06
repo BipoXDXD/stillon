@@ -14,6 +14,7 @@ import type {
   PaginaDeStatus,
   PreviaDaExclusao,
   Projeto,
+  ResumoDeSLA,
   Sessao,
 } from '@/lib/api/schemas'
 
@@ -208,5 +209,19 @@ export function discordStatus(p: Partial<z.input<typeof DiscordStatus>> = {}): z
   return {
     enabled: true, state: 'unlinked', display_name: '', last_result: '',
     confirmed_at: null, retry_at: null, invite_url: 'https://discord.gg/stillon', ...p,
+  }
+}
+
+export function resumoDeSLA(p: Partial<z.input<typeof ResumoDeSLA>> = {}): z.input<typeof ResumoDeSLA> {
+  return {
+    targets_total: 4,
+    targets_up: 3,
+    open_incidents: 1,
+    uptime_24h: 0.9993,
+    uptime_7d: 0.9995,
+    uptime_30d: 0.9998,
+    p50_24h_ms: 112,
+    p95_24h_ms: 245,
+    ...p,
   }
 }

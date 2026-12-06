@@ -14,6 +14,7 @@ import type {
   Membro,
   PaginaDeStatus,
   Projeto,
+  ResumoDeSLA,
   Sessao,
 } from '@/lib/api/schemas'
 import { Agendamento, Papel } from '@/lib/api/schemas'
@@ -187,6 +188,7 @@ function novosRecursos() {
   return {
     alvos: [] as Entrada<typeof Alvo>[],
     resumo: [] as Entrada<typeof ItemDoResumo>[],
+    sla: null as Entrada<typeof ResumoDeSLA> | null,
     // A query de cada GET /targets/summary: prova que o filtro foi à API, e
     // que a busca não vai.
     consultasDoResumo: [] as string[],
@@ -649,6 +651,28 @@ export function criarApiFalsa() {
             (estados.length === 0 || estados.includes(it.enabled ? it.state : 'paused')),
         )
         return HttpResponse.json({ items })
+      }),
+      rotaR('get', '/sla-summary', ({ r }) => {
+        if (r.sla) return HttpResponse.json(r.sla)
+        const ativos = r.resumo.filter((it) => it.enabled)
+        const comUptime = ativos.map((it) => it.uptime_24h).filter((u): u is number => u !== null)
+        const uptime24h = comUptime.length ? comUptime.reduce((a, b) => a + b, 0) / comUptime.length : null
+        const latencias = ativos
+          .filter((it) => it.state !== 'down' && it.last_latency_ms !== null)
+          .map((it) => it.last_latency_ms as number)
+          .sort((a, b) => a - b)
+        const percentil = (p: number) =>
+          latencias.length ? (latencias[Math.min(latencias.length - 1, Math.floor((latencias.length - 1) * p))] ?? null) : null
+        return HttpResponse.json({
+          targets_total: ativos.length,
+          targets_up: ativos.filter((it) => it.state === 'up').length,
+          open_incidents: r.incidentes.filter((i) => i.resolved_at === null).length,
+          uptime_24h: uptime24h,
+          uptime_7d: uptime24h,
+          uptime_30d: uptime24h,
+          p50_24h_ms: percentil(0.5),
+          p95_24h_ms: percentil(0.95),
+        })
       }),
       rotaR('get', '/targets', ({ r, request }) => paginar(r.alvos, request)),
       criarRecurso('/targets', estrita(CAMPOS_DO_ALVO, ({ r, corpo }) => {

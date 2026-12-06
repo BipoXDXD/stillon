@@ -453,6 +453,44 @@ var (
 
 const campoDaConsulta = "query"
 
+type projectSLASummaryResponse struct {
+	TargetsTotal  int32    `json:"targets_total"`
+	TargetsUp     int32    `json:"targets_up"`
+	OpenIncidents int32    `json:"open_incidents"`
+	Uptime24h     *float64 `json:"uptime_24h"`
+	Uptime7d      *float64 `json:"uptime_7d"`
+	Uptime30d     *float64 `json:"uptime_30d"`
+	P50_24hMS     *int32   `json:"p50_24h_ms"`
+	P95_24hMS     *int32   `json:"p95_24h_ms"`
+}
+
+func toProjectSLASummaryResponse(s targets.ProjectSLASummary) projectSLASummaryResponse {
+	return projectSLASummaryResponse{
+		TargetsTotal:  s.TargetsTotal,
+		TargetsUp:     s.TargetsUp,
+		OpenIncidents: s.OpenIncidents,
+		Uptime24h:     s.Uptime24h,
+		Uptime7d:      s.Uptime7d,
+		Uptime30d:     s.Uptime30d,
+		P50_24hMS:     s.P50_24hMS,
+		P95_24hMS:     s.P95_24hMS,
+	}
+}
+
+// SLASummary é GET /projects/{projectID}/sla-summary: indicadores agregados de
+// SLA e latência dos alvos ativos do projeto.
+func (h *TargetHandlers) SLASummary(w http.ResponseWriter, r *http.Request) {
+	sc, ok := escopo(w, r)
+	if !ok {
+		return
+	}
+	resumo, err := h.svc.SLASummary(r.Context(), sc)
+	if h.falhou(w, r, "resumir sla do projeto", err) {
+		return
+	}
+	apierr.WriteJSON(w, http.StatusOK, toProjectSLASummaryResponse(resumo))
+}
+
 // Summary é GET /targets/summary: o dashboard numa chamada só (spec §11.3),
 // sem paginação (o teto de alvos do titular é o limite). ?tag= e ?state=
 // filtram (spec do painel denso).
