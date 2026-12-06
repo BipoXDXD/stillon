@@ -48,7 +48,6 @@ const (
 	motivoNome       = "no ar o recurso do Coolify preserva o nome original do contêiner, que o runbook e a operação citam"
 	motivoRotulo     = "só o Coolify tem Traefik: o rótulo o desliga, e quem recebe o tráfego é a borda própria"
 	rotulosNoAr      = `["traefik.enable=false"]`
-	motivoDiscord    = "a vinculação Discord fica desligada no ar até a ativação: o app.json só repassa as variáveis depois de cadastradas no recurso do Coolify (Task 10)"
 )
 
 var diferencasAceitas = map[string][]diferencaAceita{
@@ -67,12 +66,6 @@ var diferencasAceitas = map[string][]diferencaAceita{
 		},
 		{campo: "container_name", provado: campoAusente, noAr: "stillon-app-1", motivo: motivoNome},
 		{campo: "labels", provado: campoAusente, noAr: rotulosNoAr, motivo: motivoRotulo},
-		{campo: "environment.DISCORD_OAUTH_CLIENT_ID", provado: "${DISCORD_OAUTH_CLIENT_ID:-}", noAr: campoAusente, motivo: motivoDiscord},
-		{campo: "environment.DISCORD_OAUTH_CLIENT_SECRET", provado: "${DISCORD_OAUTH_CLIENT_SECRET:-}", noAr: campoAusente, motivo: motivoDiscord},
-		{campo: "environment.DISCORD_BOT_TOKEN", provado: "${DISCORD_BOT_TOKEN:-}", noAr: campoAusente, motivo: motivoDiscord},
-		{campo: "environment.DISCORD_GUILD_ID", provado: "${DISCORD_GUILD_ID:-}", noAr: campoAusente, motivo: motivoDiscord},
-		{campo: "environment.DISCORD_VERIFIED_ROLE_ID", provado: "${DISCORD_VERIFIED_ROLE_ID:-}", noAr: campoAusente, motivo: motivoDiscord},
-		{campo: "environment.DISCORD_INVITE_URL", provado: "${DISCORD_INVITE_URL:-}", noAr: campoAusente, motivo: motivoDiscord},
 	},
 	"caddy": {
 		{campo: "pull_policy", provado: campoAusente, noAr: "never", motivo: motivoPullPolicy},

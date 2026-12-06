@@ -4587,6 +4587,85 @@ não sobe.
 **Troca do secret do Turnstile:** em **Turnstile → widget → Rotate secret key** na Cloudflare,
 copie o novo secret para o Bitwarden e para o Coolify e publique novamente o recurso.
 
+### Vinculação Discord
+
+A vinculação com o Discord fica desligada até o app receber as seis variáveis `DISCORD_*`
+configuradas (`DiscordEnabled`). Um passo por vez; nunca cole `Client Secret`, `Bot Token` ou
+demais segredos no chat nem no repositório (guarde no cofre privado / pasta `"StillOn"` do
+Bitwarden e cole diretamente no Coolify), nunca ative `DISCORD_ALLOW_INSECURE_LOOPBACK` em
+produção e só avance depois do **Confira**.
+
+1. **Bitwarden.** Na pasta `"StillOn"`, crie a entrada **"StillOn / Discord"** com os campos
+   `client id`, `client secret`, `bot token`, `guild id`, `verified role id` e `invite url` ainda
+   vazios.
+   **Por quê:** os segredos saem do portal do Discord direto para o cofre privado, sem transitar
+   pelo chat nem por arquivos locais.
+   **Confira:** a entrada aparece na pasta com os seis campos criados.
+2. **Discord Developer Portal (OAuth2).** Crie ou abra o aplicativo do StillOn, acesse
+   **OAuth2 → Redirects** e cadastre exatamente `https://stillon.tech/api/v1/oauth/discord/callback`.
+   Copie o **Client ID** e o **Client Secret** diretamente para a entrada do passo 1.
+   **Por quê:** o StillOn deriva o `redirect_uri` exclusivamente de `PUBLIC_BASE_URL` e exige
+   correspondência exata no callback OAuth2 com PKCE.
+   **Confira:** a URL de callback está salva sem redirects temporários de loopback pendentes, e os
+   dois valores estão preenchidos no Bitwarden.
+3. **Discord Developer Portal (Bot) e Servidor.** Em **Bot**, gere o token do bot (copie para o
+   Bitwarden) e adicione o bot ao servidor do StillOn com a permissão **Manage Roles**. No Discord,
+   ative o Modo Desenvolvedor, copie o **ID do servidor** (`DISCORD_GUILD_ID`) e o **ID do cargo**
+   de verificado (`DISCORD_VERIFIED_ROLE_ID`), posicione o cargo do bot **acima** do cargo de
+   verificado na hierarquia e gere um link de convite (`DISCORD_INVITE_URL`) salvo no Bitwarden.
+   **Por quê:** o worker de reconciliação só consegue conceder e remover o cargo se o cargo do bot
+   estiver acima dele e tiver **Manage Roles**; os IDs devem ser snowflakes válidos (17 a 20
+   dígitos).
+   **Confira:** o bot está no servidor com o cargo posicionado acima do cargo de verificado e todos
+   os seis campos da entrada **"StillOn / Discord"** estão preenchidos no Bitwarden.
+4. **Coolify.** No recurso do app, em **Environment Variables**, cadastre as seis variáveis
+   colando do Bitwarden: `DISCORD_OAUTH_CLIENT_ID`, `DISCORD_OAUTH_CLIENT_SECRET` (marcada como
+   segredo), `DISCORD_BOT_TOKEN` (marcada como segredo), `DISCORD_GUILD_ID`,
+   `DISCORD_VERIFIED_ROLE_ID` e `DISCORD_INVITE_URL`. Nunca defina `DISCORD_ALLOW_INSECURE_LOOPBACK`
+   em produção e não faça Redeploy antes de atualizar o commit de infraestrutura com o manifesto
+   que as repassa.
+   **Por quê:** o conjunto é tudo-ou-nada (o app recusa configuração parcial ou
+   `DISCORD_ALLOW_INSECURE_LOOPBACK` fora de `http` de loopback) e só chega ao contêiner quando o
+   `deploy/coolify/app.json` referencia as seis variáveis.
+   **Confira:** os seis nomes aparecem na lista do recurso no Coolify, com client secret e bot token
+   mascarados.
+5. **Sub-PR `D.4` (manifesto) e release do código.** Abra e faça o merge do sub-PR `D.4`
+   (adicionando as seis variáveis em `deploy/coolify/app.json`, atualizando testes e docs, sem
+   `[skip ci]`).
+   **Por quê:** o manifesto atualizado precisa passar pela CI na `main` antes do Passo 7; enquanto
+   o recurso apontar para o commit fixado anterior, o release automático troca só a imagem.
+   **Confira:** o `Coolify release` desse SHA termina verde e `GET https://stillon.tech/api/v1/me/discord`
+   (autenticado) ainda responde `"enabled":false`.
+6. **Passo 7 (atualizar o commit de infraestrutura).** Confira na VPS ausência de `pending.json` na
+   fila e nenhuma execução de `Coolify release` em andamento (`gh run list --workflow coolify.yml --limit 5`).
+   Revise `git diff <infra-fixada-atual>..<SHA-do-merge-D4> -- deploy/coolify/`, atualize o commit
+   de infraestrutura no recurso do Coolify para `<SHA-do-merge-D4>` e publique o recurso.
+   **Por quê:** somente após esse Passo 7 o novo `app.json` repassa as seis variáveis `DISCORD_*`
+   ao contêiner.
+   **Confira:** deploy `finished`, `curl -s -o /dev/null -w '%{http_code}' https://stillon.tech/readyz`
+   retorna `200`, e `GET https://stillon.tech/api/v1/me/discord` (autenticado) retorna `"enabled":true`.
+7. **PR de `deploy/coolify/infra-fixada`.** Atualize `deploy/coolify/infra-fixada` para
+   `<SHA-do-merge-D4>`, valide `go test -count=1 ./internal/config/...` e faça o merge (sem
+   `[skip ci]`).
+   **Por quê:** mantém `TestOAppDesteCommitSobeNaInfraestruturaFixada` alinhado ao manifesto em
+   produção.
+   **Confira:** CI verde e merge concluído na `main`.
+8. **Prova real, PKCE descartável e fechamento.** Com uma conta de teste do dono, faça o fluxo
+   real (vincular, entrar pelo convite, confirmar cargo concedido, desvincular e confirmar cargo
+   removido), execute a prova descartável externa de PKCE (usando o client secret apenas via variável
+   de ambiente do terminal preenchida do Bitwarden, removendo o redirect de loopback do Discord logo
+   em seguida) e abra o PR documental final (emendas R1–R9, relatório sem segredos e `CLAUDE.md`).
+   **Por quê:** valida ponta a ponta o OAuth2 com PKCE S256 no Discord real e a concessão/remoção
+   de cargo pelo worker em produção.
+   **Confira:** vínculo e remoção de cargo comprovados, verifier errado recusado pelo Discord na prova
+   PKCE, redirect de loopback removido do portal e documentação final integrada.
+
+**Rollback seguro:** se precisar desligar a vinculação Discord após o Passo 7, volte o commit de
+infraestrutura do recurso no Coolify para o SHA anterior (Passo 7 ao contrário) e publique o
+recurso: o `app.json` anterior deixa de repassar as seis variáveis e a função desliga. **Nunca**
+apague apenas parte das seis variáveis `DISCORD_*` no Coolify, porque a produção recusa
+configuração parcial e o app não sobe.
+
 ### Suspender uma conta
 
 - `vc exec app /stillon user suspend --email <e-mail>` suspende a conta e encerra todas as

@@ -288,6 +288,7 @@ Kafka, porque o volume de um monitor destes cabe com folga no banco que já exis
 | CSP com nonce por resposta, no painel e na status page | [`webui.go`](internal/webui/webui.go), [`publicpage.go`](internal/httpapi/publicpage.go) | [`publicpage_integration_test.go`](internal/httpapi/publicpage_integration_test.go) (`TestPublicPageRendersWithoutLeaking`); E2E: [`fluxo.spec.ts`](web/e2e/fluxo.spec.ts) (zero violações, com controle positivo) |
 | Imagem distroless **nonroot, sem shell**, Trivy sem achado HIGH/CRITICAL corrigível, varredura de segredos (gitleaks) no histórico inteiro em todo PR | [`Dockerfile`](Dockerfile), [`ci.yml`](.github/workflows/ci.yml), [`.gitleaks.toml`](.gitleaks.toml) | [`checar-imagem.sh`](deploy/ci/checar-imagem.sh) |
 | Versão nova de dependência Go ou npm espera 7 dias antes de entrar no PR do Dependabot (as atualizações de segurança não esperam); a chave privada do `age` e os dumps do backup não entram no git | [`dependabot.yml`](.github/dependabot.yml), [`.gitignore`](.gitignore) | [`repositorio_test.go`](internal/config/repositorio_test.go) (`TestDependabotWaitsSevenDaysForGoAndNpm`, `TestGitignoreCoversTheBackupKeyAndDumps`) |
+| Vinculação Discord com PKCE S256 (`code_verifier` só no cookie de ponte `stillon_discord_oauth`, `HttpOnly` e `SameSite=Lax`), hashes SHA-256 (`state_hash`, `browser_hash`) no banco, `FORCE RLS` por conta e escopo dedicado do worker, reconciliação por estado desejado sem persistir tokens do Discord, e `DISCORD_ALLOW_INSECURE_LOOPBACK` recusado fora de `http` em loopback | [`discordhandlers.go`](internal/httpapi/discordhandlers.go), [`service.go`](internal/discordlink/service.go), [`store.go`](internal/discordlink/store.go), [`worker.go`](internal/discordlink/worker.go), [`client.go`](internal/discordapi/client.go), [`00057_vinculacao_discord.sql`](internal/storage/migrations/00057_vinculacao_discord.sql), [`config.go`](internal/config/config.go) | [`service_test.go`](internal/discordlink/service_test.go) (`TestBeginMontaURLComPKCE`, `TestCallbackOutroNavegadorRejeitado`), [`client_test.go`](internal/discordapi/client_test.go) (`TestTrocaEnviaOVerifierDaTentativa`, `TestIdentidadeDescartaTokens`), [`worker_test.go`](internal/discordlink/worker_test.go) (`TestUnlink`, `TestDesvinculoDuranteConcessaoTerminaSemCargo`), [`discord_integration_test.go`](internal/httpapi/discord_integration_test.go) (`TestAuthorizeGravaCookieEDevolveURL`, `TestRedirectURIIgnoraHostAdulterado`), [`discord_rls_test.go`](internal/storage/discord_rls_test.go) (`TestRLSVinculoAlheioInvisivel`), [`config_test.go`](internal/config/config_test.go) (`TestConfigDiscordLoopbackRecusaHTTPSEHostRemoto`, `TestConfigDiscordLigadoExigeHTTPSOuLoopbackExplicito`) |
 
 ## Concorrência
 
@@ -370,8 +371,10 @@ variáveis opcionais com padrão: `ROLE` (`all` | `api` | `prober`, padrão `all
 tem precedência), `HTTP_ADDR` (padrão `:8080`) e `LOG_LEVEL` (`debug` | `info` | `warn` | `error`,
 padrão `info`). Exigências condicionais seguem as regras descritas acima: `PROBE_BLOCKED_CIDRS` é
 obrigatória em produção/fora de loopback nos papéis `all`/`prober`, e os pares de e-mail
-(`RESEND_API_KEY`/`EMAIL_FROM`, mais `ACCOUNT_EMAIL_FROM` opcional) e Turnstile
-(`TURNSTILE_SITE_KEY`/`TURNSTILE_SECRET_KEY`) não aceitam meia configuração.
+(`RESEND_API_KEY`/`EMAIL_FROM`, mais `ACCOUNT_EMAIL_FROM` opcional), Turnstile
+(`TURNSTILE_SITE_KEY`/`TURNSTILE_SECRET_KEY`) e o conjunto tudo-ou-nada da vinculação Discord
+(`DISCORD_OAUTH_CLIENT_ID`, `DISCORD_OAUTH_CLIENT_SECRET`, `DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`,
+`DISCORD_VERIFIED_ROLE_ID` e `DISCORD_INVITE_URL`) não aceitam configuração parcial (`DISCORD_ALLOW_INSECURE_LOOPBACK=true` só vale em `PUBLIC_BASE_URL` `http` de loopback).
 
 Para rodar a API e o sondador separados no mesmo host (`--role=api` e `--role=prober`), não
 precisa configurar nada: sem `METRICS_ADDR`, a porta de métricas é `127.0.0.1:9090` para `api` e

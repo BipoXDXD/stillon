@@ -42,17 +42,23 @@ func variaveisDoRecurso() map[string]string {
 		return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{semente}, keyLen))
 	}
 	return map[string]string{
-		"STILLON_DOMINIO":      "stillon.exemplo.test",
-		"STILLON_APP_PASSWORD": "senha-sintetica-do-teste",
-		"MASTER_KEY":           chave('m'),
-		"JWT_SECRET":           chave('j'),
-		"IP_HASH_KEY":          chave('i'),
-		"PROBE_BLOCKED_CIDRS":  "203.0.113.10,2001:db8::/64",
-		"EMAIL_FROM":           "StillOn <alertas@exemplo.test>",
-		"RESEND_API_KEY":       "re_sintetico_do_teste",
-		"ACCOUNT_EMAIL_FROM":   "StillOn <avisos@exemplo.test>",
-		"TURNSTILE_SITE_KEY":   "0x4AAAAAAAsinteticoSite",
-		"TURNSTILE_SECRET_KEY": "0x4AAAAAAAsinteticoSecret",
+		"STILLON_DOMINIO":             "stillon.exemplo.test",
+		"STILLON_APP_PASSWORD":        "senha-sintetica-do-teste",
+		"MASTER_KEY":                  chave('m'),
+		"JWT_SECRET":                  chave('j'),
+		"IP_HASH_KEY":                 chave('i'),
+		"PROBE_BLOCKED_CIDRS":         "203.0.113.10,2001:db8::/64",
+		"EMAIL_FROM":                  "StillOn <alertas@exemplo.test>",
+		"RESEND_API_KEY":              "re_sintetico_do_teste",
+		"ACCOUNT_EMAIL_FROM":          "StillOn <avisos@exemplo.test>",
+		"TURNSTILE_SITE_KEY":          "0x4AAAAAAAsinteticoSite",
+		"TURNSTILE_SECRET_KEY":        "0x4AAAAAAAsinteticoSecret",
+		"DISCORD_OAUTH_CLIENT_ID":     "111000000000000111",
+		"DISCORD_OAUTH_CLIENT_SECRET": "sintetico-discord-client-secret",
+		"DISCORD_BOT_TOKEN":           "sintetico-discord-bot-token",
+		"DISCORD_GUILD_ID":            "222000000000000222",
+		"DISCORD_VERIFIED_ROLE_ID":    "333000000000000333",
+		"DISCORD_INVITE_URL":          "https://discord.gg/sintetico",
 	}
 }
 
