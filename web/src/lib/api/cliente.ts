@@ -32,6 +32,7 @@ import {
   PaginaDeStatus,
   Projeto,
   Resumo,
+  ResumoDeSLA,
   PreviaDoCron,
   PreviaDaExclusao,
   Serie,
@@ -150,6 +151,7 @@ function criarApiDoProjeto(get: Get, pedir: Pedir, projeto: string) {
   return {
     resumo: (filtro: FiltroDoResumo = { tags: [], estados: [] }, sinal?: AbortSignal) =>
       get(prefixo + `/targets/summary${consultaDoResumo(filtro)}`, Resumo, sinal),
+    resumoDeSLA: (sinal?: AbortSignal) => get(prefixo + '/sla-summary', ResumoDeSLA, sinal),
     alvos: (sinal?: AbortSignal) => get(prefixo + '/targets?limit=100', ListaDeAlvos, sinal),
     alvo: (id: string, sinal?: AbortSignal) => get(prefixo + caminho`/targets/${id}`, Alvo, sinal),
     criarAlvo: (e: EntradaAlvo) => pedir({ metodo: 'POST', caminho: prefixo + '/targets', corpo: e }, Alvo),

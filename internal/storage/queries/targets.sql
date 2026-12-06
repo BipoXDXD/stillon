@@ -246,3 +246,89 @@ SELECT r.id::uuid AS id, r.url::text AS url
 -- name: RaiseTargetIntervalsToMinimum :execrows
 UPDATE targets SET interval_sec = sqlc.arg(minimo)::int
  WHERE project_id = sqlc.arg(project_id)::uuid AND interval_sec < sqlc.arg(minimo)::int;
+
+-- Resumo de SLA do projeto (GET /projects/{projectID}/sla-summary). Roda sob
+-- InProjectTx E filtra por project_id, como ListTargetSummaries.
+-- Calcula sobre os alvos ativos (enabled = true): contagem total e no ar,
+-- incidentes abertos do projeto, uptime ponderado em 24h / 7d / 30d (rollups
+-- até cut + checks brutos de cut em diante) e P50 / P95 nas últimas 24h para
+-- checks não down. Sem leituras, uptime e latência saem NULL.
+-- name: ProjectSLASummary :one
+WITH ativos AS (
+    SELECT t.id, t.interval_sec
+      FROM targets t
+     WHERE t.project_id = sqlc.arg(project_id)::uuid
+       AND t.enabled
+), estados AS (
+    SELECT count(*)::int AS targets_total,
+           count(*) FILTER (
+               WHERE lc.status = 'up'
+                 AND sqlc.arg(now_at)::timestamptz - lc.checked_at <= make_interval(secs => a.interval_sec * 3)
+           )::int AS targets_up
+      FROM ativos a
+      LEFT JOIN LATERAL (
+           SELECT c.status, c.checked_at
+             FROM checks c
+            WHERE c.target_id = a.id
+            ORDER BY c.checked_at DESC
+            LIMIT 1
+      ) lc ON true
+), incidentes AS (
+    SELECT count(*)::int AS open_incidents
+      FROM incidents i
+      LEFT JOIN targets t ON t.id = i.target_id
+      LEFT JOIN heartbeats h ON h.id = i.heartbeat_id
+     WHERE i.resolved_at IS NULL
+       AND coalesce(t.project_id, h.project_id) = sqlc.arg(project_id)::uuid
+), horas_rollup AS (
+    SELECT r.bucket AS at,
+           r.total::bigint AS total,
+           r.ok::bigint AS ok,
+           r.p50,
+           r.p95
+      FROM check_rollup_1h r
+      JOIN ativos a ON a.id = r.target_id
+     WHERE r.bucket >= sqlc.arg(since_30d)::timestamptz
+       AND r.bucket < sqlc.arg(cut)::timestamptz
+), horas_brutas AS (
+    SELECT c.target_id,
+           to_timestamp(floor(extract(epoch FROM c.checked_at) / 3600) * 3600)::timestamptz AS at,
+           count(*)::bigint AS total,
+           (count(*) FILTER (WHERE c.status <> 'down'))::bigint AS ok,
+           percentile_disc(0.50) WITHIN GROUP (ORDER BY c.latency_ms)
+               FILTER (WHERE c.status <> 'down') AS p50,
+           percentile_disc(0.95) WITHIN GROUP (ORDER BY c.latency_ms)
+               FILTER (WHERE c.status <> 'down') AS p95
+      FROM checks c
+      JOIN ativos a ON a.id = c.target_id
+     WHERE c.checked_at >= greatest(sqlc.arg(cut)::timestamptz, sqlc.arg(since_30d)::timestamptz)
+       AND c.checked_at < sqlc.arg(until)::timestamptz
+     GROUP BY c.target_id, 2
+), uniao AS (
+    SELECT at, total, ok, p50, p95 FROM horas_rollup
+    UNION ALL
+    SELECT at, total, ok, p50, p95 FROM horas_brutas
+), metricas AS (
+    SELECT ((sum(ok) FILTER (WHERE at >= sqlc.arg(since_24h)::timestamptz))::float8 /
+            nullif(sum(total) FILTER (WHERE at >= sqlc.arg(since_24h)::timestamptz), 0)::float8)::float8 AS uptime_24h,
+           ((sum(ok) FILTER (WHERE at >= sqlc.arg(since_7d)::timestamptz))::float8 /
+            nullif(sum(total) FILTER (WHERE at >= sqlc.arg(since_7d)::timestamptz), 0)::float8)::float8 AS uptime_7d,
+           (sum(ok)::float8 / nullif(sum(total), 0)::float8)::float8 AS uptime_30d,
+           round(sum(p50::float8 * ok) FILTER (WHERE at >= sqlc.arg(since_24h)::timestamptz AND ok > 0) /
+                 nullif(sum(ok) FILTER (WHERE at >= sqlc.arg(since_24h)::timestamptz AND ok > 0), 0))::int AS p50_24h_ms,
+           round(sum(p95::float8 * ok) FILTER (WHERE at >= sqlc.arg(since_24h)::timestamptz AND ok > 0) /
+                 nullif(sum(ok) FILTER (WHERE at >= sqlc.arg(since_24h)::timestamptz AND ok > 0), 0))::int AS p95_24h_ms
+      FROM uniao
+    HAVING count(*) > 0
+)
+SELECT e.targets_total,
+       e.targets_up,
+       i.open_incidents,
+       m.uptime_24h,
+       m.uptime_7d,
+       m.uptime_30d,
+       m.p50_24h_ms,
+       m.p95_24h_ms
+  FROM estados e
+  CROSS JOIN incidentes i
+  LEFT JOIN metricas m ON true;

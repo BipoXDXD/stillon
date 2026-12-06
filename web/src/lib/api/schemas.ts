@@ -218,6 +218,18 @@ export type ItemDoResumo = z.infer<typeof ItemDoResumo>
 
 export const Resumo = z.object({ items: z.array(ItemDoResumo) })
 
+export const ResumoDeSLA = z.object({
+  targets_total: z.number().int(),
+  targets_up: z.number().int(),
+  open_incidents: z.number().int(),
+  uptime_24h: z.number().nullable(),
+  uptime_7d: z.number().nullable(),
+  uptime_30d: z.number().nullable(),
+  p50_24h_ms: z.number().nullable(),
+  p95_24h_ms: z.number().nullable(),
+})
+export type ResumoDeSLA = z.infer<typeof ResumoDeSLA>
+
 export const Check = z.object({
   checked_at: instante,
   status: z.enum(['up', 'degraded', 'down']),

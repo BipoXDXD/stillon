@@ -790,6 +790,138 @@ func (q *Queries) LockTitularTargets(ctx context.Context, titularID uuid.UUID) e
 	return err
 }
 
+const projectSLASummary = `-- name: ProjectSLASummary :one
+WITH ativos AS (
+    SELECT t.id, t.interval_sec
+      FROM targets t
+     WHERE t.project_id = $1::uuid
+       AND t.enabled
+), estados AS (
+    SELECT count(*)::int AS targets_total,
+           count(*) FILTER (
+               WHERE lc.status = 'up'
+                 AND $2::timestamptz - lc.checked_at <= make_interval(secs => a.interval_sec * 3)
+           )::int AS targets_up
+      FROM ativos a
+      LEFT JOIN LATERAL (
+           SELECT c.status, c.checked_at
+             FROM checks c
+            WHERE c.target_id = a.id
+            ORDER BY c.checked_at DESC
+            LIMIT 1
+      ) lc ON true
+), incidentes AS (
+    SELECT count(*)::int AS open_incidents
+      FROM incidents i
+      LEFT JOIN targets t ON t.id = i.target_id
+      LEFT JOIN heartbeats h ON h.id = i.heartbeat_id
+     WHERE i.resolved_at IS NULL
+       AND coalesce(t.project_id, h.project_id) = $1::uuid
+), horas_rollup AS (
+    SELECT r.bucket AS at,
+           r.total::bigint AS total,
+           r.ok::bigint AS ok,
+           r.p50,
+           r.p95
+      FROM check_rollup_1h r
+      JOIN ativos a ON a.id = r.target_id
+     WHERE r.bucket >= $3::timestamptz
+       AND r.bucket < $4::timestamptz
+), horas_brutas AS (
+    SELECT c.target_id,
+           to_timestamp(floor(extract(epoch FROM c.checked_at) / 3600) * 3600)::timestamptz AS at,
+           count(*)::bigint AS total,
+           (count(*) FILTER (WHERE c.status <> 'down'))::bigint AS ok,
+           percentile_disc(0.50) WITHIN GROUP (ORDER BY c.latency_ms)
+               FILTER (WHERE c.status <> 'down') AS p50,
+           percentile_disc(0.95) WITHIN GROUP (ORDER BY c.latency_ms)
+               FILTER (WHERE c.status <> 'down') AS p95
+      FROM checks c
+      JOIN ativos a ON a.id = c.target_id
+     WHERE c.checked_at >= greatest($4::timestamptz, $3::timestamptz)
+       AND c.checked_at < $5::timestamptz
+     GROUP BY c.target_id, 2
+), uniao AS (
+    SELECT at, total, ok, p50, p95 FROM horas_rollup
+    UNION ALL
+    SELECT at, total, ok, p50, p95 FROM horas_brutas
+), metricas AS (
+    SELECT ((sum(ok) FILTER (WHERE at >= $6::timestamptz))::float8 /
+            nullif(sum(total) FILTER (WHERE at >= $6::timestamptz), 0)::float8)::float8 AS uptime_24h,
+           ((sum(ok) FILTER (WHERE at >= $7::timestamptz))::float8 /
+            nullif(sum(total) FILTER (WHERE at >= $7::timestamptz), 0)::float8)::float8 AS uptime_7d,
+           (sum(ok)::float8 / nullif(sum(total), 0)::float8)::float8 AS uptime_30d,
+           round(sum(p50::float8 * ok) FILTER (WHERE at >= $6::timestamptz AND ok > 0) /
+                 nullif(sum(ok) FILTER (WHERE at >= $6::timestamptz AND ok > 0), 0))::int AS p50_24h_ms,
+           round(sum(p95::float8 * ok) FILTER (WHERE at >= $6::timestamptz AND ok > 0) /
+                 nullif(sum(ok) FILTER (WHERE at >= $6::timestamptz AND ok > 0), 0))::int AS p95_24h_ms
+      FROM uniao
+    HAVING count(*) > 0
+)
+SELECT e.targets_total,
+       e.targets_up,
+       i.open_incidents,
+       m.uptime_24h,
+       m.uptime_7d,
+       m.uptime_30d,
+       m.p50_24h_ms,
+       m.p95_24h_ms
+  FROM estados e
+  CROSS JOIN incidentes i
+  LEFT JOIN metricas m ON true
+`
+
+type ProjectSLASummaryParams struct {
+	ProjectID uuid.UUID
+	NowAt     time.Time
+	Since30d  time.Time
+	Cut       time.Time
+	Until     time.Time
+	Since24h  time.Time
+	Since7d   time.Time
+}
+
+type ProjectSLASummaryRow struct {
+	TargetsTotal  int32
+	TargetsUp     int32
+	OpenIncidents int32
+	Uptime24h     *float64
+	Uptime7d      *float64
+	Uptime30d     *float64
+	P5024hMS      *int32
+	P9524hMS      *int32
+}
+
+// Resumo de SLA do projeto (GET /projects/{projectID}/sla-summary). Roda sob
+// InProjectTx E filtra por project_id, como ListTargetSummaries.
+// Calcula sobre os alvos ativos (enabled = true): contagem total e no ar,
+// incidentes abertos do projeto, uptime ponderado em 24h / 7d / 30d (rollups
+// até cut + checks brutos de cut em diante) e P50 / P95 nas últimas 24h para
+// checks não down. Sem leituras, uptime e latência saem NULL.
+func (q *Queries) ProjectSLASummary(ctx context.Context, arg ProjectSLASummaryParams) (ProjectSLASummaryRow, error) {
+	row := q.db.QueryRow(ctx, projectSLASummary,
+		arg.ProjectID,
+		arg.NowAt,
+		arg.Since30d,
+		arg.Cut,
+		arg.Until,
+		arg.Since24h,
+		arg.Since7d,
+	)
+	var i ProjectSLASummaryRow
+	err := row.Scan(
+		&i.TargetsTotal,
+		&i.TargetsUp,
+		&i.OpenIncidents,
+		&i.Uptime24h,
+		&i.Uptime7d,
+		&i.Uptime30d,
+		&i.P5024hMS,
+		&i.P9524hMS,
+	)
+	return i, err
+}
+
 const raiseTargetIntervalsToMinimum = `-- name: RaiseTargetIntervalsToMinimum :execrows
 UPDATE targets SET interval_sec = $1::int
  WHERE project_id = $2::uuid AND interval_sec < $1::int

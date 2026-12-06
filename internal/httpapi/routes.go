@@ -426,6 +426,7 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	mux.Handle("POST /api/v1/projects/{projectID}/targets", noProjeto(criacao(th.Create)))
 	// O literal é mais específico que {id} e ganha no ServeMux, sem conflito.
 	mux.Handle("GET /api/v1/projects/{projectID}/targets/summary", noProjeto(th.Summary))
+	mux.Handle("GET /api/v1/projects/{projectID}/sla-summary", noProjeto(th.SLASummary))
 	mux.Handle("GET /api/v1/projects/{projectID}/targets/{id}", noProjeto(th.Get))
 	mux.Handle("PATCH /api/v1/projects/{projectID}/targets/{id}", noProjeto(th.Update))
 	mux.Handle("DELETE /api/v1/projects/{projectID}/targets/{id}", noProjeto(th.Delete))

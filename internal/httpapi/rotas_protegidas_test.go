@@ -24,6 +24,7 @@ func TestProtectedRoutesRequireAuthentication(t *testing.T) {
 		{http.MethodGet, "/api/v1/sessions"},
 		{http.MethodDelete, "/api/v1/sessions/" + uuid.NewString()},
 		{http.MethodGet, "/api/v1/projects/" + uuid.NewString() + "/targets/summary"},
+		{http.MethodGet, "/api/v1/projects/" + uuid.NewString() + "/sla-summary"},
 		{http.MethodPost, "/api/v1/projects"},
 		{http.MethodDelete, "/api/v1/projects/" + uuid.NewString()},
 		{http.MethodGet, "/api/v1/me/export"},

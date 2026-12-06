@@ -18,6 +18,7 @@ import {
   pagina,
   previaDaExclusao,
   projeto,
+  resumoDeSLA,
   sessao,
   SITE_KEY_DO_TURNSTILE,
   TOKEN_DO_TURNSTILE,
@@ -85,6 +86,7 @@ const respostas: Record<string, unknown> = {
       item('a4', 'Novo', 'unknown'), item('a5', 'Parado', 'unknown', false),
     ],
   },
+  'GET /sla-summary': resumoDeSLA(),
   'GET /targets': { items: [a1] },
   'GET /targets/a1': a1,
   'GET /incidents': {
