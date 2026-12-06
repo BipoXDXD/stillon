@@ -105,6 +105,23 @@ DELETE FROM sessions
      WHERE s.expires_at < sqlc.arg(cutoff)::timestamptz
      LIMIT sqlc.arg(batch)::int);
 
+-- Incidentes resolvidos há mais de 13 meses (spec §12). Incidente aberto
+-- (resolved_at IS NULL) nunca entra aqui e também é barrado pela RLS
+-- (incidents_prober_delete); incidente com notificação pending fica para o
+-- dispatcher terminar de tentar.
+-- name: DeleteOldIncidents :execrows
+DELETE FROM incidents
+ WHERE id IN (
+    SELECT i.id FROM incidents i
+     WHERE i.resolved_at IS NOT NULL
+       AND i.resolved_at < sqlc.arg(cutoff)::timestamptz
+       AND NOT EXISTS (
+            SELECT 1 FROM notifications n
+             WHERE n.incident_id = i.id
+               AND n.status = 'pending')
+     ORDER BY i.resolved_at
+     LIMIT sqlc.arg(batch)::int);
+
 -- O contador de provas erradas (session_family_proofs) de uma família
 -- que deixou de existir: revogada (inclusive pela 5ª prova errada) ou vencida.
 -- Família viva nunca perde o contador, por mais parada que esteja; a vida dela

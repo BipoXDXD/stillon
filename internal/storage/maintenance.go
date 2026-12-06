@@ -20,9 +20,13 @@ const (
 	// 61 dias.
 	ChecksRetention        = 30 * 24 * time.Hour
 	RollupRetentionMonths  = 13
+	IncidentsRetentionMonths = 13
 	AuditRetentionMonths   = 12
 	SessionGrace           = 7 * 24 * time.Hour
 	NotificationsRetention = 30 * 24 * time.Hour
+	// IPRateLimitsRetention é o tempo de ociosidade após o qual uma linha de
+	// ip_rate_limits sai na retenção, inclusive em baldes sem tráfego novo.
+	IPRateLimitsRetention = 24 * time.Hour
 	// HeartbeatEventsRetention é a idade máxima de um evento de heartbeat.
 	HeartbeatEventsRetention = 30 * 24 * time.Hour
 	// FamilyProofsDeadGrace é quanto o contador de provas de uma família que já
@@ -72,6 +76,12 @@ const (
 	// rollupLockKey nomeia a advisory lock da consolidação, hasheada no banco
 	// como a de ensure_checks_partition (migration 00006).
 	rollupLockKey = "stillon.consolidate_rollups"
+	// retentionLockKey nomeia a advisory lock de sessão da retenção, para
+	// serializar rodadas concorrentes entre réplicas.
+	retentionLockKey = "stillon.apply_retention"
+	// retentionUnlockTimeout limita a espera do pg_advisory_unlock quando o
+	// contexto da rodada já venceu.
+	retentionUnlockTimeout = 5 * time.Second
 )
 
 var ErrMaintenanceInterval = errors.New("intervalo de manutenção precisa ser positivo")
@@ -82,9 +92,11 @@ type MaintenanceReport struct {
 	DroppedPartitions      int32
 	DeletedRollups         int64
 	DeletedNotifications   int64
+	DeletedIncidents       int64
 	DeletedHeartbeatEvents int64
 	DeletedAudit           int64
 	DeletedSessions        int64
+	DeletedIPRateLimits    int64
 	DeletedFamilyProofs    int64
 }
 
@@ -187,19 +199,38 @@ type retentionLimits struct {
 	maxBatches int
 }
 
+type txScopeFunc func(context.Context, Beginner, func(*db.Queries) error) error
+
 // retentionTable é uma tabela da retenção por DELETE: o nome para o erro, onde
-// o relatório soma e o DELETE de um lote.
+// o relatório soma, o escopo da transação e o DELETE de um lote.
 type retentionTable struct {
 	what    string
 	deleted *int64
+	inTx    txScopeFunc
 	delete  func(q *db.Queries, batch int32) (int64, error)
 }
 
 func applyRetention(ctx context.Context, pool *pgxpool.Pool, now time.Time, lim retentionLimits) (MaintenanceReport, error) {
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		return MaintenanceReport{}, fmt.Errorf("adquirir conexão para a retenção: %w", err)
+	}
+	var livre bool
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1::text, 0))`, retentionLockKey).Scan(&livre); err != nil {
+		conn.Release()
+		return MaintenanceReport{}, fmt.Errorf("travar a retenção: %w", err)
+	}
+	if !livre {
+		conn.Release()
+		slog.InfoContext(ctx, "retenção pulada: outra instância está executando")
+		return MaintenanceReport{}, nil
+	}
+	defer releaseRetentionLock(ctx, conn)
+
 	var r MaintenanceReport
 	errs := []error{dropExpiredPartitions(ctx, pool, now, &r), sweepDeadFamilyProofs(ctx, pool, now, &r)}
 	for _, tbl := range retentionTables(ctx, now, &r) {
-		n, err := deleteInBatches(ctx, pool, lim, tbl.delete)
+		n, err := deleteInBatchesWithTx(ctx, pool, tbl.inTx, lim, tbl.delete)
 		*tbl.deleted = n
 		if err != nil {
 			errs = append(errs, fmt.Errorf("apagar %s: %w", tbl.what, err))
@@ -208,22 +239,44 @@ func applyRetention(ctx context.Context, pool *pgxpool.Pool, now time.Time, lim 
 	return r, errors.Join(errs...)
 }
 
+func releaseRetentionLock(ctx context.Context, conn *pgxpool.Conn) {
+	base := context.WithoutCancel(ctx)
+	unlockCtx, cancel := context.WithTimeout(base, retentionUnlockTimeout)
+	defer cancel()
+	var unlocked bool
+	if err := conn.QueryRow(unlockCtx, `SELECT pg_advisory_unlock(hashtextextended($1::text, 0))`, retentionLockKey).Scan(&unlocked); err != nil || !unlocked {
+		slog.WarnContext(unlockCtx, "falha ao liberar trava de retenção; descartando conexão", "erro", err, "desbloqueada", unlocked)
+		raw := conn.Hijack()
+		closeCtx, closeCancel := context.WithTimeout(base, retentionUnlockTimeout)
+		defer closeCancel()
+		_ = raw.Close(closeCtx)
+		return
+	}
+	conn.Release()
+}
+
 func retentionTables(ctx context.Context, now time.Time, r *MaintenanceReport) []retentionTable {
 	return []retentionTable{
-		{"rollups vencidos", &r.DeletedRollups, func(q *db.Queries, batch int32) (int64, error) {
+		{"rollups vencidos", &r.DeletedRollups, InProberTx, func(q *db.Queries, batch int32) (int64, error) {
 			return q.DeleteOldRollups(ctx, db.DeleteOldRollupsParams{Cutoff: now.AddDate(0, -RollupRetentionMonths, 0), Batch: batch})
 		}},
-		{"notificações vencidas", &r.DeletedNotifications, func(q *db.Queries, batch int32) (int64, error) {
+		{"notificações vencidas", &r.DeletedNotifications, InProberTx, func(q *db.Queries, batch int32) (int64, error) {
 			return q.DeleteOldNotifications(ctx, db.DeleteOldNotificationsParams{Cutoff: now.Add(-NotificationsRetention), Batch: batch})
 		}},
-		{"eventos de heartbeat vencidos", &r.DeletedHeartbeatEvents, func(q *db.Queries, batch int32) (int64, error) {
+		{"incidentes vencidos", &r.DeletedIncidents, InProberTx, func(q *db.Queries, batch int32) (int64, error) {
+			return q.DeleteOldIncidents(ctx, db.DeleteOldIncidentsParams{Cutoff: now.AddDate(0, -IncidentsRetentionMonths, 0), Batch: batch})
+		}},
+		{"eventos de heartbeat vencidos", &r.DeletedHeartbeatEvents, InProberTx, func(q *db.Queries, batch int32) (int64, error) {
 			return q.DeleteOldHeartbeatEvents(ctx, db.DeleteOldHeartbeatEventsParams{Cutoff: now.Add(-HeartbeatEventsRetention), Batch: batch})
 		}},
-		{"auditoria vencida", &r.DeletedAudit, func(q *db.Queries, batch int32) (int64, error) {
+		{"auditoria vencida", &r.DeletedAudit, InProberTx, func(q *db.Queries, batch int32) (int64, error) {
 			return q.DeleteOldAudit(ctx, db.DeleteOldAuditParams{Cutoff: now.AddDate(0, -AuditRetentionMonths, 0), Batch: batch})
 		}},
-		{"sessões vencidas", &r.DeletedSessions, func(q *db.Queries, batch int32) (int64, error) {
+		{"sessões vencidas", &r.DeletedSessions, InProberTx, func(q *db.Queries, batch int32) (int64, error) {
 			return q.DeleteExpiredSessions(ctx, db.DeleteExpiredSessionsParams{Cutoff: now.Add(-SessionGrace), Batch: batch})
+		}},
+		{"limites de IP ociosos", &r.DeletedIPRateLimits, InIPRateLimitTx, func(q *db.Queries, batch int32) (int64, error) {
+			return q.DeleteIdleIPRateLimits(ctx, db.DeleteIdleIPRateLimitsParams{IdleBefore: now.Add(-IPRateLimitsRetention), Batch: batch})
 		}},
 	}
 }
@@ -232,10 +285,14 @@ func retentionTables(ctx context.Context, now time.Time, r *MaintenanceReport) [
 // lote vir incompleto (acabou o que venceu) ou chegar ao teto. Devolve quantas
 // linhas os lotes comitados apagaram.
 func deleteInBatches(ctx context.Context, pool *pgxpool.Pool, lim retentionLimits, del func(*db.Queries, int32) (int64, error)) (int64, error) {
+	return deleteInBatchesWithTx(ctx, pool, InProberTx, lim, del)
+}
+
+func deleteInBatchesWithTx(ctx context.Context, pool *pgxpool.Pool, inTx txScopeFunc, lim retentionLimits, del func(*db.Queries, int32) (int64, error)) (int64, error) {
 	var total int64
 	for range lim.maxBatches {
 		var n int64
-		err := InProberTx(ctx, pool, func(q *db.Queries) error {
+		err := inTx(ctx, pool, func(q *db.Queries) error {
 			if err := q.SetLocalStatementTimeout(ctx, milissegundos(maintenanceStatementTimeout)); err != nil {
 				return fmt.Errorf("prazo do lote: %w", err)
 			}
@@ -301,8 +358,10 @@ func RunMaintenance(ctx context.Context, pool *pgxpool.Pool, clk clock.Clock, ev
 		nivel := slog.LevelInfo
 		atributos := []any{"rollups", r.RollupHours, "particoes_apagadas", r.DroppedPartitions,
 			"rollups_apagados", r.DeletedRollups, "notificacoes_apagadas", r.DeletedNotifications,
+			"incidentes_apagados", r.DeletedIncidents,
 			"eventos_de_heartbeat_apagados", r.DeletedHeartbeatEvents,
 			"auditoria_apagada", r.DeletedAudit, "sessoes_apagadas", r.DeletedSessions,
+			"limites_ip_apagados", r.DeletedIPRateLimits,
 			"contadores_de_provas_apagados", r.DeletedFamilyProofs}
 		if err != nil {
 			nivel = slog.LevelError

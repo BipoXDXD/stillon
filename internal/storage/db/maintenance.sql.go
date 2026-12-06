@@ -150,6 +150,37 @@ func (q *Queries) DeleteOldHeartbeatEvents(ctx context.Context, arg DeleteOldHea
 	return result.RowsAffected(), nil
 }
 
+const deleteOldIncidents = `-- name: DeleteOldIncidents :execrows
+DELETE FROM incidents
+ WHERE id IN (
+    SELECT i.id FROM incidents i
+     WHERE i.resolved_at IS NOT NULL
+       AND i.resolved_at < $1::timestamptz
+       AND NOT EXISTS (
+            SELECT 1 FROM notifications n
+             WHERE n.incident_id = i.id
+               AND n.status = 'pending')
+     ORDER BY i.resolved_at
+     LIMIT $2::int)
+`
+
+type DeleteOldIncidentsParams struct {
+	Cutoff time.Time
+	Batch  int32
+}
+
+// Incidentes resolvidos há mais de 13 meses (spec §12). Incidente aberto
+// (resolved_at IS NULL) nunca entra aqui e também é barrado pela RLS
+// (incidents_prober_delete); incidente com notificação pending fica para o
+// dispatcher terminar de tentar.
+func (q *Queries) DeleteOldIncidents(ctx context.Context, arg DeleteOldIncidentsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldIncidents, arg.Cutoff, arg.Batch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteOldNotifications = `-- name: DeleteOldNotifications :execrows
 DELETE FROM notifications
  WHERE id IN (

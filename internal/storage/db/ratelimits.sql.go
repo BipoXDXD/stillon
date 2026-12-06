@@ -10,6 +10,31 @@ import (
 	"time"
 )
 
+const deleteIdleIPRateLimits = `-- name: DeleteIdleIPRateLimits :execrows
+DELETE FROM ip_rate_limits
+ WHERE (bucket, key_hash) IN (
+    SELECT o.bucket, o.key_hash FROM ip_rate_limits o
+     WHERE o.updated_at < $1::timestamptz
+     ORDER BY o.updated_at
+     LIMIT $2::int
+       FOR UPDATE SKIP LOCKED)
+`
+
+type DeleteIdleIPRateLimitsParams struct {
+	IdleBefore time.Time
+	Batch      int32
+}
+
+// Linhas ociosas além de 24 h (storage.ApplyRetention): baldes sem tráfego
+// novo não passam pela limpeza oportunista de SpendIPRateLimitQuota.
+func (q *Queries) DeleteIdleIPRateLimits(ctx context.Context, arg DeleteIdleIPRateLimitsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteIdleIPRateLimits, arg.IdleBefore, arg.Batch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const spendIPRateLimitQuota = `-- name: SpendIPRateLimitQuota :one
 
 WITH idle AS (

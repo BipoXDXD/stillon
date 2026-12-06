@@ -302,6 +302,10 @@ func TestRetentionRemovesOnlyWhatExpired(t *testing.T) {
 		consolidarJanela(t, pool, b, b.Add(time.Hour))
 	}
 
+	// Incidentes resolvidos: 14 meses (sai), 12 meses (fica), antes do aberto.
+	incidenteResolvidoEm(t, pool, alvo, hoje.AddDate(0, -14, 0))
+	incidenteResolvidoEm(t, pool, alvo, hoje.AddDate(0, -12, 0))
+
 	// Notificações: entregue velha (sai), pendente velha (fica), entregue nova (fica).
 	inc := novoIncidente(t, pool, alvo)
 	velhaEntregue := notificacaoEm(t, pool, inc, novoCanal(t, pool, dono, nil, time.Time{}), hoje.AddDate(0, 0, -40))
@@ -324,12 +328,22 @@ func TestRetentionRemovesOnlyWhatExpired(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Limite por IP: ocioso há 25h (sai), ativo há 1h (fica).
+	for _, h := range []time.Duration{-25 * time.Hour, -time.Hour} {
+		chave := make([]byte, 32)
+		copy(chave, novoID().String())
+		if _, err := testdb.Admin(t).Exec(ctx,
+			`INSERT INTO ip_rate_limits (bucket, key_hash, tokens, last_allowed, updated_at)
+			 VALUES ('login', $1, 5, true, $2)`, chave, hoje.Add(h)); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	r, err := storage.ApplyRetention(ctx, pool, hoje)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.DroppedPartitions < 1 || r.DeletedRollups != 1 || r.DeletedNotifications != 1 || r.DeletedAudit != 1 || r.DeletedSessions != 1 {
+	if r.DroppedPartitions < 1 || r.DeletedRollups != 1 || r.DeletedNotifications != 1 || r.DeletedAudit != 1 || r.DeletedSessions != 1 || r.DeletedIncidents != 1 || r.DeletedIPRateLimits != 1 {
 		t.Errorf("relatório = %+v; queria 1 de cada (e ao menos a partição de julho)", r)
 	}
 	if existeTabela(t, pool, "checks_2026_07") {
@@ -343,9 +357,11 @@ func TestRetentionRemovesOnlyWhatExpired(t *testing.T) {
 	auditoria := contarComoSondador(t, pool, `SELECT count(*) FROM audit_log`)
 	notifs := contarComoSondador(t, pool, `SELECT count(*) FROM notifications`)
 	pendentes := contarComoSondador(t, pool, `SELECT count(*) FROM notifications WHERE status = 'pending'`)
-	if rollups != 1 || sessoes != 1 || auditoria != 1 || notifs != 2 || pendentes != 1 {
-		t.Errorf("sobraram rollups=%d sessões=%d auditoria=%d notificações=%d (pendentes %d); queria 1, 1, 1, 2 (1 pendente)",
-			rollups, sessoes, auditoria, notifs, pendentes)
+	incidentes := contarComoSondador(t, pool, `SELECT count(*) FROM incidents`)
+	limitesIP := contarEmEscopo(t, pool, "app.scope", "ip_rate_limit", "ip_rate_limits")
+	if rollups != 1 || sessoes != 1 || auditoria != 1 || notifs != 2 || pendentes != 1 || incidentes != 2 || limitesIP != 1 {
+		t.Errorf("sobraram rollups=%d sessões=%d auditoria=%d notificações=%d (pendentes %d) incidentes=%d limitesIP=%d; queria 1, 1, 1, 2 (1 pendente), 2, 1",
+			rollups, sessoes, auditoria, notifs, pendentes, incidentes, limitesIP)
 	}
 	_ = velhaPendente
 }
@@ -482,4 +498,107 @@ func TestPartitionDropGivesUpWhenChecksIsBusy(t *testing.T) {
 	if err != nil || r.DroppedPartitions != 1 {
 		t.Errorf("com checks livre: %+v, %v; queria 1 partição apagada", r, err)
 	}
+}
+
+// Com duas réplicas rodando ao mesmo tempo, a advisory lock de sessão
+// stillon.apply_retention serializa a retenção: quem chega com a trava tomada
+// pula a rodada na hora sem apagar nada, e quem rodou libera a trava ao sair.
+func TestRetentionSkipsTheRoundWhileAnotherHoldsTheLock(t *testing.T) {
+	pool := testdb.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	hoje := hora(12, 0)
+
+	if _, err := pool.Exec(ctx, `INSERT INTO audit_log (id, action, at) VALUES ($1, 'teste', $2)`,
+		novoID(), hoje.AddDate(-1, -1, 0)); err != nil {
+		t.Fatal(err)
+	}
+
+	outra, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outra.Release()
+
+	var tomada bool
+	if err := outra.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended('stillon.apply_retention', 0))`).Scan(&tomada); err != nil || !tomada {
+		t.Fatalf("segurar trava de sessão: tomada=%v, err=%v", tomada, err)
+	}
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			_, _ = outra.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtextextended('stillon.apply_retention', 0))`)
+		}
+	}()
+
+	r, err := storage.ApplyRetention(ctx, pool, hoje)
+	if err != nil {
+		t.Fatalf("retenção com trava tomada: %v; queria pular sem erro", err)
+	}
+	if r != (storage.MaintenanceReport{}) {
+		t.Errorf("relatório com trava tomada = %+v; queria zerado", r)
+	}
+	if n := contarComoSondador(t, pool, `SELECT count(*) FROM audit_log`); n != 1 {
+		t.Errorf("audit_log tem %d linhas; retenção pulada não podia apagar", n)
+	}
+
+	if _, err := outra.Exec(ctx, `SELECT pg_advisory_unlock(hashtextextended('stillon.apply_retention', 0))`); err != nil {
+		t.Fatal(err)
+	}
+	unlocked = true
+
+	r, err = storage.ApplyRetention(ctx, pool, hoje)
+	if err != nil || r.DeletedAudit != 1 {
+		t.Fatalf("depois de soltar a trava: relatório=%+v, err=%v; queria DeletedAudit=1", r, err)
+	}
+
+	// Confere que ApplyRetention liberou a trava de sessão ao terminar.
+	var livreDepois bool
+	if err := outra.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended('stillon.apply_retention', 0))`).Scan(&livreDepois); err != nil || !livreDepois {
+		t.Fatalf("trava continuou presa após ApplyRetention: livre=%v, err=%v", livreDepois, err)
+	}
+	_, _ = outra.Exec(ctx, `SELECT pg_advisory_unlock(hashtextextended('stillon.apply_retention', 0))`)
+}
+
+// Mesmo quando o contexto vence no meio da retenção, o defer desbloqueia com
+// context.WithoutCancel(ctx) e não devolve a conexão travada ao pool.
+func TestRetentionReleasesAdvisoryLockWhenContextIsCancelled(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	hoje := hora(12, 0)
+
+	if _, err := pool.Exec(ctx, `INSERT INTO audit_log (id, action, at) VALUES ($1, 'teste', $2)`,
+		novoID(), hoje.AddDate(-1, -1, 0)); err != nil {
+		t.Fatal(err)
+	}
+
+	bloqueio, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bloqueio.Rollback(ctx)
+	if _, err := bloqueio.Exec(ctx, `LOCK TABLE audit_log IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+
+	prazo, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	_, err = storage.ApplyRetention(prazo, pool, hoje)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("esperado erro de prazo vencido com audit_log travada, veio %v", err)
+	}
+	if err := bloqueio.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	verif, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer verif.Release()
+	var livre bool
+	if err := verif.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended('stillon.apply_retention', 0))`).Scan(&livre); err != nil || !livre {
+		t.Fatalf("trava de retenção ficou presa após cancelamento do contexto: livre=%v, err=%v", livre, err)
+	}
+	_, _ = verif.Exec(ctx, `SELECT pg_advisory_unlock(hashtextextended('stillon.apply_retention', 0))`)
 }
