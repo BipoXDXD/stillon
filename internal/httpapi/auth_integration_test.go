@@ -180,6 +180,7 @@ func montarAPI(t *testing.T, ajustar func(*config.Config), ajustarDeps func(*htt
 	// token das chaves de teste da Cloudflare.
 	emailsDeConta := &mailerDeContaFalso{}
 	desafio := turnstiletest.Verificador(t, turnstiletest.SecretPassa)
+	sp := statuspage.NewService(pool, clk)
 	deps := httpapi.Deps{
 		Store: store, Sessions: mgr, TOTP: segundoFator,
 		Accounts:        contas,
@@ -189,10 +190,10 @@ func montarAPI(t *testing.T, ajustar func(*config.Config), ajustarDeps func(*htt
 		Turnstile:       desafio,
 		CadastroPublico: httpapi.ConfigCadastro{Habilitado: true, SiteKey: turnstiletest.SiteKeyPassa},
 		Proofs:          auth.NewFamilyProofs(pool, clk),
-		Targets:         targets.NewService(pool, box, clk),
+		Targets:         targets.NewService(pool, box, clk, targets.ComAoInvalidarPaginaPublica(sp.InvalidateSlugs)),
 		Incidents:       history.NewService(pool, clk),
 		Channels:        notify.NewChannelService(pool, box, clk, discord, email, cfg.PublicBaseURL),
-		StatusPages:     statuspage.NewService(pool, clk),
+		StatusPages:     sp,
 		Pings:           heartbeat.NewPingService(pool, clk),
 		Heartbeats:      heartbeat.NewService(pool, clk),
 		Projects:        tenancy.NewService(pgstore.New(pool), clk),

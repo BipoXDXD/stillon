@@ -35,6 +35,9 @@ type Service struct {
 	// tetoPorHost é o máximo de alvos do dono com regra de conteúdo num mesmo
 	// host de destino.
 	tetoPorHost int
+	// aoInvalidarPagina é acionado após commit bem-sucedido de Update ou Delete
+	// que possa alterar a página pública publicada do projeto.
+	aoInvalidarPagina func(...string)
 }
 
 // Opcao ajusta o Service na criação.
@@ -44,6 +47,12 @@ type Opcao func(*Service)
 // (CONTENT_RULES_PER_HOST); sem ela, vale DefaultContentRulesPerHost.
 func ComTetoDeRegrasPorHost(n int) Opcao {
 	return func(s *Service) { s.tetoPorHost = n }
+}
+
+// ComAoInvalidarPaginaPublica registra o callback chamado após o commit quando
+// um Update relevante ou Delete afeta um projeto com página pública publicada.
+func ComAoInvalidarPaginaPublica(fn func(...string)) Opcao {
+	return func(s *Service) { s.aoInvalidarPagina = fn }
 }
 
 func NewService(pool *pgxpool.Pool, box *crypto.Box, clk clock.Clock, opcoes ...Opcao) *Service {
@@ -261,52 +270,68 @@ func (s *Service) List(ctx context.Context, scope tenancy.ProjectScope, before *
 // rollback, e depois da linha para o alheio continuar 404.
 func (s *Service) Update(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID, p Patch) (Target, error) {
 	var out Target
+	var slug string
 	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
 		}
+		var mudouEstadoOuCadencia bool
 		var err error
-		out, err = s.editarAlvo(ctx, q, atual, id, p)
-		return err
+		out, mudouEstadoOuCadencia, err = s.editarAlvo(ctx, q, atual, id, p)
+		if err != nil {
+			return err
+		}
+		if mudouEstadoOuCadencia && s.aoInvalidarPagina != nil {
+			slug, err = slugPublicadaDoProjeto(ctx, q, atual.ProjectID)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
 	})
+	if err == nil && slug != "" && s.aoInvalidarPagina != nil {
+		s.aoInvalidarPagina(slug)
+	}
 	return out, err
 }
 
 // editarAlvo é o corpo transacional do Update, na ordem que o doc dele fixa.
 // As cotas (trava e regras por host) são do titular do projeto, somando os
 // projetos dele; a linha, a histerese, a validade e as tags são do projeto.
-func (s *Service) editarAlvo(ctx context.Context, q *db.Queries, sc tenancy.ProjectScope, id uuid.UUID, p Patch) (Target, error) {
+// O booleano indica mudança relevante à projeção pública (enabled ou interval_sec).
+func (s *Service) editarAlvo(ctx context.Context, q *db.Queries, sc tenancy.ProjectScope, id uuid.UUID, p Patch) (Target, bool, error) {
 	row, f, l, err := s.lerParaEditar(ctx, q, sc, id)
 	if err != nil {
-		return Target{}, err
+		return Target{}, false, err
 	}
 	e := novaEdicao(row, f, p)
 	if verr := validate(&e.f); verr != nil {
-		return Target{}, verr
+		return Target{}, false, verr
 	}
 	// Só quando o intervalo muda (ruling R3): o alvo legado abaixo do mínimo
 	// continua editável, mesmo pelo cliente que reenvia o objeto inteiro.
 	if p.IntervalSec != nil && *p.IntervalSec != row.IntervalSec {
 		if verr := conferirIntervaloDoPlano(e.f.IntervalSec, l); verr != nil {
-			return Target{}, verr
+			return Target{}, false, verr
 		}
 	}
 	if err := s.recusarRegraAcimaDoTeto(ctx, q, sc.ProjectID, e); err != nil {
-		return Target{}, err
+		return Target{}, false, err
 	}
 	if err := zerarHistereseSeMudouOCriterio(ctx, q, sc.ProjectID, e); err != nil {
-		return Target{}, err
+		return Target{}, false, err
 	}
 	if err := s.gravarAlvo(ctx, q, sc.ProjectID, e); err != nil {
-		return Target{}, err
+		return Target{}, false, err
 	}
 	validade, err := acompanharDestinoETags(ctx, q, sc.ProjectID, e, p)
 	if err != nil {
-		return Target{}, err
+		return Target{}, false, err
 	}
 	out := e.f.comoTarget(row.ID, e.enabled, e.tlsWarn, row.CreatedAt)
 	out.TLS = validade
-	return out, nil
+	mudouEstadoOuCadencia := e.enabled != row.Enabled || e.f.IntervalSec != row.IntervalSec
+	return out, mudouEstadoOuCadencia, nil
 }
 
 // lerParaEditar toma a trava do titular e lê a linha com FOR UPDATE, os
@@ -588,9 +613,17 @@ func sobrescrever[T any](destino, novo *T) {
 // Delete apaga um alvo do projeto (PermEditMonitors). Alvo de outro projeto é
 // ErrNotFound.
 func (s *Service) Delete(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID) error {
-	return storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	var slug string
+	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
+		}
+		if s.aoInvalidarPagina != nil {
+			var err error
+			slug, err = slugPublicadaDoProjeto(ctx, q, atual.ProjectID)
+			if err != nil {
+				return err
+			}
 		}
 		n, err := q.DeleteTarget(ctx, db.DeleteTargetParams{ProjectID: atual.ProjectID, ID: id})
 		if err != nil {
@@ -601,6 +634,26 @@ func (s *Service) Delete(ctx context.Context, scope tenancy.ProjectScope, id uui
 		}
 		return nil
 	})
+	if err == nil && slug != "" && s.aoInvalidarPagina != nil {
+		s.aoInvalidarPagina(slug)
+	}
+	return err
+}
+
+// slugPublicadaDoProjeto devolve o slug da status page do projeto quando ela
+// existe e está publicada; ausência de página retorna "".
+func slugPublicadaDoProjeto(ctx context.Context, q *db.Queries, projectID uuid.UUID) (string, error) {
+	page, err := q.GetStatusPage(ctx, projectID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("consultar status page para invalidar cache: %w", err)
+	}
+	if !page.Published {
+		return "", nil
+	}
+	return page.Slug, nil
 }
 
 // Checks devolve a série de um alvo no intervalo [from, to). Até

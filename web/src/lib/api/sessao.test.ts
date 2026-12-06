@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EMAIL, RECUPERACAO_OK, SENHA, TOTP_OK, type ErroForcado } from '@/test/api-falsa'
 import { buscarDoTeste, novaSessao, travaFalsa, usarApiFalsa } from '@/test/ambiente'
 import { ApiError, type Buscar } from './http'
-import type { Canal, Estado, Sessao, Travar } from './sessao'
+import { criarSessao, type Canal, type Estado, type Sessao, type Travar } from './sessao'
 
 // Dois BroadcastChannel do mesmo nome, como duas abas. O nome é novo a cada
 // chamada: as sessões de um teste continuam vivas depois dele, e num nome
@@ -98,9 +98,77 @@ describe('boot', () => {
   it('servidor fora do ar é offline, não anônimo: a sessão pode estar boa', async () => {
     const falsa = usarApiFalsa()
     falsa.estado.forcar.set('POST /auth/refresh', { status: 503, code: 'unavailable' })
-    const { sessao } = novaSessao()
-    await sessao.iniciar()
-    expect(sessao.estado()).toBe('offline')
+    const onErroInesperado = vi.fn<(erro: unknown) => void>()
+    const erroConsole = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const sessao = criarSessao({ buscar: buscarDoTeste, onErroInesperado })
+      await sessao.iniciar()
+      expect(sessao.estado()).toBe('offline')
+      expect(onErroInesperado).not.toHaveBeenCalled()
+      expect(erroConsole).not.toHaveBeenCalled()
+    } finally {
+      erroConsole.mockRestore()
+    }
+  })
+
+  it.each([
+    { nome: 'AbortError', erro: new DOMException('abortada', 'AbortError') },
+    { nome: 'TimeoutError', erro: new DOMException('prazo vencido', 'TimeoutError') },
+  ])('$nome no boot volta offline sem disparar onErroInesperado nem console.error', async ({ erro }) => {
+    const onErroInesperado = vi.fn<(e: unknown) => void>()
+    const erroConsole = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const sessao = criarSessao({
+        buscar: () => Promise.reject(erro),
+        travar: (_nome, fn) => (erro.name === 'TimeoutError' ? Promise.reject(erro) : fn()),
+        onErroInesperado,
+      })
+      await sessao.iniciar()
+      expect(sessao.estado()).toBe('offline')
+      expect(onErroInesperado).not.toHaveBeenCalled()
+      expect(erroConsole).not.toHaveBeenCalled()
+    } finally {
+      erroConsole.mockRestore()
+    }
+  })
+
+  // Sabotagem prevista: em estadoPeloCookie(), engolir qualquer exceção no catch
+  // sem diferenciar ApiError/DOMException de erro inesperado de código/runtime.
+  it('erro inesperado no boot dispara onErroInesperado mantendo estado offline', async () => {
+    const falha = new TypeError('falha de runtime com segredo-nao-logar')
+    const onErroInesperado = vi.fn<(erro: unknown) => void>()
+    const erroConsole = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const sessao = criarSessao({
+        buscar: () => Promise.resolve(null as unknown as Response),
+        travar: () => Promise.reject(falha),
+        onErroInesperado,
+      })
+      await sessao.iniciar()
+      expect(sessao.estado()).toBe('offline')
+      expect(onErroInesperado).toHaveBeenCalledExactlyOnceWith(falha)
+      expect(erroConsole).not.toHaveBeenCalled()
+    } finally {
+      erroConsole.mockRestore()
+    }
+  })
+
+  it('erro inesperado no boot sem onErroInesperado registra apenas o nome do erro no console, sem dados sensíveis', async () => {
+    const falha = new TypeError('token=acesso-secreto resposta=sensivel')
+    const erroConsole = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const sessao = criarSessao({
+        buscar: () => Promise.resolve(null as unknown as Response),
+        travar: () => Promise.reject(falha),
+      })
+      await sessao.iniciar()
+      expect(sessao.estado()).toBe('offline')
+      expect(erroConsole).toHaveBeenCalledExactlyOnceWith('falha inesperada ao verificar sessão:', 'TypeError')
+      expect(JSON.stringify(erroConsole.mock.calls)).not.toContain('acesso-secreto')
+      expect(JSON.stringify(erroConsole.mock.calls)).not.toContain('sensivel')
+    } finally {
+      erroConsole.mockRestore()
+    }
   })
 
   // O StrictMode monta os efeitos duas vezes; o boot é uma promessa só.

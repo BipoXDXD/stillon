@@ -34,10 +34,11 @@ export const VERSAO_DOS_TERMOS: string = JSON.parse(
 // respostas vêm das MESMAS fixtures tipadas dos testes de tela
 // (src/test/fixtures.ts, z.input dos schemas): uma resposta fora do contrato
 // não compila aqui também (spec do Plano 6 §7.4).
-export const agora = new Date().toISOString()
+export const AGORA_FIXO = '2026-09-24T12:00:00.000Z'
+export const agora = AGORA_FIXO
 // O projeto das telas: o painel mora em /projects/{id}/….
 export const NO_PROJETO = '/projects/proj-padrao'
-export const hora = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000 - 3_600_000).toISOString()
+export const hora = '2026-09-24T11:00:00.000Z'
 const spark = [{ bucket: hora, total: 60, ok: 60, p50_ms: 110 }]
 export const item = (id: string, name: string, state: 'up' | 'degraded' | 'down' | 'unknown', enabled = true) =>
   itemDoResumo({

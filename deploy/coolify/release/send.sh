@@ -41,5 +41,6 @@ done < "$stage/requested.tsv"
 python3 "$script_dir/send.py" manifest "$stage/resolved.tsv" "$stage/images"
 tar -C "$stage/images" -cf "$stage/release.tar" .
 ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+  -o ConnectTimeout=30 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
   -i "${DEPLOY_KEY:?}" -o "UserKnownHostsFile=${DEPLOY_KNOWN_HOSTS:?}" \
   "$DEPLOY_TARGET" "release $RELEASE_COMMIT" < "$stage/release.tar"

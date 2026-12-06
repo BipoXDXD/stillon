@@ -41,3 +41,14 @@ ON CONFLICT (bucket, key_hash) DO UPDATE
        last_allowed = ip_rate_limit_refill(l.tokens, l.updated_at, excluded.updated_at, sqlc.arg(burst)::float8, sqlc.arg(seconds_per_token)::float8) >= 1
 RETURNING last_allowed,
           ip_rate_limit_refill(tokens, updated_at, sqlc.arg(now)::timestamptz, sqlc.arg(burst)::float8, sqlc.arg(seconds_per_token)::float8)::float8 AS available;
+
+-- Linhas ociosas além de 24 h (storage.ApplyRetention): baldes sem tráfego
+-- novo não passam pela limpeza oportunista de SpendIPRateLimitQuota.
+-- name: DeleteIdleIPRateLimits :execrows
+DELETE FROM ip_rate_limits
+ WHERE (bucket, key_hash) IN (
+    SELECT o.bucket, o.key_hash FROM ip_rate_limits o
+     WHERE o.updated_at < sqlc.arg(idle_before)::timestamptz
+     ORDER BY o.updated_at
+     LIMIT sqlc.arg(batch)::int
+       FOR UPDATE SKIP LOCKED);

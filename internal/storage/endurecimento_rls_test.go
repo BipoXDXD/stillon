@@ -444,3 +444,88 @@ func TestEndurecimentoRLSDesceESobe(t *testing.T) {
 		t.Errorf("depois de subir de novo: %q; queria %q", s, subida)
 	}
 }
+
+// Retenção de incidents (00060): sob InProberTx (app.scope = 'prober'),
+// DELETE recusa incidente aberto (resolved_at IS NULL) e aceita incidente
+// resolvido; o dono continua sem poder apagar nem incidente resolvido.
+func TestSondadorSoApagaIncidenteResolvido(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	dono := novoUsuario(t, pool)
+	alvo := novoAlvo(t, pool, dono, agora)
+	hb := novoHeartbeat(t, pool, dono, "hb")
+
+	resolvido := incidenteResolvidoEm(t, pool, alvo, agora.Add(-time.Hour))
+	abertoAlvo := incidenteDoSondador(t, pool, alvo)
+	abertoHB := novoIncidenteDeHeartbeat(t, pool, hb)
+
+	for nome, id := range map[string]uuid.UUID{"aberto de alvo": abertoAlvo, "aberto de heartbeat": abertoHB} {
+		t.Run("prober recusa "+nome, func(t *testing.T) {
+			var apagadas int64
+			err := emEscopo(t, pool, "app.scope", "prober", func(tx pgx.Tx) error {
+				tag, err := tx.Exec(ctx, `DELETE FROM incidents WHERE id = $1`, id)
+				apagadas = tag.RowsAffected()
+				return err
+			})
+			if err != nil || apagadas != 0 {
+				t.Errorf("sondador apagou %d linha(s) de %s (erro %v); queria 0 pela RLS", apagadas, nome, err)
+			}
+		})
+	}
+
+	if n := apagarEmEscopo(t, pool, projetoDoDono, dono.String(), "incidents", resolvido); n != 0 {
+		t.Errorf("dono apagou %d incidente(s) resolvido(s); queria 0 pela RLS", n)
+	}
+
+	var apagadas int64
+	err := emEscopo(t, pool, "app.scope", "prober", func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM incidents WHERE id = $1`, resolvido)
+		apagadas = tag.RowsAffected()
+		return err
+	})
+	if err != nil || apagadas != 1 {
+		t.Errorf("sondador apagando incidente resolvido: %d linha(s), erro %v; queria 1", apagadas, err)
+	}
+}
+
+func TestRetencaoIncidentesRLSDesceESobe(t *testing.T) {
+	ctx := context.Background()
+	versao := versaoDaMigration(t, "retencao_incidentes_rls")
+	dsn := testdb.EmptyDatabase(t)
+	if err := storage.MigrateUpTo(ctx, dsn, versao); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	estado := func() string {
+		t.Helper()
+		var s string
+		err := pool.QueryRow(ctx, `
+			SELECT (SELECT count(*) FROM pg_policy WHERE polrelid = 'incidents'::regclass AND polname = 'incidents_prober_delete')::text
+			       || '/' ||
+			       (SELECT count(*) FROM pg_indexes WHERE tablename = 'incidents' AND indexname = 'incidents_resolved_at_idx')::text`).Scan(&s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if got := estado(); got != "1/1" {
+		t.Fatalf("estado após up = %q; queria 1/1", got)
+	}
+	if err := storage.MigrateDownTo(ctx, dsn, versao-1); err != nil {
+		t.Fatalf("down da %d: %v", versao, err)
+	}
+	if got := estado(); got != "0/0" {
+		t.Errorf("estado após down = %q; queria 0/0", got)
+	}
+	if err := storage.MigrateUpTo(ctx, dsn, versao); err != nil {
+		t.Fatalf("subir de novo a %d: %v", versao, err)
+	}
+	if got := estado(); got != "1/1" {
+		t.Errorf("estado após re-up = %q; queria 1/1", got)
+	}
+}

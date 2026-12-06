@@ -304,3 +304,115 @@ func TestConsolidationWindowIncludesFromAndExcludesTo(t *testing.T) {
 			r.Bucket, r.Total, r.Ok, valor(r.P50), valor(r.Max), de)
 	}
 }
+
+func incidenteResolvidoEm(t *testing.T, pool *pgxpool.Pool, alvo uuid.UUID, resolvido time.Time) uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	id := novoID()
+	err := storage.InProberTx(ctx, pool, func(q *db.Queries) error {
+		if err := q.OpenIncident(ctx, db.OpenIncidentParams{
+			ID: id, TargetID: alvo, StartedAt: resolvido.Add(-time.Hour), Cause: "timeout",
+		}); err != nil {
+			return err
+		}
+		n, err := q.ResolveIncident(ctx, db.ResolveIncidentParams{ID: id, ResolvedAt: resolvido})
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			t.Fatalf("resolver incidente %s alterou %d linhas", id, n)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("criar incidente resolvido: %v", err)
+	}
+	return id
+}
+
+// DeleteOldIncidents: `resolved_at < agora - 13 meses`, exclusivo no corte.
+func TestRetentionIncidentsEdgeIsExclusiveAtTheCutoff(t *testing.T) {
+	pool := testdb.New(t)
+	dono := novoUsuario(t, pool)
+	alvo := novoAlvo(t, pool, dono, agora)
+	i := tresInstantes(agora.AddDate(0, -storage.IncidentsRetentionMonths, 0))
+	for _, em := range i {
+		incidenteResolvidoEm(t, pool, alvo, em)
+	}
+	if r := aplicarRetencao(t, pool, agora); r.DeletedIncidents != 1 {
+		t.Errorf("apagou %d incidentes, queria 1", r.DeletedIncidents)
+	}
+	conferirSobra(t, "incidentes", instantesQueSobraram(t, pool, `SELECT resolved_at FROM incidents ORDER BY resolved_at`), i)
+}
+
+// DeleteOldIncidents nunca apaga incidente aberto (resolved_at IS NULL) nem
+// incidente resolvido com notificação pendente.
+func TestRetentionIncidentsPreservesOpenAndPendingNotification(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	dono := novoUsuario(t, pool)
+	alvo := novoAlvo(t, pool, dono, agora)
+	canal := novoCanal(t, pool, dono, nil, time.Time{})
+	vencido := agora.AddDate(0, -storage.IncidentsRetentionMonths-1, 0)
+
+	// Incidente resolvido vencido com notificação pendente: preservado.
+	comPendente := incidenteResolvidoEm(t, pool, alvo, vencido)
+	notificacaoEm(t, pool, comPendente, canal, vencido)
+
+	// Incidente resolvido vencido sem notificação pendente (só enviada): apagado.
+	semPendente := incidenteResolvidoEm(t, pool, alvo, vencido.Add(-time.Hour))
+	notifEnviada := notificacaoEm(t, pool, semPendente, canal, vencido.Add(-time.Hour))
+	marcarEntregue(t, notifEnviada, vencido)
+
+	// Incidente aberto muito antigo: preservado (criado por último para respeitar
+	// incidents_one_open_per_target).
+	aberto := novoID()
+	if err := storage.InProberTx(ctx, pool, func(q *db.Queries) error {
+		return q.OpenIncident(ctx, db.OpenIncidentParams{
+			ID: aberto, TargetID: alvo, StartedAt: vencido, Cause: "timeout",
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if r := aplicarRetencao(t, pool, agora); r.DeletedIncidents != 1 {
+		t.Errorf("apagou %d incidentes, queria 1 (só o resolvido sem notificação pendente)", r.DeletedIncidents)
+	}
+	for _, id := range []uuid.UUID{aberto, comPendente} {
+		var existe bool
+		if err := testdb.Admin(t).QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM incidents WHERE id = $1)`, id).Scan(&existe); err != nil {
+			t.Fatal(err)
+		}
+		if !existe {
+			t.Errorf("incidente %s foi apagado indevidamente", id)
+		}
+	}
+	var apagadoExiste bool
+	if err := testdb.Admin(t).QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM incidents WHERE id = $1)`, semPendente).Scan(&apagadoExiste); err != nil {
+		t.Fatal(err)
+	}
+	if apagadoExiste {
+		t.Errorf("incidente vencido sem notificação pendente (%s) sobreviveu à retenção", semPendente)
+	}
+}
+
+// DeleteIdleIPRateLimits: `updated_at < agora - IPRateLimitsRetention`, exclusivo no corte.
+func TestRetentionIPRateLimitsEdgeIsExclusiveAtTheCutoff(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	i := tresInstantes(agora.Add(-storage.IPRateLimitsRetention))
+	for _, em := range i {
+		chave := make([]byte, 32)
+		copy(chave, novoID().String())
+		if _, err := testdb.Admin(t).Exec(ctx,
+			`INSERT INTO ip_rate_limits (bucket, key_hash, tokens, last_allowed, updated_at)
+			 VALUES ('login', $1, 5, true, $2)`, chave, em); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := aplicarRetencao(t, pool, agora); r.DeletedIPRateLimits != 1 {
+		t.Errorf("apagou %d limites de IP, queria 1", r.DeletedIPRateLimits)
+	}
+	conferirSobra(t, "limites de IP",
+		instantesQueSobraram(t, testdb.Admin(t), `SELECT updated_at FROM ip_rate_limits ORDER BY updated_at`), i)
+}

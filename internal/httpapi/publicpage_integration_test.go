@@ -215,3 +215,75 @@ func TestPublicPageIsCompressedWhenTheClientAccepts(t *testing.T) {
 		t.Errorf("HEAD deu %d com Content-Length %q; o GET sem gzip tem %d bytes", head.StatusCode, head.Header.Get("Content-Length"), len(b))
 	}
 }
+
+// Pausar ou apagar um alvo invalida imediatamente o cache quente de /p/{slug}
+// nesta instância, sem esperar o TTL de 30s.
+func TestPublicPageReflectsPausedAndDeletedTargetImmediately(t *testing.T) {
+	a := newAPI(t)
+	ctx := context.Background()
+	tok := tokenDe(t, a, a.userID)
+	if err := storage.EnsureChecksPartitions(ctx, a.pool, a.clk.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	var alvo alvoJSON
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/targets"), tok, map[string]any{
+		"name": "api-principal", "url": "https://api.exemplo.com/health", "interval_sec": 300, "enabled": true,
+	})
+	lerCorpo(t, resp, &alvo)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("criar alvo deu %d", resp.StatusCode)
+	}
+	err := storage.InProberTx(ctx, a.pool, func(q *db.Queries) error {
+		code := int32(200)
+		return q.InsertCheck(ctx, db.InsertCheckParams{
+			ID: uuid.Must(uuid.NewV7()), TargetID: uuid.MustParse(alvo.ID),
+			CheckedAt: a.clk.Now().Add(-time.Minute), Status: "up", LatencyMS: 25, StatusCode: &code,
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp = chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/status-pages"), tok, map[string]any{
+		"slug": "empresa", "title": "Empresa", "published": true,
+		"items": []map[string]any{{"target_id": alvo.ID, "display_name": "API Principal"}},
+	})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("criar página deu %d", resp.StatusCode)
+	}
+
+	// Aquece o cache em memória dentro da janela de 30s.
+	resp, corpo := getPublico(t, a, "/p/empresa")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(corpo, "Todos os sistemas funcionando.") || !strings.Contains(corpo, "API Principal") {
+		t.Fatalf("GET inicial deu %d:\n%s", resp.StatusCode, corpo)
+	}
+
+	a.clk.Advance(5 * time.Second)
+
+	// Pausar o alvo deve refletir imediatamente como Sem dados (unknown).
+	resp = chamar(t, a, http.MethodPatch, rotaNoPadrao(t, a.userID, "/targets/")+alvo.ID, tok, map[string]any{"enabled": false})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("pausar alvo deu %d", resp.StatusCode)
+	}
+	resp, corpo = getPublico(t, a, "/p/empresa")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(corpo, "Sem dados recentes de 1 serviço.") ||
+		!strings.Contains(corpo, "<span class=unknown>Sem dados</span>") || strings.Contains(corpo, "Todos os sistemas funcionando.") {
+		t.Errorf("após pausar alvo (ainda dentro de 30s), página não refletiu unknown na hora:\n%s", corpo)
+	}
+
+	a.clk.Advance(5 * time.Second)
+
+	// Apagar o alvo deve removê-lo imediatamente da página pública.
+	resp = chamar(t, a, http.MethodDelete, rotaNoPadrao(t, a.userID, "/targets/")+alvo.ID, tok, nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("apagar alvo deu %d", resp.StatusCode)
+	}
+	resp, corpo = getPublico(t, a, "/p/empresa")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(corpo, "Nenhum serviço nesta página.") || strings.Contains(corpo, "API Principal") {
+		t.Errorf("após apagar alvo (ainda dentro de 30s), página não removeu item na hora:\n%s", corpo)
+	}
+}

@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Alvo, ItemDoResumo } from '@/lib/api/schemas'
 import { dataHora, horaMinuto } from '@/lib/format'
 import { PROJETO_PADRAO, type ErroForcado } from '@/test/api-falsa'
@@ -37,6 +37,28 @@ describe('detalhe', () => {
     // Só o incidente deste alvo: a lista vem de /incidents?target_id=.
     const secao = screen.getByRole('region', { name: 'Incidentes recentes' })
     await waitFor(() => expect(within(secao).getAllByRole('listitem')).toHaveLength(1))
+  })
+
+  it('dois checks com o mesmo checked_at não geram aviso de chave duplicada no React', async () => {
+    const erroConsole = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const r = await renderizarPainel('/targets/alvo-1')
+      r.falsa.estado.alvos = [alvo()]
+      r.falsa.estado.serie = {
+        resolution: 'raw',
+        items: [
+          { checked_at: '2026-09-24T11:00:00Z', status: 'up', latency_ms: 100, status_code: 200, error_kind: null },
+          { checked_at: '2026-09-24T11:00:00Z', status: 'down', latency_ms: 10000, status_code: null, error_kind: 'timeout' },
+        ],
+      }
+      await r.cliente.refetchQueries()
+      const tabela = await screen.findByRole('table', { name: /200 checks mais recentes/ })
+      expect(within(tabela).getByText('100 ms')).toBeInTheDocument()
+      expect(within(tabela).getByText('Tempo esgotado')).toBeInTheDocument()
+      expect(erroConsole).not.toHaveBeenCalled()
+    } finally {
+      erroConsole.mockRestore()
+    }
   })
 
   // B6 do Plano 10: a série pede a janela pelo nome (?window=1h), e o
