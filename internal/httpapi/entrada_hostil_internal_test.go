@@ -164,8 +164,8 @@ func TestConsultaHostilE400NasListagens(t *testing.T) {
 		{"checks", noProjetoCaminho(alvos.Checks), "window=1h&from=2026-01-01T00:00:00Z", "window", invalido},
 		{"checks", noProjetoCaminho(alvos.Checks), "from=2026-01-02T00:00:00Z&to=2026-01-01T00:00:00Z", "from", invalido},
 		{"checks", noProjetoCaminho(alvos.Checks), "from=0001-01-01T00:00:00Z&to=9999-12-31T23:59:59Z", "from", foraDaFaixa},
-		{"cron-preview", batidas.CronPreview, "expr=*%20*%20*%20*%20*&timezone=UTC%00", "timezone", invalido},
-		{"cron-preview", batidas.CronPreview, "expr=*%20*%20*%20*%20*&timezone=" + strings.Repeat("a", 65), "timezone", invalido},
+		{"cron-preview", noProjetoCaminho(batidas.CronPreview), "expr=*%20*%20*%20*%20*&timezone=UTC%00", "timezone", invalido},
+		{"cron-preview", noProjetoCaminho(batidas.CronPreview), "expr=*%20*%20*%20*%20*&timezone=" + strings.Repeat("a", 65), "timezone", invalido},
 	}
 	for _, c := range especificos {
 		conferirConsultaHostil(t, c.nome, c.h, c.consulta, c.campo, c.motivo)

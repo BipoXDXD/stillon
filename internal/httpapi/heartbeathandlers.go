@@ -244,9 +244,10 @@ var parametrosDaPrevia = []string{"expr", "timezone"}
 
 // CronPreview é GET /heartbeats/cron-preview: quem julga a expressão é o
 // servidor, e o formulário mostra o que ele calculou. Sem estado e sem
-// recurso: nada de dono a filtrar, mas a rota é autenticada como as outras.
+// recurso: nada de dono a filtrar, mas está atrás de noProjetoRecurso (aceita
+// sessão humana ou API Key do projeto).
 func (h *HeartbeatHandlers) CronPreview(w http.ResponseWriter, r *http.Request) {
-	if _, ok := usuario(w, r); !ok {
+	if _, ok := escopo(w, r); !ok {
 		return
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)

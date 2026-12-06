@@ -79,7 +79,7 @@ func (q *Queries) GetStatusPage(ctx context.Context, projectID uuid.UUID) (Statu
 
 const insertStatusPage = `-- name: InsertStatusPage :exec
 INSERT INTO status_pages (id, user_id, slug, title, published, created_at, project_id)
-VALUES ($1, $2::uuid, $3, $4, $5,
+VALUES ($1, NULLIF($2::uuid, '00000000-0000-0000-0000-000000000000'::uuid), $3, $4, $5,
         $6, $7::uuid)
 `
 

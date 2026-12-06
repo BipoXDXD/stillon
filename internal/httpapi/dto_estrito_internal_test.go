@@ -37,6 +37,7 @@ func corposEstritos() map[string]corpoEstrito {
 	paginas, conta, sessao := &StatusPageHandlers{}, &AccountHandlers{}, &AuthHandlers{}
 	projetos, membros, convites := &ProjectHandlers{}, &MemberHandlers{}, &InvitationHandlers{}
 	manutencoes := &MaintenanceHandlers{}
+	chavesAPI := &APIKeyHandlers{}
 	// Ligado, para que o signup e o forgot passem do 404 e cheguem ao
 	// decoder; sem serviço nem Turnstile, chegar a eles é panic.
 	cadastro := &CadastroHandlers{config: ConfigCadastro{Habilitado: true}}
@@ -63,6 +64,7 @@ func corposEstritos() map[string]corpoEstrito {
 		"MemberHandlers.ChangeRole":       {handler: noProjetoCaminho(membros.ChangeRole), valido: `{"role":"viewer"}`},
 		"ProjectHandlers.ProposeTransfer": {handler: noProjetoCaminho(projetos.ProposeTransfer), valido: `{"user_id":"` + uuid.NewString() + `"}`},
 		"InvitationHandlers.Create":       {handler: noProjetoCaminho(convites.Create), valido: `{"email":"a@exemplo.com","role":"viewer"}`},
+		"APIKeyHandlers.Create":           {handler: noProjetoCaminho(chavesAPI.Create), valido: `{"name":"CI","scope":"read"}`},
 		"InvitationHandlers.Accept":       {handler: convites.Accept, valido: `{"token":"` + strings.Repeat("A", 43) + `"}`},
 		"AccountHandlers.ChangePassword":  {handler: conta.ChangePassword, valido: `{"current_password":"a","new_password":"b"}`},
 		"ExclusaoHandlers.Excluir":        {handler: (&ExclusaoHandlers{}).Excluir, valido: `{"password":"x","totp_code":""}`},

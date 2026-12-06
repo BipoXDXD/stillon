@@ -143,13 +143,13 @@ func TestListProjectsReturnsOwnProjectsWithRole(t *testing.T) {
 type recursosDoDono struct {
 	projeto, titular                                  string
 	alvo, incidente, hb, incidenteDoHB, canal, pagina string
-	convite, manutencao                               string
+	convite, manutencao, apiKey                       string
 }
 
 // dados são o que a resposta a outro usuário não pode trazer.
 func (r recursosDoDono) dados() []string {
-	return []string{r.alvo, r.incidente, r.hb, r.incidenteDoHB, r.canal, r.pagina, r.manutencao,
-		"webhook …6789", "pagina-do-dono", "Titulo-do-dono", "Vitrine-do-dono"}
+	return []string{r.alvo, r.incidente, r.hb, r.incidenteDoHB, r.canal, r.pagina, r.manutencao, r.apiKey,
+		"webhook …6789", "pagina-do-dono", "Titulo-do-dono", "Vitrine-do-dono", "Chave-do-dono"}
 }
 
 // caminho preenche o molde de uma gêmea: {projectID} com projeto, {id} com o
@@ -163,7 +163,7 @@ func (r recursosDoDono) caminho(t *testing.T, rota, projeto string) string {
 	recurso, _, _ := strings.Cut(resto, "/")
 	ids := map[string]string{
 		"targets": r.alvo, "incidents": r.incidente, "heartbeats": r.hb,
-		"channels": r.canal, "status-pages": r.pagina, "maintenances": r.manutencao,
+		"channels": r.canal, "status-pages": r.pagina, "maintenances": r.manutencao, "api-keys": r.apiKey,
 	}
 	trocas := map[string]string{
 		"{projectID}": projeto, "{id}": ids[recurso], "{incident_id}": r.incidenteDoHB, "{userID}": r.titular,
@@ -217,6 +217,8 @@ var corpoDaGemea = map[string]any{
 	"POST /api/v1/projects/{projectID}/titular-transfer":                            map[string]any{"user_id": "01900000-0000-7000-8000-000000000999"},
 	"POST /api/v1/projects/{projectID}/titular-transfer/accept":                     nil,
 	"DELETE /api/v1/projects/{projectID}/titular-transfer":                          nil,
+	"POST /api/v1/projects/{projectID}/api-keys":                                    map[string]any{"name": "Chave nova", "scope": "read"},
+	"DELETE /api/v1/projects/{projectID}/api-keys/{id}":                             nil,
 }
 
 // rotasGemeas separa, das rotas registradas, as gêmeas de leitura e as de
@@ -284,6 +286,13 @@ func prepararDono(t *testing.T, a *api, dono string) recursosDoDono {
 		t.Fatalf("criar a manutenção do dono deu %d: %s", stMW, corpoMW)
 	}
 	r.manutencao, _ = decodificar(t, corpoMW)["id"].(string)
+	stKey, bodyKey := lerCru(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/api-keys"), dono, map[string]any{
+		"name": "Chave-do-dono", "scope": "read",
+	})
+	if stKey != http.StatusCreated {
+		t.Fatalf("criar chave de API do dono deu %d: %s", stKey, bodyKey)
+	}
+	r.apiKey, _ = decodificar(t, bodyKey)["id"].(string)
 	return r
 }
 

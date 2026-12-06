@@ -192,7 +192,7 @@ INSERT INTO targets (id, user_id, name, url, method, interval_sec, timeout_ms,
                      expected_status, headers_enc, degraded_threshold_ms, enabled,
                      next_run_at, created_at, tls_warn, tls_warn_days, content_mode, content_value,
                      content_json_pointer, project_id)
-VALUES ($1, $2::uuid, $3, $4, $5,
+VALUES ($1, NULLIF($2::uuid, '00000000-0000-0000-0000-000000000000'::uuid), $3, $4, $5,
         $6, $7, $8,
         $9, $10, $11,
         $12, $13, $14,

@@ -106,12 +106,16 @@ func RateLimitUserCompartilhado(o Orcamentos, b BaldeUsuario, chaveIP []byte) fu
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			id, ok := UserID(r.Context())
-			if !ok {
+			var chaveRaw string
+			if id, ok := UserID(r.Context()); ok {
+				chaveRaw = "usuario:" + id.String()
+			} else if key, ok := APIKey(r.Context()); ok {
+				chaveRaw = "apikey:" + key.ID.String()
+			} else {
 				apierr.WriteError(w, r, apierr.CodeUnauthorized)
 				return
 			}
-			chave := crypto.HashIP(chaveIP, "usuario:"+id.String())
+			chave := crypto.HashIP(chaveIP, chaveRaw)
 			espera, permitido, err := o.Gastar(r.Context(), b.Nome, chave, b.ACada, b.Rajada)
 			if err != nil {
 				logarErroLimite(r, "limite por usuário", b.Nome, err)

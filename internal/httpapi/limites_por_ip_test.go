@@ -12,6 +12,7 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/BipoXDXD/stillon/internal/apikeys"
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/config"
 	"github.com/BipoXDXD/stillon/internal/discordlink"
@@ -129,6 +130,7 @@ func novaBancada(t *testing.T, ajustar func(*config.Config)) *bancada {
 	deps := httpapi.Deps{
 		Channels:        notify.NewChannelService(nil, nil, clk, nil, nil, cfg.PublicBaseURL),
 		StatusPages:     statuspage.NewService(nil, clk),
+		APIKeys:         apikeys.NewService(nil, clk),
 		Projects:        tenancy.NewService(repoFalso{}, clk),
 		Invitations:     convitesSemBanco(clk),
 		EmailConfirmado: conferidorQueConfirma{},

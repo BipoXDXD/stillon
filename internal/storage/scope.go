@@ -63,6 +63,76 @@ func InProjectTx(ctx context.Context, b Beginner, userID, projectID uuid.UUID,
 	})
 }
 
+// InProjectScopeTx executa fn no escopo do projeto de scope: por sessão de
+// usuário (InProjectTx) ou por API Key do projeto (inAPIKeyProjectTx).
+func InProjectScopeTx(ctx context.Context, b Beginner, scope tenancy.ProjectScope,
+	fn func(*db.Queries, tenancy.ProjectScope) error) error {
+	if scope.APIKeyID != uuid.Nil {
+		return inAPIKeyProjectTx(ctx, b, scope.APIKeyID, scope.ProjectID, fn)
+	}
+	return InProjectTx(ctx, b, scope.UserID, scope.ProjectID, fn)
+}
+
+func inAPIKeyProjectTx(ctx context.Context, b Beginner, apiKeyID, projectID uuid.UUID,
+	fn func(*db.Queries, tenancy.ProjectScope) error) error {
+	if projectID == uuid.Nil {
+		return ErrNoProject
+	}
+	if apiKeyID == uuid.Nil {
+		return ErrNoToken
+	}
+	tx, err := b.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transação: %w", err)
+	}
+	defer tx.Rollback(ctx) // no-op depois de Commit
+
+	q := db.New(tx)
+	if err := q.ScopeToChaveProjetoLookup(ctx, db.ScopeToChaveProjetoLookupParams{
+		ApiKeyID:  apiKeyID,
+		ProjectID: projectID,
+	}); err != nil {
+		return fmt.Errorf("definir escopo de lookup da API key: %w", err)
+	}
+	keyScope, err := q.ActiveChaveProjetoScope(ctx, db.ActiveChaveProjetoScopeParams{ID: apiKeyID, ProjectID: projectID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return tenancy.ErrProjectNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("conferir API key do projeto: %w", err)
+	}
+	var papel tenancy.Role
+	switch keyScope {
+	case "read":
+		papel = tenancy.RoleViewer
+	case "write":
+		papel = tenancy.RoleMember
+	default:
+		return fmt.Errorf("escopo gravado em project_api_keys: %q", keyScope)
+	}
+	if err := q.ClearAppScope(ctx); err != nil {
+		return fmt.Errorf("limpar escopo de autenticação da API key: %w", err)
+	}
+	if err := q.ScopeToProject(ctx, projectID); err != nil {
+		return fmt.Errorf("definir escopo do projeto: %w", err)
+	}
+	if err := fn(q, tenancy.ProjectScope{ProjectID: projectID, APIKeyID: apiKeyID, Role: papel}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// InAPIKeyAuthTx roda fn no escopo estrito de autenticação de API Key: expõe
+// apenas a linha de project_api_keys com key_hash = tokenHash e o projeto dela.
+func InAPIKeyAuthTx(ctx context.Context, b Beginner, tokenHash []byte, fn func(*db.Queries) error) error {
+	if len(tokenHash) != sha256.Size {
+		return ErrNoToken
+	}
+	return inTx(ctx, b,
+		`SELECT set_config('app.scope', 'apikey_auth', true), set_config('app.apikey_token_hash', $1, true)`,
+		hex.EncodeToString(tokenHash), fn)
+}
+
 // InProjectPgxTx é InProjectTx com o pgx.Tx cru, para o SQL sem query gerada
 // (as sementes dos testes): a mesma conferência de pertença, o mesmo erro e o
 // mesmo escopo. É aqui que app.project_id é ligado.

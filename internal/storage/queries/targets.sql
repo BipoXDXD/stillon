@@ -13,7 +13,7 @@ INSERT INTO targets (id, user_id, name, url, method, interval_sec, timeout_ms,
                      expected_status, headers_enc, degraded_threshold_ms, enabled,
                      next_run_at, created_at, tls_warn, tls_warn_days, content_mode, content_value,
                      content_json_pointer, project_id)
-VALUES (sqlc.arg(id), sqlc.arg(user_id)::uuid, sqlc.arg(name), sqlc.arg(url), sqlc.arg(method),
+VALUES (sqlc.arg(id), NULLIF(sqlc.arg(user_id)::uuid, '00000000-0000-0000-0000-000000000000'::uuid), sqlc.arg(name), sqlc.arg(url), sqlc.arg(method),
         sqlc.arg(interval_sec), sqlc.arg(timeout_ms), sqlc.arg(expected_status),
         sqlc.arg(headers_enc), sqlc.arg(degraded_threshold_ms), sqlc.arg(enabled),
         sqlc.arg(next_run_at), sqlc.arg(created_at), sqlc.arg(tls_warn),

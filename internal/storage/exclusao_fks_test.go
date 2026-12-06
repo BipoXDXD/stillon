@@ -35,6 +35,7 @@ func TestTodaFKParaUsersTemDestinoDecidido(t *testing.T) {
 		{"heartbeats", "user_id", "n"},
 		{"maintenance_windows", "created_by", "n"},
 		{"notif_channels", "user_id", "n"},
+		{"project_api_keys", "created_by", "n"},
 		{"project_invitations", "accepted_by", "c"},
 		{"project_invitations", "invited_by", "c"},
 		{"project_members", "user_id", "c"},

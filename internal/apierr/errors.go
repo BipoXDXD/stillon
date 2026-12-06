@@ -53,6 +53,8 @@ const (
 	CodeAlreadyMember       ErrorCode = "already_member"
 	CodeInvitationOther     ErrorCode = "invitation_other_account"
 	CodeTransferTarget      ErrorCode = "titular_transfer_target"
+	// #nosec G101 -- o regex do gosec bate no NOME da constante ("APIKey"); o valor é um código de erro da API, não um segredo.
+	CodeAPIKeyLimit ErrorCode = "api_key_limit_reached"
 	// A exclusão de conta (PR 6.3).
 	CodeAccountDeletionBlocked ErrorCode = "account_deletion_blocked"
 	CodeOperatorAccount        ErrorCode = "operator_account"
@@ -142,6 +144,7 @@ var errorTable = map[ErrorCode]struct {
 	// A exclusão de conta espera o vínculo com o Discord sair: desvincule e
 	// aguarde a remoção do cargo.
 	CodeDiscordLinkActive: {http.StatusConflict, "Desvincule a conta do Discord e aguarde a remoção antes de excluir a conta."},
+	CodeAPIKeyLimit:       {http.StatusConflict, "Limite de chaves de API atingido."},
 }
 
 // FieldError aponta o campo culpado de um 400. Field e Reason vêm de

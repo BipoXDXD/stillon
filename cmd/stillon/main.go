@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/BipoXDXD/stillon/internal/account"
+	"github.com/BipoXDXD/stillon/internal/apikeys"
 	"github.com/BipoXDXD/stillon/internal/auth"
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/config"
@@ -263,6 +264,7 @@ func run(ctx context.Context, cfg *config.Config) error {
 			Maintenances: maintenance.NewService(pool, clk, maintenance.ComAoInvalidarPaginaPublica(sp.InvalidateSlugs)),
 			Channels:     notify.NewChannelService(pool, box, clk, notify.NewDiscord(), verificador(cfg, enviador), cfg.PublicBaseURL),
 			StatusPages: sp,
+			APIKeys:     apikeys.NewService(pool, clk),
 			Pings:           heartbeat.NewPingService(pool, clk),
 			Heartbeats:      heartbeat.NewService(pool, clk),
 			Projects:        tenancy.NewService(pgstore.New(pool, pgstore.ComTetoDeRegrasPorHost(cfg.ContentRulesPerHost)), clk),

@@ -8,7 +8,7 @@
 INSERT INTO heartbeats (id, user_id, name, ping_token_hash, period_sec, cron_expr, timezone,
                         grace_sec, enabled, created_at, deadline_at, description, ping_resumes,
                         project_id)
-VALUES (sqlc.arg(id), sqlc.arg(user_id)::uuid, sqlc.arg(name), sqlc.arg(ping_token_hash),
+VALUES (sqlc.arg(id), NULLIF(sqlc.arg(user_id)::uuid, '00000000-0000-0000-0000-000000000000'::uuid), sqlc.arg(name), sqlc.arg(ping_token_hash),
         sqlc.narg(period_sec), sqlc.narg(cron_expr), sqlc.narg(timezone), sqlc.arg(grace_sec),
         sqlc.arg(enabled), sqlc.arg(created_at), sqlc.arg(deadline_at), sqlc.arg(description),
         sqlc.arg(ping_resumes), sqlc.arg(project_id)::uuid);

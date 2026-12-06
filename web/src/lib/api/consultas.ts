@@ -46,6 +46,7 @@ export const chaves = {
       manutencoes: [...p, 'maintenances'] as const,
       membros: [...p, 'members'] as const,
       convites: [...p, 'invitations'] as const,
+      chavesAPI: [...p, 'api-keys'] as const,
     }
   },
 }
@@ -362,4 +363,10 @@ export function useConvites() {
   const { api, chave } = useDoProjeto()
   const podeVer = usePode('invite_basic')
   return useQuery({ queryKey: chave.convites, queryFn: ({ signal }) => api.convites(signal), enabled: podeVer })
+}
+
+export function useChavesAPI() {
+  const { api, chave } = useDoProjeto()
+  const podeVer = usePode('manage_members')
+  return useQuery({ queryKey: chave.chavesAPI, queryFn: ({ signal }) => api.chavesAPI(signal), enabled: podeVer })
 }

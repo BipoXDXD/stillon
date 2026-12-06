@@ -328,6 +328,11 @@ function Formulario({ pagina, alvos }: { pagina: PaginaDeStatus | null; alvos: A
   )
 }
 
+function urlDoBadge(publicUrl: string, slug: string): string {
+  const origem = new URL(publicUrl, window.location.origin).origin
+  return `${origem}/badge/${slug}.svg`
+}
+
 export function PaginaStatusPage() {
   const paginas = usePaginas()
   const alvos = useAlvos()
@@ -335,12 +340,22 @@ export function PaginaStatusPage() {
     ok: 'Link copiado.',
     falha: 'Não foi possível copiar. Selecione o link e copie à mão.',
   })
+  const { copiado: badgeCopiado, copiar: copiarBadge } = useCopiar({
+    ok: 'URL do badge copiada.',
+    falha: 'Não foi possível copiar. Selecione a URL do badge e copie à mão.',
+  })
+  const { copiado: markdownCopiado, copiar: copiarMarkdown } = useCopiar({
+    ok: 'Markdown do badge copiado.',
+    falha: 'Não foi possível copiar. Selecione o trecho Markdown e copie à mão.',
+  })
   return (
     <>
       <Titulo aba="Status page">Status page</Titulo>
       <EstadoDaConsulta consulta={paginas}>
         {(d) => {
           const pagina = d.items[0] ?? null
+          const badgeUrl = pagina ? urlDoBadge(pagina.public_url, pagina.slug) : ''
+          const markdownBadge = pagina ? `[![Status ${pagina.title}](${badgeUrl})](${pagina.public_url})` : ''
           return (
             <>
               {pagina && (
@@ -364,6 +379,25 @@ export function PaginaStatusPage() {
                     </div>
                   ) : (
                     <p className="text-sm text-suave">A página só fica acessível depois de publicada.</p>
+                  )}
+                  {pagina.published && (
+                    <div className="mt-4 space-y-3 border-t border-borda pt-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-sm font-semibold">Badge SVG para README</p>
+                        <img src={`/badge/${pagina.slug}.svg`} alt={`Badge de status de ${pagina.title}`} />
+                      </div>
+                      <code className="block break-all rounded-padrao border border-borda bg-fundo p-2 font-mono text-meta">
+                        {markdownBadge}
+                      </code>
+                      <div className="flex flex-wrap gap-2">
+                        <Botao tipo="secundario" tamanho="pequeno" onClick={() => copiarBadge(badgeUrl)}>
+                          {badgeCopiado ? 'URL do badge copiada' : 'Copiar URL do badge'}
+                        </Botao>
+                        <Botao tipo="secundario" tamanho="pequeno" onClick={() => copiarMarkdown(markdownBadge)}>
+                          {markdownCopiado ? 'Markdown copiado' : 'Copiar Markdown'}
+                        </Botao>
+                      </div>
+                    </div>
                   )}
                 </div>
               )}

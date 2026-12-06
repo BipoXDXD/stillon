@@ -419,6 +419,25 @@ describe('status page', () => {
     expect(botao).toHaveTextContent(/^Copiar$/)
     falha.mockRestore()
   })
+
+  it('mostra prévia e Markdown do Badge SVG somente quando a página está publicada', async () => {
+    const r = await renderizarPainel('/status-pages')
+    r.falsa.estado.paginas = [{ ...salva(), published: false }]
+    await r.cliente.refetchQueries()
+    await screen.findByText('A página só fica acessível depois de publicada.')
+    expect(screen.queryByText('Badge SVG para README')).not.toBeInTheDocument()
+
+    r.falsa.estado.paginas = [salva()]
+    await r.cliente.refetchQueries()
+    expect(await screen.findByText('Badge SVG para README')).toBeInTheDocument()
+    const preview = screen.getByRole('img', { name: 'Badge de status de Minha salva' })
+    expect(preview).toHaveAttribute('src', '/badge/minha.svg')
+
+    await r.usuario.click(screen.getByRole('button', { name: 'Copiar Markdown' }))
+    expect(await navigator.clipboard.readText()).toBe(
+      '[![Status Minha salva](http://localhost:5173/badge/minha.svg)](http://localhost:5173/p/minha)',
+    )
+  })
 })
 
 function salva(p: Partial<{ items: { target_id: string; display_name: string }[] }> = {}) {

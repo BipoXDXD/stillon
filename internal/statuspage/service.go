@@ -48,7 +48,7 @@ func NewService(pool *pgxpool.Pool, clk clock.Clock) *Service {
 // foi criada.
 func (s *Service) Get(ctx context.Context, scope tenancy.ProjectScope) (Page, error) {
 	var p Page
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermRead); err != nil {
 			return err
 		}
@@ -75,7 +75,7 @@ func (s *Service) Create(ctx context.Context, scope tenancy.ProjectScope, in Inp
 		return Page{}, err
 	}
 	var p Page
-	err = storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err = storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermManageStatusPage); err != nil {
 			return err
 		}
@@ -107,7 +107,7 @@ func (s *Service) Create(ctx context.Context, scope tenancy.ProjectScope, in Inp
 func (s *Service) Update(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID, patch Patch) (Page, error) {
 	var p Page
 	var slugAntigo string
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermManageStatusPage); err != nil {
 			return err
 		}

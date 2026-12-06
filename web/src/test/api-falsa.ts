@@ -4,6 +4,7 @@ import type {
   Alvo,
   AtualizacaoDeStatus,
   Canal,
+  ChaveAPI,
   Check,
   Convite,
   EventoDeHeartbeat,
@@ -112,6 +113,7 @@ export const ERROS_DO_SERVIDOR = {
   // Os códigos da vinculação com o Discord.
   discord_already_linked: 409,
   discord_link_active: 409,
+  api_key_limit_reached: 409,
 } as const
 
 type ErrosDoServidor = typeof ERROS_DO_SERVIDOR
@@ -217,6 +219,7 @@ function novosRecursos() {
     canais: [] as Entrada<typeof Canal>[],
     paginas: [] as Entrada<typeof PaginaDeStatus>[],
     manutencoes: [] as Entrada<typeof Manutencao>[],
+    chavesAPI: [] as Entrada<typeof ChaveAPI>[],
     // Quanto as respostas das rotas deste projeto demoram: a resposta de um
     // projeto que chega depois da troca para outro.
     atrasoMs: 0,
@@ -245,7 +248,10 @@ export type ProjetoFalso = {
 // Os DTOs de entrada das rotas da equipe.
 const CAMPOS_DO_PAPEL = ['role']
 const CAMPOS_DO_CONVITE = ['email', 'role']
+const CAMPOS_DA_CHAVE_API = ['name', 'scope']
 const CAMPOS_DA_TRANSFERENCIA = ['user_id']
+const LIMITE_DE_CHAVES_API = 5
+let proxChaveAPI = 0
 const PAPEIS_CONHECIDOS: readonly unknown[] = ['owner', 'manager', 'member', 'viewer']
 const ehPapelConhecido = (x: unknown): x is PapelConhecido => PAPEIS_CONHECIDOS.includes(x)
 // tenancy.LimitesDe(false).MembrosPorProjeto: o teto quando o projeto não traz
@@ -1252,6 +1258,39 @@ export function criarApiFalsa() {
         pf.pendente = null
         return new HttpResponse(null, { status: 204 })
       })),
+
+      rotaP('get', '/api-keys', estrita([], exige('manage_members', ({ pf }) =>
+        HttpResponse.json({ items: pf.recursos.chavesAPI }),
+      ))),
+      rotaP('post', '/api-keys', exigeEmailConfirmado(estrita(CAMPOS_DA_CHAVE_API, exige('manage_members', ({ pf, corpo }) => {
+        const nome = typeof corpo.name === 'string' ? corpo.name.trim() : ''
+        if (!nome) return erro(400, 'validation_failed', [{ field: 'name', reason: 'required' }])
+        if (nome.length > 100) return erro(400, 'validation_failed', [{ field: 'name', reason: 'too_long' }])
+        if (corpo.scope !== 'read' && corpo.scope !== 'write') {
+          return erro(400, 'validation_failed', [{ field: 'scope', reason: 'invalid' }])
+        }
+        if (pf.recursos.chavesAPI.length >= LIMITE_DE_CHAVES_API) return erro(409, 'api_key_limit_reached')
+        const id = `key-${++proxChaveAPI}`
+        const sufixo = id.replace(/[^a-zA-Z0-9_-]/g, '').padEnd(4, '0').slice(0, 4)
+        const token = `stillon_pk_${sufixo}_${'A'.repeat(38)}`
+        const criada: Entrada<typeof ChaveAPI> = {
+          id,
+          project_id: pf.projeto.id,
+          name: nome,
+          prefix: token.slice(0, 15),
+          scope: corpo.scope,
+          last_used_at: null,
+          created_at: agora().toISOString(),
+        }
+        pf.recursos.chavesAPI.push(criada)
+        return HttpResponse.json({ ...criada, token }, { status: 201 })
+      })))),
+      rotaP('delete', '/api-keys/:id', estrita([], exige('manage_members', ({ pf, params }) => {
+        const idx = pf.recursos.chavesAPI.findIndex((k) => k.id === params.id)
+        if (idx === -1) return erro(404, 'not_found')
+        pf.recursos.chavesAPI.splice(idx, 1)
+        return new HttpResponse(null, { status: 204 })
+      }))),
     ]
   }
 

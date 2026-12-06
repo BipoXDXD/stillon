@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BipoXDXD/stillon/internal/account"
+	"github.com/BipoXDXD/stillon/internal/apikeys"
 	"github.com/BipoXDXD/stillon/internal/auth"
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/config"
@@ -85,6 +86,7 @@ func apiSemBanco(t *testing.T) (*httptest.Server, *clock.Fake) {
 		Incidents:       history.NewService(pool, clk),
 		Channels:        notify.NewChannelService(pool, box, clk, &discordFalso{}, &carteiroFalso{}, cfg.PublicBaseURL),
 		StatusPages:     statuspage.NewService(pool, clk),
+		APIKeys:         apikeys.NewService(pool, clk),
 		Pings:           heartbeat.NewPingService(pool, clk),
 		Heartbeats:      heartbeat.NewService(pool, clk),
 		Projects:        tenancy.NewService(pgstore.New(pool), clk),
@@ -165,6 +167,7 @@ func TestBancoForaNaoVazaNadaEmNenhumaRota(t *testing.T) {
 		// Configuração pública do formulário: não consulta o banco.
 		"GET /api/v1/auth/signup-config": {status: http.StatusOK},
 		"GET /readyz":                    {status: http.StatusServiceUnavailable, codigo: "unavailable"},
+		"GET /badge/{slug}":              {status: http.StatusServiceUnavailable, pagina: true},
 		"GET /p/{slug}":                  {status: http.StatusServiceUnavailable, pagina: true},
 		"GET /verify/{token}":            {status: http.StatusInternalServerError, pagina: true},
 		"POST /verify/{token}":           {status: http.StatusInternalServerError, pagina: true},
@@ -202,7 +205,7 @@ func TestBancoForaNaoVazaNadaEmNenhumaRota(t *testing.T) {
 	// limite por IP, que também está no banco.
 	for _, operacao := range []string{
 		"conferir sessão", "limite por IP", "rotacionar sessão", "revogar sessão",
-		"registrar ping", "status page pública", "verificar token", "confirmar token",
+		"registrar ping", "badge público", "status page pública", "verificar token", "confirmar token",
 	} {
 		if !strings.Contains(registrado, operacao) {
 			t.Errorf("o log não registrou a falha de %q:\n%.2000s", operacao, registrado)
@@ -224,6 +227,9 @@ func (c cenarioSemBanco) caminho(modelo string) string {
 	return curingaDeRota.ReplaceAllStringFunc(modelo, func(curinga string) string {
 		switch curinga {
 		case "{slug}":
+			if strings.HasPrefix(modelo, "/badge/") {
+				return c.slug + ".svg"
+			}
 			return c.slug
 		case "{token}":
 			return c.tokenDeURL

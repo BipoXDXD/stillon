@@ -88,7 +88,7 @@ func (s *Service) Create(ctx context.Context, scope tenancy.ProjectScope, in Inp
 	// O alvo nasce vencido: a primeira sonda sai no próximo tick, e quem
 	// cadastrou vê o estado em segundos, não depois de um intervalo inteiro.
 	now := s.clk.Now()
-	err = storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err = storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
 		}
@@ -207,7 +207,7 @@ func inserirAlvo(ctx context.Context, q *db.Queries, sc tenancy.ProjectScope, p 
 // Get lê um alvo do projeto (PermRead). Alvo de outro projeto é ErrNotFound.
 func (s *Service) Get(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID) (Target, error) {
 	var out Target
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermRead); err != nil {
 			return err
 		}
@@ -234,7 +234,7 @@ func (s *Service) List(ctx context.Context, scope tenancy.ProjectScope, before *
 		limit = DefaultPageSize
 	}
 	var out []Target
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermRead); err != nil {
 			return err
 		}
@@ -277,7 +277,7 @@ func (s *Service) List(ctx context.Context, scope tenancy.ProjectScope, before *
 func (s *Service) Update(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID, p Patch) (Target, error) {
 	var out Target
 	var slug string
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
 		}
@@ -639,7 +639,7 @@ func sobrescrever[T any](destino, novo *T) {
 // ErrNotFound.
 func (s *Service) Delete(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID) error {
 	var slug string
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
 		}
@@ -697,7 +697,7 @@ func (s *Service) Checks(ctx context.Context, scope tenancy.ProjectScope, id uui
 	if to.Sub(from) > MaxChecksWindow {
 		out.Resolution = Resolution1h
 	}
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermRead); err != nil {
 			return err
 		}

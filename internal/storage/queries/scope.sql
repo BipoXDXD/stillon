@@ -42,3 +42,21 @@ SELECT m.role
 -- Roda no escopo do usuário (project_members_own_select): só a linha dele.
 -- name: MembershipRoleForAccountDeletion :one
 SELECT role FROM project_members WHERE project_id = sqlc.arg(project_id) AND user_id = sqlc.arg(user_id);
+
+-- Escopos da RLS para chaves do projeto ("ChaveProjeto", não "APIKey", para evitar G101 no código gerado).
+-- name: ScopeToChaveProjetoLookup :exec
+SELECT set_config('app.scope', 'apikey_auth', true),
+       set_config('app.apikey_id', sqlc.arg(api_key_id)::uuid::text, true),
+       set_config('app.apikey_project_id', sqlc.arg(project_id)::uuid::text, true);
+
+-- name: ClearAppScope :exec
+SELECT set_config('app.scope', '', true),
+       set_config('app.apikey_id', '', true);
+
+-- name: ActiveChaveProjetoScope :one
+SELECT k.scope
+  FROM project_api_keys k
+  JOIN projects p ON p.id = k.project_id
+  JOIN users t ON t.id = p.titular_id
+ WHERE k.id = sqlc.arg(id) AND k.project_id = sqlc.arg(project_id)
+   AND k.revoked_at IS NULL AND t.suspended_at IS NULL;

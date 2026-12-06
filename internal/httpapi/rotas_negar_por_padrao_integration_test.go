@@ -34,6 +34,7 @@ var rotasPublicas = map[string]string{
 	"GET /verify/{token}":                "a credencial é o token no caminho, aberto pelo e-mail",
 	"POST /verify/{token}":               "a credencial é o token no caminho, aberto pelo e-mail",
 	"GET /p/{slug}":                      "a página de status é pública por definição",
+	"GET /badge/{slug}":                  "badge SVG público da status page publicada",
 	"POST /ping/{token}":                 "a credencial é o token no caminho, enviado por uma tarefa agendada",
 	"POST /ping/{token}/start":           "a credencial é o token no caminho, enviado por uma tarefa agendada",
 	"POST /ping/{token}/fail":            "a credencial é o token no caminho, enviado por uma tarefa agendada",
@@ -45,7 +46,7 @@ var rotasPublicas = map[string]string{
 // montagens são os registros sem método da raiz de Routes: cada um entrega o
 // prefixo a uma cadeia cujas rotas, com método, a enumeração já cobre. "/" é
 // o painel, estático e público. Montagem nova entra aqui só de propósito.
-var montagens = []string{"/", "/api/", "/healthz", "/p/", "/ping/", "/readyz", "/verify/"}
+var montagens = []string{"/", "/api/", "/badge/", "/healthz", "/p/", "/ping/", "/readyz", "/verify/"}
 
 // TestEveryRegisteredRouteDeniesByDefault enumera as rotas registradas nos
 // fontes (o ServeMux não as expõe) e exige 401 unauthorized sem credencial em

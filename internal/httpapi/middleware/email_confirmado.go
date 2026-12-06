@@ -28,6 +28,14 @@ type ConferidorDeEmail interface {
 func ExigeEmailConfirmado(c ConferidorDeEmail) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if key, ok := APIKey(r.Context()); ok {
+				if !key.EmailVerified {
+					apierr.WriteError(w, r, apierr.CodeEmailNotVerified)
+					return
+				}
+				next.ServeHTTP(w, r)
+				return
+			}
 			userID, ok := UserID(r.Context())
 			if !ok {
 				apierr.WriteError(w, r, apierr.CodeUnauthorized)

@@ -11,6 +11,27 @@ import (
 	"github.com/google/uuid"
 )
 
+const activeChaveProjetoScope = `-- name: ActiveChaveProjetoScope :one
+SELECT k.scope
+  FROM project_api_keys k
+  JOIN projects p ON p.id = k.project_id
+  JOIN users t ON t.id = p.titular_id
+ WHERE k.id = $1 AND k.project_id = $2
+   AND k.revoked_at IS NULL AND t.suspended_at IS NULL
+`
+
+type ActiveChaveProjetoScopeParams struct {
+	ID        uuid.UUID
+	ProjectID uuid.UUID
+}
+
+func (q *Queries) ActiveChaveProjetoScope(ctx context.Context, arg ActiveChaveProjetoScopeParams) (string, error) {
+	row := q.db.QueryRow(ctx, activeChaveProjetoScope, arg.ID, arg.ProjectID)
+	var scope string
+	err := row.Scan(&scope)
+	return scope, err
+}
+
 const activeMembershipRole = `-- name: ActiveMembershipRole :one
 SELECT m.role
   FROM project_members m
@@ -38,6 +59,16 @@ func (q *Queries) ActiveMembershipRole(ctx context.Context, arg ActiveMembership
 	return role, err
 }
 
+const clearAppScope = `-- name: ClearAppScope :exec
+SELECT set_config('app.scope', '', true),
+       set_config('app.apikey_id', '', true)
+`
+
+func (q *Queries) ClearAppScope(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, clearAppScope)
+	return err
+}
+
 const membershipRoleForAccountDeletion = `-- name: MembershipRoleForAccountDeletion :one
 SELECT role FROM project_members WHERE project_id = $1 AND user_id = $2
 `
@@ -56,6 +87,23 @@ func (q *Queries) MembershipRoleForAccountDeletion(ctx context.Context, arg Memb
 	var role string
 	err := row.Scan(&role)
 	return role, err
+}
+
+const scopeToChaveProjetoLookup = `-- name: ScopeToChaveProjetoLookup :exec
+SELECT set_config('app.scope', 'apikey_auth', true),
+       set_config('app.apikey_id', $1::uuid::text, true),
+       set_config('app.apikey_project_id', $2::uuid::text, true)
+`
+
+type ScopeToChaveProjetoLookupParams struct {
+	ApiKeyID  uuid.UUID
+	ProjectID uuid.UUID
+}
+
+// Escopos da RLS para chaves do projeto ("ChaveProjeto", não "APIKey", para evitar G101 no código gerado).
+func (q *Queries) ScopeToChaveProjetoLookup(ctx context.Context, arg ScopeToChaveProjetoLookupParams) error {
+	_, err := q.db.Exec(ctx, scopeToChaveProjetoLookup, arg.ApiKeyID, arg.ProjectID)
+	return err
 }
 
 const scopeToProject = `-- name: ScopeToProject :exec

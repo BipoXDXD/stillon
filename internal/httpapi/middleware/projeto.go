@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/BipoXDXD/stillon/internal/apierr"
+	"github.com/BipoXDXD/stillon/internal/apikeys"
 	"github.com/BipoXDXD/stillon/internal/observability"
 	"github.com/BipoXDXD/stillon/internal/tenancy"
 )
@@ -40,6 +41,28 @@ func Projeto(ctx context.Context) (tenancy.ProjectScope, bool) {
 func ProjetoDoCaminho(res ResolvedorDeProjeto) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if key, ok := APIKey(r.Context()); ok {
+				projectID, err := uuid.Parse(r.PathValue("projectID"))
+				if err != nil || projectID == uuid.Nil || projectID != key.ProjectID {
+					apierr.WriteError(w, r, apierr.CodeNotFound)
+					return
+				}
+				if key.Scope == apikeys.ScopeRead && r.Method != http.MethodGet && r.Method != http.MethodHead {
+					apierr.WriteError(w, r, apierr.CodeForbidden)
+					return
+				}
+				role := tenancy.RoleViewer
+				if key.Scope == apikeys.ScopeWrite {
+					role = tenancy.RoleMember
+				}
+				sc := tenancy.ProjectScope{
+					ProjectID: key.ProjectID,
+					APIKeyID:  key.ID,
+					Role:      role,
+				}
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), projectKey{}, sc)))
+				return
+			}
 			userID, ok := UserID(r.Context())
 			if !ok {
 				apierr.WriteError(w, r, apierr.CodeUnauthorized)

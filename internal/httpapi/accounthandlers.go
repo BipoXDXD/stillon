@@ -165,6 +165,22 @@ func (h *AccountHandlers) exigirSessaoViva(next http.Handler) http.Handler {
 	})
 }
 
+// exigirSessaoOuAPIKey permite requisições já autenticadas por API Key de
+// projeto nas rotas de recursos do projeto; sessões JWT seguem passando pela
+// conferência de família viva.
+func (h *AccountHandlers) exigirSessaoOuAPIKey(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := middleware.APIKey(r.Context()); ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if _, _, ok := h.sessaoViva(w, r); !ok {
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // ListSessions é GET /sessions. O DTO é construído campo a campo: nada de IP,
 // hash, vencimento nem id de linha.
 func (h *AccountHandlers) ListSessions(w http.ResponseWriter, r *http.Request) {

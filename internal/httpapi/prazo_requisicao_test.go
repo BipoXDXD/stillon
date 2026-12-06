@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BipoXDXD/stillon/internal/account"
+	"github.com/BipoXDXD/stillon/internal/apikeys"
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/config"
 	"github.com/BipoXDXD/stillon/internal/crypto"
@@ -173,6 +174,7 @@ func rotasSemBancoCom(t *testing.T, cfg *config.Config, ping func(context.Contex
 	d := httpapi.Deps{
 		Channels:        notify.NewChannelService(nil, nil, clk, nil, nil, cfg.PublicBaseURL),
 		StatusPages:     statuspage.NewService(nil, clk),
+		APIKeys:         apikeys.NewService(nil, clk),
 		Projects:        tenancy.NewService(repoFalso{}, clk),
 		Invitations:     convitesSemBanco(clk),
 		EmailConfirmado: conferidorQueConfirma{},
@@ -298,6 +300,7 @@ func TestRoutesRecusaDepsSemProjects(t *testing.T) {
 	httpapi.Routes(ctx, cfg, httpapi.Deps{
 		Channels:        notify.NewChannelService(nil, nil, clk, nil, nil, cfg.PublicBaseURL),
 		StatusPages:     statuspage.NewService(nil, clk),
+		APIKeys:         apikeys.NewService(nil, clk),
 		Projects:        nil,
 		EmailConfirmado: conferidorQueConfirma{},
 		Cadastro:        contaPublicaFalsa{}, Recuperacao: contaPublicaFalsa{}, Turnstile: turnstileQueRecusa{},
@@ -325,6 +328,7 @@ func TestRoutesRecusaDepsSemEmailConfirmado(t *testing.T) {
 	httpapi.Routes(ctx, cfg, httpapi.Deps{
 		Channels:    notify.NewChannelService(nil, nil, clk, nil, nil, cfg.PublicBaseURL),
 		StatusPages: statuspage.NewService(nil, clk),
+		APIKeys:     apikeys.NewService(nil, clk),
 		Projects:    tenancy.NewService(repoFalso{}, clk),
 		Invitations: convitesSemBanco(clk),
 		Clock:       clk,
@@ -348,6 +352,7 @@ func TestRoutesRecusaDepsSemCadastroPublico(t *testing.T) {
 		{"Recuperacao", "account.Recuperacao", func(d *httpapi.Deps) { d.Recuperacao = nil }},
 		{"Turnstile", "turnstile.Verificador", func(d *httpapi.Deps) { d.Turnstile = nil }},
 		{"Exportacao", "exportacao.Novo", func(d *httpapi.Deps) { d.Exportacao = nil }},
+		{"APIKeys", "apikeys.NewService", func(d *httpapi.Deps) { d.APIKeys = nil }},
 	}
 	for _, c := range casos {
 		t.Run(c.campo, func(t *testing.T) {
@@ -358,6 +363,7 @@ func TestRoutesRecusaDepsSemCadastroPublico(t *testing.T) {
 			deps := httpapi.Deps{
 				Channels:        notify.NewChannelService(nil, nil, clk, nil, nil, cfg.PublicBaseURL),
 				StatusPages:     statuspage.NewService(nil, clk),
+				APIKeys:         apikeys.NewService(nil, clk),
 				Projects:        tenancy.NewService(repoFalso{}, clk),
 				Invitations:     convitesSemBanco(clk),
 				EmailConfirmado: conferidorQueConfirma{},
@@ -441,6 +447,7 @@ func TestVerifyAplicaOPrazoDaConfiguracao(t *testing.T) {
 	rotas := httpapi.Routes(ctx, cfg, httpapi.Deps{
 		Channels:        notify.NewChannelService(pool, box, clk, &discordFalso{}, &carteiroFalso{}, cfg.PublicBaseURL),
 		StatusPages:     statuspage.NewService(nil, clk),
+		APIKeys:         apikeys.NewService(nil, clk),
 		Projects:        tenancy.NewService(repoFalso{}, clk),
 		Invitations:     convitesSemBanco(clk),
 		EmailConfirmado: conferidorQueConfirma{},
