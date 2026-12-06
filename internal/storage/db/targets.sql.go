@@ -79,7 +79,7 @@ const getTarget = `-- name: GetTarget :one
 SELECT id, user_id, name, url, method, interval_sec, timeout_ms,
        expected_status, headers_enc, degraded_threshold_ms, enabled, next_run_at,
        created_at, tls_warn, content_mode, content_value, content_json_pointer,
-       project_id
+       project_id, tls_warn_days
   FROM targets WHERE project_id = $1::uuid AND id = $2
 `
 
@@ -110,6 +110,7 @@ func (q *Queries) GetTarget(ctx context.Context, arg GetTargetParams) (Target, e
 		&i.ContentValue,
 		&i.ContentJsonPointer,
 		&i.ProjectID,
+		&i.TlsWarnDays,
 	)
 	return i, err
 }
@@ -118,7 +119,7 @@ const getTargetForUpdate = `-- name: GetTargetForUpdate :one
 SELECT id, user_id, name, url, method, interval_sec, timeout_ms,
        expected_status, headers_enc, degraded_threshold_ms, enabled, next_run_at,
        created_at, tls_warn, content_mode, content_value, content_json_pointer,
-       project_id
+       project_id, tls_warn_days
   FROM targets WHERE project_id = $1::uuid AND id = $2 FOR UPDATE
 `
 
@@ -152,6 +153,7 @@ func (q *Queries) GetTargetForUpdate(ctx context.Context, arg GetTargetForUpdate
 		&i.ContentValue,
 		&i.ContentJsonPointer,
 		&i.ProjectID,
+		&i.TlsWarnDays,
 	)
 	return i, err
 }
@@ -188,13 +190,14 @@ const insertTarget = `-- name: InsertTarget :exec
 
 INSERT INTO targets (id, user_id, name, url, method, interval_sec, timeout_ms,
                      expected_status, headers_enc, degraded_threshold_ms, enabled,
-                     next_run_at, created_at, tls_warn, content_mode, content_value,
+                     next_run_at, created_at, tls_warn, tls_warn_days, content_mode, content_value,
                      content_json_pointer, project_id)
 VALUES ($1, $2::uuid, $3, $4, $5,
         $6, $7, $8,
         $9, $10, $11,
-        $12, $13, $14, $15,
-        $16, $17, $18::uuid)
+        $12, $13, $14,
+        COALESCE(NULLIF($15::smallint, 0), 14), $16,
+        $17, $18, $19::uuid)
 `
 
 type InsertTargetParams struct {
@@ -212,6 +215,7 @@ type InsertTargetParams struct {
 	NextRunAt           time.Time
 	CreatedAt           time.Time
 	TlsWarn             bool
+	TlsWarnDays         int16
 	ContentMode         *string
 	ContentValue        *string
 	ContentJsonPointer  *string
@@ -243,6 +247,7 @@ func (q *Queries) InsertTarget(ctx context.Context, arg InsertTargetParams) erro
 		arg.NextRunAt,
 		arg.CreatedAt,
 		arg.TlsWarn,
+		arg.TlsWarnDays,
 		arg.ContentMode,
 		arg.ContentValue,
 		arg.ContentJsonPointer,
@@ -687,7 +692,7 @@ const listTargets = `-- name: ListTargets :many
 SELECT id, user_id, name, url, method, interval_sec, timeout_ms,
        expected_status, headers_enc, degraded_threshold_ms, enabled, next_run_at,
        created_at, tls_warn, content_mode, content_value, content_json_pointer,
-       project_id
+       project_id, tls_warn_days
   FROM targets
  WHERE project_id = $1::uuid
    AND ($2::uuid IS NULL OR id < $2::uuid)
@@ -731,6 +736,7 @@ func (q *Queries) ListTargets(ctx context.Context, arg ListTargetsParams) ([]Tar
 			&i.ContentValue,
 			&i.ContentJsonPointer,
 			&i.ProjectID,
+			&i.TlsWarnDays,
 		); err != nil {
 			return nil, err
 		}
@@ -972,9 +978,10 @@ UPDATE targets
        expected_status = $6, headers_enc = $7,
        degraded_threshold_ms = $8, enabled = $9,
        next_run_at = $10, tls_warn = $11,
-       content_mode = $12, content_value = $13,
-       content_json_pointer = $14
- WHERE project_id = $15::uuid AND id = $16
+       tls_warn_days = COALESCE(NULLIF($12::smallint, 0), tls_warn_days),
+       content_mode = $13, content_value = $14,
+       content_json_pointer = $15
+ WHERE project_id = $16::uuid AND id = $17
 `
 
 type UpdateTargetParams struct {
@@ -989,6 +996,7 @@ type UpdateTargetParams struct {
 	Enabled             bool
 	NextRunAt           time.Time
 	TlsWarn             bool
+	TlsWarnDays         int16
 	ContentMode         *string
 	ContentValue        *string
 	ContentJsonPointer  *string
@@ -1009,6 +1017,7 @@ func (q *Queries) UpdateTarget(ctx context.Context, arg UpdateTargetParams) erro
 		arg.Enabled,
 		arg.NextRunAt,
 		arg.TlsWarn,
+		arg.TlsWarnDays,
 		arg.ContentMode,
 		arg.ContentValue,
 		arg.ContentJsonPointer,

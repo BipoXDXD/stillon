@@ -183,6 +183,7 @@ export const Alvo = z.object({
   // O aviso de certificado (o interruptor entra no painel no PR 7) e a última
   // leitura da validade; null enquanto nenhuma sonda leu o certificado.
   tls_warn: z.boolean(),
+  tls_warn_days: z.number().int().default(14),
   tls: z.object({ not_after: instante, observed_at: instante }).nullable(),
   content_rule: RegraDeConteudo.nullable(),
   created_at: instante,
@@ -407,7 +408,7 @@ export const ListaDeIncidentesDeHeartbeat = z.object({ items: z.array(IncidenteD
 
 // Os tipos que esta versão conhece: o teste de contrato exige um caso do Go
 // para cada um.
-export const TiposConhecidosDeCanal = z.enum(['discord', 'email'])
+export const TiposConhecidosDeCanal = z.enum(['discord', 'email', 'webhook'])
 
 // Um tipo de canal que uma versão posterior do servidor criou (piso de
 // rollback) vira 'desconhecido', pelo mesmo motivo do `desconhecido` acima: a
@@ -426,6 +427,10 @@ export const Canal = z.object({
   last_failure_at: instante.nullable(),
 })
 export type Canal = z.infer<typeof Canal>
+
+// Resposta do POST /channels: webhook traz signing_secret uma única vez.
+export const CanalCriado = Canal.extend({ signing_secret: z.string().min(1).optional() })
+export type CanalCriado = z.infer<typeof CanalCriado>
 
 export const ListaDeCanais = z.object({ items: z.array(Canal) })
 

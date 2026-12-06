@@ -660,7 +660,7 @@ describe('canais: tipo desconhecido', () => {
     const r = await renderizarPainel('/channels')
     // As chaves a mais vêm da versão posterior; o parse as descarta.
     const webhook = {
-      ...canal({ id: 'c2', kind: 'webhook', hint: 'Ops', status: 'pending' }),
+      ...canal({ id: 'c2', kind: 'pagerduty' as never, hint: 'Ops', status: 'pending' }),
       name: 'Ops',
       rev: 1,
       send_down: true,
@@ -692,8 +692,8 @@ describe('canais: tipo desconhecido', () => {
     const nomeAntes = `criado em ${dataHora(antes)}`
     const nomeDepois = `criado em ${dataHora(depois)}`
     r.falsa.estado.canais = [
-      canal({ id: 'c1', kind: 'webhook', hint: '', created_at: antes }),
-      canal({ id: 'c2', kind: 'webhook', hint: '', created_at: depois }),
+      canal({ id: 'c1', kind: 'pagerduty' as never, hint: '', created_at: antes }),
+      canal({ id: 'c2', kind: 'pagerduty' as never, hint: '', created_at: depois }),
     ]
     await r.cliente.refetchQueries()
     expect(await screen.findByText(nomeAntes)).toBeInTheDocument()
@@ -724,5 +724,37 @@ describe('canais: tipo desconhecido', () => {
     const { kind: _semKind, ...semKind } = canal()
     expect(Canal.safeParse(semKind).success).toBe(false)
     expect(Canal.safeParse({ ...canal(), kind: 3 }).success).toBe(false)
+  })
+})
+
+describe('canais: webhook assinado', () => {
+  it('cadastra Webhook (HMAC), explica assinatura e exibe segredo copiável uma única vez', async () => {
+    const r = await renderizarPainel('/channels')
+    await clicarNovoCanal(r)
+    const dialogo = await screen.findByRole('dialog')
+
+    await r.usuario.click(within(dialogo).getByLabelText('Webhook (HMAC)', { selector: 'input[type=radio]' }))
+    expect(within(dialogo).getByText(/X-StillOn-Timestamp/)).toBeInTheDocument()
+    expect(within(dialogo).getByText(/X-StillOn-Signature/)).toBeInTheDocument()
+
+    await r.usuario.type(within(dialogo).getByLabelText('URL do webhook'), 'https://hooks.exemplo.com/stillon?token=segredo')
+    await r.usuario.click(within(dialogo).getByRole('button', { name: 'Cadastrar canal' }))
+
+    expect(r.falsa.corpos('POST /projects/:projectId/channels')).toEqual([
+      { kind: 'webhook', url: 'https://hooks.exemplo.com/stillon?token=segredo' },
+    ])
+
+    const dialogoSegredo = await screen.findByRole('dialog', { name: 'Segredo de assinatura do webhook' })
+    const codigo = within(dialogoSegredo).getByText(/^whsec_/)
+    expect(codigo.textContent).toMatch(/^whsec_[A-Za-z0-9_-]+$/)
+
+    await r.usuario.click(within(dialogoSegredo).getByRole('button', { name: 'Copiar segredo do webhook' }))
+    expect(within(dialogoSegredo).getByRole('button', { name: 'Copiar segredo do webhook' })).toHaveTextContent('Copiado')
+
+    await r.usuario.click(within(dialogoSegredo).getByRole('button', { name: 'Já guardei' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Segredo de assinatura do webhook' })).not.toBeInTheDocument())
+
+    expect(await screen.findByText('hooks.exemplo.com/…')).toBeInTheDocument()
+    expect(screen.queryByText(/token=segredo/)).not.toBeInTheDocument()
   })
 })

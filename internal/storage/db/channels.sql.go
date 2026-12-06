@@ -108,7 +108,7 @@ func (q *Queries) FindChannelByVerification(ctx context.Context, tokenHash []byt
 
 const getChannel = `-- name: GetChannel :one
 SELECT id, user_id, kind, config_enc, verified_at, verify_token_hash,
-       verify_expires_at, enabled, created_at, project_id
+       verify_expires_at, enabled, created_at, project_id, signing_secret_enc
   FROM notif_channels WHERE project_id = $1::uuid AND id = $2
 `
 
@@ -131,6 +131,7 @@ func (q *Queries) GetChannel(ctx context.Context, arg GetChannelParams) (NotifCh
 		&i.Enabled,
 		&i.CreatedAt,
 		&i.ProjectID,
+		&i.SigningSecretEnc,
 	)
 	return i, err
 }
@@ -182,24 +183,26 @@ func (q *Queries) GetChannelView(ctx context.Context, arg GetChannelViewParams) 
 }
 
 const insertChannel = `-- name: InsertChannel :exec
-INSERT INTO notif_channels (id, user_id, kind, config_enc, verified_at,
+INSERT INTO notif_channels (id, user_id, kind, config_enc, signing_secret_enc, verified_at,
                             verify_token_hash, verify_expires_at, enabled, created_at,
                             project_id)
 VALUES ($1, $2::uuid, $3, $4,
-        $5, $6, $7,
-        true, $8, $9::uuid)
+        $5, $6,
+        $7, $8,
+        true, $9, $10::uuid)
 `
 
 type InsertChannelParams struct {
-	ID              uuid.UUID
-	UserID          uuid.UUID
-	Kind            string
-	ConfigEnc       []byte
-	VerifiedAt      *time.Time
-	VerifyTokenHash []byte
-	VerifyExpiresAt *time.Time
-	CreatedAt       time.Time
-	ProjectID       uuid.UUID
+	ID               uuid.UUID
+	UserID           uuid.UUID
+	Kind             string
+	ConfigEnc        []byte
+	SigningSecretEnc []byte
+	VerifiedAt       *time.Time
+	VerifyTokenHash  []byte
+	VerifyExpiresAt  *time.Time
+	CreatedAt        time.Time
+	ProjectID        uuid.UUID
 }
 
 // user_id é quem criou o canal; project_id é NOT NULL e obrigatório no escopo
@@ -210,6 +213,7 @@ func (q *Queries) InsertChannel(ctx context.Context, arg InsertChannelParams) er
 		arg.UserID,
 		arg.Kind,
 		arg.ConfigEnc,
+		arg.SigningSecretEnc,
 		arg.VerifiedAt,
 		arg.VerifyTokenHash,
 		arg.VerifyExpiresAt,

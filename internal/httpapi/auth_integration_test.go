@@ -78,8 +78,9 @@ type api struct {
 	// fichaPorPedido faz o relógio andar uma ficha da conta a cada pedido de
 	// a.cliente() (ver apiComFichaPorPedido).
 	fichaPorPedido bool
-	// discord e email substituem os envios de verificação dos canais.
+	// discord, webhook e email substituem os envios de verificação dos canais.
 	discord *discordFalso
+	webhook *webhookFalso
 	email   *carteiroFalso
 	// conta grava os e-mails de conta (confirmação, "já tem conta",
 	// redefinição); turnstile é o verificador ligado ao siteverify falso.
@@ -175,7 +176,7 @@ func montarAPI(t *testing.T, ajustar func(*config.Config), ajustarDeps func(*htt
 	}
 	segundoFator := auth.NewTOTP(pool, box, "StillOn")
 
-	discord, email := &discordFalso{}, &carteiroFalso{}
+	discord, webhook, email := &discordFalso{}, &webhookFalso{}, &carteiroFalso{}
 	contas := account.NewService(pool, segundoFator, clk, cfg.IPHashKey)
 	// O cadastro público sai ligado, com o siteverify falso que aceita o
 	// token das chaves de teste da Cloudflare.
@@ -194,7 +195,7 @@ func montarAPI(t *testing.T, ajustar func(*config.Config), ajustarDeps func(*htt
 		Targets:         targets.NewService(pool, box, clk, targets.ComAoInvalidarPaginaPublica(sp.InvalidateSlugs)),
 		Incidents:       history.NewService(pool, clk),
 		Maintenances:    maintenance.NewService(pool, clk, maintenance.ComAoInvalidarPaginaPublica(sp.InvalidateSlugs)),
-		Channels:        notify.NewChannelService(pool, box, clk, discord, email, cfg.PublicBaseURL),
+		Channels:        notify.NewChannelService(pool, box, clk, discord, email, cfg.PublicBaseURL).WithWebhook(webhook),
 		StatusPages:     sp,
 		Pings:           heartbeat.NewPingService(pool, clk),
 		Heartbeats:      heartbeat.NewService(pool, clk),
@@ -213,7 +214,7 @@ func montarAPI(t *testing.T, ajustar func(*config.Config), ajustarDeps func(*htt
 	}
 	srv := httptest.NewServer(httpapi.Routes(ctx, cfg, deps))
 	t.Cleanup(srv.Close)
-	return &api{srv: srv, pool: pool, clk: clk, userID: userID, discord: discord, email: email,
+	return &api{srv: srv, pool: pool, clk: clk, userID: userID, discord: discord, webhook: webhook, email: email,
 		conta: emailsDeConta, turnstile: desafio, ctx: ctx, cfg: cfg, deps: deps}
 }
 

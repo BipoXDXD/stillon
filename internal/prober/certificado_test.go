@@ -10,6 +10,8 @@ import (
 	"math/big"
 	"testing"
 	"time"
+
+	"github.com/BipoXDXD/stillon/internal/storage/db"
 )
 
 var t0 = time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
@@ -321,4 +323,51 @@ func TestSubstituirValidadeComDesvioDeRelogio(t *testing.T) {
 			t.Fatalf("menor: (%+v, %v), queria ({%v %v}, true)", nova, gravar, pior, agora)
 		}
 	})
+}
+
+func TestCertificadoEmAvisoRespeitaTLSWarnDays(t *testing.T) {
+	agora := time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC)
+
+	if got := DiasRestantesTLS(agora.Add(14*24*time.Hour), agora); got != 14 {
+		t.Fatalf("14 dias exatos = %d, esperava 14", got)
+	}
+	if got := DiasRestantesTLS(agora.Add(14*24*time.Hour+time.Second), agora); got != 15 {
+		t.Fatalf("14 dias + 1s = %d, esperava 15", got)
+	}
+	if got := DiasRestantesTLS(agora, agora); got != 0 {
+		t.Fatalf("vencendo agora = %d, esperava 0", got)
+	}
+
+	casos := []struct {
+		nome        string
+		tlsWarn     bool
+		warnDays    int32
+		faltando    time.Duration
+		esperaAviso bool
+	}{
+		{"7 dias no limite", true, 7, 7 * 24 * time.Hour, true},
+		{"7 dias fora por 1s", true, 7, 7*24*time.Hour + time.Second, false},
+		{"14 dias no limite", true, 14, 14 * 24 * time.Hour, true},
+		{"14 dias fora por 1s", true, 14, 14*24*time.Hour + time.Second, false},
+		{"30 dias no limite", true, 30, 30 * 24 * time.Hour, true},
+		{"30 dias fora por 1s", true, 30, 30*24*time.Hour + time.Second, false},
+		{"padrao 14 quando 0", true, 0, 14 * 24 * time.Hour, true},
+		{"padrao 14 quando 0 fora", true, 0, 15 * 24 * time.Hour, false},
+		{"tls_warn false desliga", false, 30, 24 * time.Hour, false},
+	}
+	for _, tc := range casos {
+		t.Run(tc.nome, func(t *testing.T) {
+			notAfter := agora.Add(tc.faltando)
+			if got := CertificadoEmAviso(tc.tlsWarn, tc.warnDays, notAfter, agora); got != tc.esperaAviso {
+				t.Fatalf("CertificadoEmAviso = %v, esperava %v", got, tc.esperaAviso)
+			}
+			alvo := db.ClaimDueTargetsRow{TlsWarn: tc.tlsWarn, TlsWarnDays: int16(tc.warnDays)}
+			if got := AvisoTLSDoAlvo(alvo, notAfter, agora); got != tc.esperaAviso {
+				t.Fatalf("AvisoTLSDoAlvo = %v, esperava %v", got, tc.esperaAviso)
+			}
+		})
+	}
+	if CertificadoEmAviso(true, 14, time.Time{}, agora) {
+		t.Fatal("validade zero nao deve gerar aviso")
+	}
 }

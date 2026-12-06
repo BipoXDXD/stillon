@@ -34,6 +34,7 @@ UPDATE targets t
  WHERE t.id IN (SELECT id FROM lote)
 RETURNING t.id, t.project_id, t.url, t.method, t.timeout_ms, t.expected_status,
           t.headers_enc, t.degraded_threshold_ms, t.interval_sec,
+          t.tls_warn, t.tls_warn_days,
           t.content_mode, t.content_value, t.content_json_pointer
 `
 
@@ -52,6 +53,8 @@ type ClaimDueTargetsRow struct {
 	HeadersEnc          []byte
 	DegradedThresholdMS *int32
 	IntervalSec         int32
+	TlsWarn             bool
+	TlsWarnDays         int16
 	ContentMode         *string
 	ContentValue        *string
 	ContentJsonPointer  *string
@@ -109,6 +112,8 @@ func (q *Queries) ClaimDueTargets(ctx context.Context, arg ClaimDueTargetsParams
 			&i.HeadersEnc,
 			&i.DegradedThresholdMS,
 			&i.IntervalSec,
+			&i.TlsWarn,
+			&i.TlsWarnDays,
 			&i.ContentMode,
 			&i.ContentValue,
 			&i.ContentJsonPointer,

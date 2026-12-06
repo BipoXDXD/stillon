@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BipoXDXD/stillon/internal/clock"
+	"github.com/BipoXDXD/stillon/internal/config"
 	"github.com/BipoXDXD/stillon/internal/crypto"
 	"github.com/BipoXDXD/stillon/internal/storage"
 	"github.com/BipoXDXD/stillon/internal/storage/db"
@@ -61,6 +62,11 @@ type DiscordTester interface {
 	SendTest(ctx context.Context, dest crypto.Secret) error
 }
 
+// WebhookTester manda o ping assinado de teste no cadastro. *Webhook satisfaz.
+type WebhookTester interface {
+	SendTest(ctx context.Context, dest, signingSecret crypto.Secret) error
+}
+
 // VerificationMailer manda o link de verificação. *Resend satisfaz.
 // Um mailer sujeito a cotas sinaliza a supressão com ErrVerificationSuppressed.
 // conta é quem pediu a verificação (o teto diário por conta).
@@ -80,6 +86,9 @@ type Channel struct {
 	// (channel_health). Zero e "" quando nunca falhou de vez.
 	LastFailureAt time.Time
 	LastError     Reason
+	// SigningSecret só é preenchido uma única vez no retorno de Create para
+	// KindWebhook; nunca é listado nem persistido em claro.
+	SigningSecret crypto.Secret
 }
 
 type ChannelStatus string
@@ -112,10 +121,12 @@ type ChannelInput struct {
 // e a definitiva, com a trava, na gravação. A verificação por link
 // (CheckToken, ConfirmToken) não sabe nada de projeto.
 type ChannelService struct {
-	pool    *pgxpool.Pool
-	box     *crypto.Box
-	clk     clock.Clock
-	discord DiscordTester
+	pool         *pgxpool.Pool
+	box          *crypto.Box
+	clk          clock.Clock
+	discord      DiscordTester
+	webhook      WebhookTester
+	requireHTTPS bool
 	// email é nil quando o operador não configurou o Resend: cadastrar
 	// e-mail responde erro de validação no campo kind.
 	email   VerificationMailer
@@ -130,10 +141,20 @@ type ChannelService struct {
 // Passe um email nil (a interface nil, e não um *Resend nil) para desligar
 // o e-mail.
 func NewChannelService(pool *pgxpool.Pool, box *crypto.Box, clk clock.Clock, discord DiscordTester, email VerificationMailer, publicBaseURL string) *ChannelService {
+	requireHTTPS := config.EhHTTPS(publicBaseURL)
 	return &ChannelService{
-		pool: pool, box: box, clk: clk, discord: discord, email: email,
-		baseURL: strings.TrimSuffix(publicBaseURL, "/"),
+		pool: pool, box: box, clk: clk, discord: discord,
+		webhook:      NewWebhook(WithWebhookHTTPS(requireHTTPS), WithWebhookClock(clk)),
+		requireHTTPS: requireHTTPS,
+		email:        email,
+		baseURL:      strings.TrimSuffix(publicBaseURL, "/"),
 	}
+}
+
+// WithWebhook troca o testador de webhook (útil em testes).
+func (s *ChannelService) WithWebhook(w WebhookTester) *ChannelService {
+	s.webhook = w
+	return s
 }
 
 // Create (PermManageChannels) verifica o destino ANTES de gravar: a mensagem
@@ -193,6 +214,23 @@ func (s *ChannelService) Create(ctx context.Context, scope tenancy.ProjectScope,
 			return Channel{}, ErrDeliveryFailed
 		}
 		out.Status = StatusPending
+	case KindWebhook:
+		secret, err := newWebhookSecret()
+		if err != nil {
+			return Channel{}, err
+		}
+		secretSealed, err := sealSigningSecret(s.box, scope.ProjectID, id, secret)
+		if err != nil {
+			return Channel{}, err
+		}
+		p.SigningSecretEnc = secretSealed
+		if err := s.webhook.SendTest(envio, crypto.Secret(dest), secret); err != nil {
+			slog.Warn("mensagem de teste do webhook falhou", "motivo", motivo(err))
+			return Channel{}, ErrDeliveryFailed
+		}
+		p.VerifiedAt = &now
+		out.Status = StatusVerified
+		out.SigningSecret = secret
 	}
 
 	err = storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
@@ -219,6 +257,15 @@ func (s *ChannelService) validar(in ChannelInput) (string, error) {
 			return "", &ValidationError{"url", ReasonRequired}
 		}
 		if ValidateDiscordURL(u) != nil {
+			return "", &ValidationError{"url", ReasonInvalid}
+		}
+		return u, nil
+	case KindWebhook:
+		u := strings.TrimSpace(in.URL)
+		if u == "" {
+			return "", &ValidationError{"url", ReasonRequired}
+		}
+		if ValidateWebhookURL(u, s.requireHTTPS) != nil {
 			return "", &ValidationError{"url", ReasonInvalid}
 		}
 		return u, nil

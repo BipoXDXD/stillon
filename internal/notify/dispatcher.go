@@ -426,13 +426,23 @@ func (d *Dispatcher) tentar(envios context.Context, n db.ClaimDueNotificationsRo
 		return desfecho{status: statusFailed, reason: ReasonInvalidChannel}
 	}
 
-	ctx, cancel := context.WithTimeout(envios, d.sendTimeout)
-	defer cancel()
-	err = canal.Send(ctx, dest, Event{
-		NotificationID: n.ID, Kind: n.Event, TargetName: n.TargetName,
+	ev := Event{
+		NotificationID: n.ID, IncidentID: n.IncidentID, Kind: n.Event, TargetName: n.TargetName,
 		StartedAt: n.StartedAt, ResolvedAt: storage.TimeOrZero(n.ResolvedAt), QueuedAt: n.CreatedAt, Cause: n.Cause,
 		ClosedByResume: n.ClosedByResume,
-	})
+	}
+
+	ctx, cancel := context.WithTimeout(envios, d.sendTimeout)
+	defer cancel()
+	if sn, ok := canal.(SignedNotifier); ok {
+		segredo, errSegredo := openSigningSecret(d.box, n.ProjectID, n.ChannelID, n.SigningSecretEnc)
+		if errSegredo != nil {
+			return desfecho{status: statusFailed, reason: ReasonInvalidChannel}
+		}
+		err = sn.SendSigned(ctx, dest, segredo, ev)
+	} else {
+		err = canal.Send(ctx, dest, ev)
+	}
 	if err == nil {
 		return desfecho{status: statusSent}
 	}

@@ -147,6 +147,7 @@ const CAMPOS_DO_ALVO = [
   'headers',
   'tags',
   'tls_warn',
+  'tls_warn_days',
   'content_rule',
 ]
 const CAMPOS_DA_REGRA = { content_rule: ['mode', 'value', 'json_pointer'] }
@@ -160,7 +161,7 @@ const STATUS_DO_INCIDENTE = ['investigating', 'identified', 'monitoring', 'resol
 const STATUS_DA_MANUTENCAO = ['scheduled', 'in_progress', 'completed']
 // Os campos do PATCH em que null é 400, na ordem de recusouNulo no servidor. Nos
 // outros (tags, description, headers, degraded_threshold_ms), null limpa.
-const OBRIGATORIOS_DO_ALVO = ['name', 'url', 'method', 'interval_sec', 'timeout_ms', 'expected_status', 'enabled', 'tls_warn']
+const OBRIGATORIOS_DO_ALVO = ['name', 'url', 'method', 'interval_sec', 'timeout_ms', 'expected_status', 'enabled', 'tls_warn', 'tls_warn_days']
 const OBRIGATORIOS_DO_HEARTBEAT = ['name', 'schedule', 'grace_sec', 'enabled', 'ping_resumes']
 const OBRIGATORIOS_DA_PAGINA = ['slug', 'title', 'published', 'items']
 const PROVAS_DO_2FA = ['password', 'code', 'recovery_code']
@@ -684,6 +685,9 @@ export function criarApiFalsa() {
       }),
       rotaR('get', '/targets', ({ r, request }) => paginar(r.alvos, request)),
       criarRecurso('/targets', estrita(CAMPOS_DO_ALVO, ({ r, corpo }) => {
+        if (corpo.tls_warn_days !== undefined && ![7, 14, 30].includes(corpo.tls_warn_days as number)) {
+          return erro(400, 'validation_failed', [{ field: 'tls_warn_days', reason: 'invalid' }])
+        }
         const alvo = {
           id: `alvo-${r.alvos.length + 1}`,
           name: String(corpo.name),
@@ -699,6 +703,7 @@ export function criarApiFalsa() {
           // Como o servidor: o aviso de certificado nasce ligado, e a leitura
           // só existe depois da primeira sonda.
           tls_warn: corpo.tls_warn !== false,
+          tls_warn_days: typeof corpo.tls_warn_days === 'number' ? corpo.tls_warn_days : 14,
           tls: null,
           content_rule: regraDaResposta(corpo.content_rule),
           created_at: agora().toISOString(),
@@ -713,6 +718,9 @@ export function criarApiFalsa() {
       rotaR('patch', '/targets/:id', estrita(CAMPOS_DO_ALVO, ({ r, params, corpo }) => {
         const recusa = recusaDeNulos(corpo, OBRIGATORIOS_DO_ALVO)
         if (recusa) return recusa
+        if ('tls_warn_days' in corpo && ![7, 14, 30].includes(corpo.tls_warn_days as number)) {
+          return erro(400, 'validation_failed', [{ field: 'tls_warn_days', reason: 'invalid' }])
+        }
         const a = r.alvos.find((x) => x.id === params.id)
         if (!a) return erro(404, 'not_found')
         const { headers, content_rule, ...resto } = corpo
@@ -968,10 +976,21 @@ export function criarApiFalsa() {
       rotaR('get', '/channels', ({ r }) => HttpResponse.json({ items: r.canais })),
       criarRecurso('/channels', estrita(['kind', 'url', 'email'], ({ r, corpo }) => {
         const email = corpo.kind === 'email'
+        const webhook = corpo.kind === 'webhook'
+        let hint = email ? 'd***@exemplo.com' : 'discord.com/…/abcd'
+        if (webhook) {
+          try {
+            const u = new URL(String(corpo.url))
+            const host = u.host.toLowerCase()
+            hint = u.search !== '' || (u.pathname !== '' && u.pathname !== '/') ? `${host}/…` : host
+          } catch {
+            hint = 'webhook'
+          }
+        }
         const c = {
           id: `canal-${r.canais.length + 1}`,
-          kind: email ? ('email' as const) : ('discord' as const),
-          hint: email ? 'd***@exemplo.com' : 'discord.com/…/abcd',
+          kind: email ? ('email' as const) : webhook ? ('webhook' as const) : ('discord' as const),
+          hint,
           status: email ? ('pending' as const) : ('verified' as const),
           enabled: true,
           created_at: agora().toISOString(),
@@ -979,7 +998,7 @@ export function criarApiFalsa() {
           last_failure_at: null,
         }
         r.canais.push(c)
-        return HttpResponse.json(c, { status: 201 })
+        return HttpResponse.json(webhook ? { ...c, signing_secret: `whsec_${'a'.repeat(24)}` } : c, { status: 201 })
       })),
       // ChannelHandlers.Delete e Resend: canal que não existe é 404.
       rotaR('delete', '/channels/:id', ({ r, params }) => {

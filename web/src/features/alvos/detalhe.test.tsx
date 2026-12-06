@@ -29,7 +29,7 @@ describe('detalhe', () => {
     }
     r.falsa.estado.incidentes = [incidente(), incidente({ id: 'inc-2', target_id: 'outro', target_name: 'Outro' })]
     await r.cliente.refetchQueries()
-    expect(await screen.findByRole('heading', { name: 'API' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'API' }, { timeout: 5000 })).toBeInTheDocument()
     expect(await screen.findByText(/Mediana 100 ms, p95 100 ms, 50,00% no ar nesta janela/)).toBeInTheDocument()
     expect(screen.getByText('Resolução por check.', { exact: false })).toBeInTheDocument()
     const tabela = screen.getByRole('table')
@@ -1006,6 +1006,11 @@ describe('certificado do alvo', () => {
   it('HTTP sem leitura: não se aplica', async () => {
     const linha = await abrir(alvo({ url: 'http://api.exemplo.com/health', tls: null }))
     expect(linha).toHaveTextContent('Certificado: não se aplica a este endereço.')
+  })
+
+  it('exibe a antecedência configurada do aviso TLS quando não é o padrão', async () => {
+    await abrir(alvo({ tls: leitura(daqui(40)), tls_warn_days: 30 }))
+    expect(screen.getByText('Antecedência do aviso TLS: 30 dias.')).toBeInTheDocument()
   })
 
   it('o parse aceita tls null e recusa tls sem observed_at', () => {

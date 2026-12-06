@@ -38,6 +38,7 @@ type Target struct {
 	HeaderNames         []string
 	Tags                []string // normalizadas e ordenadas; nunca nil
 	TLSWarn             bool
+	TLSWarnDays         int32
 	TLS                 *CertificateReading // nil: o sondador ainda não leu um certificado do host
 	ContentRule         *ContentRule        // nil: sonda só pelo status
 	CreatedAt           time.Time
@@ -64,6 +65,8 @@ type Input struct {
 	DegradedThresholdMS *int32
 	Enabled             bool
 	TLSWarn             bool // o padrão (true) é da camada HTTP, como Enabled
+	SetTLSWarnDays      bool
+	TLSWarnDays         int32 // zero com SetTLSWarnDays=false usa DefaultTLSWarnDays (14)
 	Headers             map[string]string
 	Tags                []string
 	ContentRule         *ContentRule
@@ -75,6 +78,7 @@ type Input struct {
 type Patch struct {
 	Name, URL, Method                      *string
 	IntervalSec, TimeoutMS, ExpectedStatus *int32
+	TLSWarnDays                            *int32
 	SetDegradedThreshold                   bool
 	DegradedThresholdMS                    *int32
 	Enabled, TLSWarn                       *bool
@@ -125,6 +129,7 @@ const (
 	DefaultTimeoutMS           int32 = 10000
 	DefaultExpectedStatus      int32 = 200
 	DefaultDegradedThresholdMS int32 = 2000
+	DefaultTLSWarnDays         int32 = 14
 
 	DefaultPageSize int32 = 50
 	// MaxPageSize é o mesmo número de tenancy.LimitesDe(true).Alvos, o maior

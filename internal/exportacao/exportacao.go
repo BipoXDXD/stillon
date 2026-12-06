@@ -150,6 +150,7 @@ type alvo struct {
 	Enabled             bool              `json:"enabled"`
 	CreatedAt           time.Time         `json:"created_at"`
 	TLSWarn             bool              `json:"tls_warn"`
+	TLSWarnDays         int16             `json:"tls_warn_days"`
 	ContentMode         *string           `json:"content_mode"`
 	ContentValue        *string           `json:"content_value"`
 	ContentJSONPointer  *string           `json:"content_json_pointer"`
@@ -532,7 +533,7 @@ func (s *Servico) lerAlvos(ctx context.Context, q *db.Queries, projectID uuid.UU
 				ID: t.ID, Name: t.Name, URL: t.URL, Method: t.Method, IntervalSec: t.IntervalSec,
 				TimeoutMS: t.TimeoutMS, ExpectedStatus: t.ExpectedStatus, Headers: nomes,
 				DegradedThresholdMS: t.DegradedThresholdMS, Enabled: t.Enabled, CreatedAt: t.CreatedAt,
-				TLSWarn: t.TlsWarn, ContentMode: t.ContentMode, ContentValue: t.ContentValue,
+				TLSWarn: t.TlsWarn, TLSWarnDays: t.TlsWarnDays, ContentMode: t.ContentMode, ContentValue: t.ContentValue,
 				ContentJSONPointer: t.ContentJsonPointer, Tags: tags[t.ID],
 			}
 			if a.Tags == nil {

@@ -8,6 +8,7 @@ import {
   Convite,
   AgendamentoEditavel,
   Canal,
+  CanalCriado,
   ConfirmacaoTotp,
   ConfigDoCadastro,
   DiscordStatus,
@@ -68,6 +69,7 @@ export type EntradaAlvo = {
   // Ausente = padrão do servidor (2000 ms); null = desativado (spec §11.5).
   degraded_threshold_ms?: number | null
   enabled: boolean
+  tls_warn_days?: 7 | 14 | 30
   headers?: Record<string, string> | null
   tags?: string[]
   // Ausente mantém (no PATCH) ou cria sem regra; null limpa.
@@ -92,7 +94,10 @@ export type EntradaHeartbeat = {
 
 export type AlteracaoHeartbeat = Partial<EntradaHeartbeat> & { enabled?: boolean }
 
-export type EntradaCanal = { kind: 'discord'; url: string } | { kind: 'email'; email: string }
+export type EntradaCanal =
+  | { kind: 'discord'; url: string }
+  | { kind: 'email'; email: string }
+  | { kind: 'webhook'; url: string }
 
 export type EntradaPagina = {
   slug: string
@@ -218,7 +223,7 @@ function criarApiDoProjeto(get: Get, pedir: Pedir, projeto: string) {
         IncidenteDeHeartbeat,
       ),
     canais: (sinal?: AbortSignal) => get(prefixo + '/channels', ListaDeCanais, sinal),
-    criarCanal: (e: EntradaCanal) => pedir({ metodo: 'POST', caminho: prefixo + '/channels', corpo: e }, Canal),
+    criarCanal: (e: EntradaCanal) => pedir({ metodo: 'POST', caminho: prefixo + '/channels', corpo: e }, CanalCriado),
     apagarCanal: (id: string) => pedir({ metodo: 'DELETE', caminho: prefixo + caminho`/channels/${id}` }, null),
     reenviarVerificacao: (id: string) =>
       pedir({ metodo: 'POST', caminho: prefixo + caminho`/channels/${id}/verify/resend` }, null),

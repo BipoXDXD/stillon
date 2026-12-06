@@ -13,12 +13,13 @@ import { useAvisar } from '@/components/ui/avisos'
 import { Botao, BotaoQueSome, TITULO_DA_TELA } from '@/components/ui/botao'
 import { Campo, Entrada, ErroDoFormulario, Opcao } from '@/components/ui/campo'
 import { estiloDeCartao } from '@/components/ui/cartao'
+import { useCopiar } from '@/components/ui/copiar'
 import { Confirmar, Dialogo } from '@/components/ui/dialogo'
 import { EstadoVazio } from '@/components/ui/estado-vazio'
 import { useCanais, useChavesDoProjeto } from '@/lib/api/consultas'
 import { ApiError } from '@/lib/api/http'
 import { mensagemDe, mensagemDoCampo, textoDoErroDeCanal } from '@/lib/api/mensagens'
-import type { Canal } from '@/lib/api/schemas'
+import type { Canal, CanalCriado } from '@/lib/api/schemas'
 import { dataHora } from '@/lib/format'
 import { usePode } from '@/lib/permissoes'
 import { assertUnreachable, cn } from '@/lib/utils'
@@ -31,6 +32,8 @@ function rotuloDoTipo(kind: Canal['kind']): string {
       return 'Discord'
     case 'email':
       return 'E-mail'
+    case 'webhook':
+      return 'Webhook'
     case 'desconhecido':
       return 'Outro tipo'
     default:
@@ -83,6 +86,7 @@ function EstadoDoCanal({ canal }: { canal: Canal }) {
 
 const esquema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('discord'), url: z.string().trim().pipe(z.url('Cole a URL do webhook.')) }),
+  z.object({ kind: z.literal('webhook'), url: z.string().trim().pipe(z.url('Informe a URL do webhook.')) }),
   // Só o mínimo: quem decide se o e-mail vale é o servidor (net/mail com um
   // ponto no domínio), que aceita o que z.email() recusa: acentos, IDN,
   // "a!b@…". Um 400 email/invalid volta como texto.
@@ -95,12 +99,14 @@ type Valores = z.input<typeof esquema>
 
 // Os erros de criar e de reenviar vêm do mesmo balde do servidor (1 envio a
 // cada 6 minutos) e do mesmo vocabulário; muda o que falhou ao entregar.
-function textoDoErro(e: unknown, acao: 'criar' | 'reenviar'): string {
+function textoDoErro(e: unknown, acao: 'criar' | 'reenviar', kind?: Valores['kind']): string {
   if (e instanceof ApiError && e.code === 'validation_failed' && e.fields[0]) {
     const { field, reason } = e.fields[0]
     // Aqui a URL é a de um webhook, não a de um alvo.
     if (field === 'url' && reason === 'invalid') {
-      return 'Use a URL do webhook do Discord (https://discord.com/api/webhooks/…).'
+      return kind === 'webhook'
+        ? 'Use uma URL https:// pública e válida (sem credenciais ou fragmento).'
+        : 'Use a URL do webhook do Discord (https://discord.com/api/webhooks/…).'
     }
     return mensagemDoCampo(field, reason)
   }
@@ -113,7 +119,7 @@ function textoDoErro(e: unknown, acao: 'criar' | 'reenviar'): string {
   return mensagemDe(e)
 }
 
-function NovoCanal({ aoCriar }: { aoCriar: (c: Canal) => void }) {
+function NovoCanal({ aoCriar }: { aoCriar: (c: CanalCriado) => void }) {
   const api = useApiDoProjeto()
   const f = useForm<Valores>({
     resolver: zodResolver(esquema),
@@ -129,11 +135,15 @@ function NovoCanal({ aoCriar }: { aoCriar: (c: Canal) => void }) {
     setErro(null)
     try {
       const c = await api.criarCanal(
-        v.kind === 'discord' ? { kind: 'discord', url: v.url } : { kind: 'email', email: v.email },
+        v.kind === 'discord'
+          ? { kind: 'discord', url: v.url }
+          : v.kind === 'webhook'
+            ? { kind: 'webhook', url: v.url }
+            : { kind: 'email', email: v.email },
       )
       aoCriar(c)
     } catch (e) {
-      setErro(textoDoErro(e, 'criar'))
+      setErro(textoDoErro(e, 'criar', v.kind))
     }
   }
 
@@ -145,6 +155,9 @@ function NovoCanal({ aoCriar }: { aoCriar: (c: Canal) => void }) {
         <div className="flex flex-wrap gap-x-6">
           <Opcao value="discord" {...f.register('kind')}>
             Discord
+          </Opcao>
+          <Opcao value="webhook" {...f.register('kind')}>
+            Webhook (HMAC)
           </Opcao>
           <Opcao value="email" {...f.register('kind')}>
             E-mail
@@ -161,6 +174,15 @@ function NovoCanal({ aoCriar }: { aoCriar: (c: Canal) => void }) {
           ajuda="Mandamos uma mensagem de teste agora. Webhook de canal de fórum não é aceito."
         >
           {(a) => <Entrada {...a} type="url" {...f.register('url')} />}
+        </Campo>
+      ) : tipo === 'webhook' ? (
+        <Campo
+          key="webhook"
+          rotulo="URL do webhook"
+          erro={erroDe('url')}
+          ajuda="Enviamos um ping webhook.test agora. Os envios levam os headers X-StillOn-Timestamp e X-StillOn-Signature (HMAC-SHA256 de &quot;<timestamp>.<corpo>&quot;)."
+        >
+          {(a) => <Entrada {...a} type="url" placeholder="https://api.exemplo.com/webhooks/stillon" {...f.register('url')} />}
         </Campo>
       ) : (
         <Campo key="email" rotulo="E-mail" erro={erroDe('email')} ajuda="O link de verificação vale por 24 horas.">
@@ -183,8 +205,13 @@ export function PaginaCanais() {
   const qc = useQueryClient()
   const avisar = useAvisar()
   const [criando, setCriando] = useState(false)
+  const [segredoCriado, setSegredoCriado] = useState<string | null>(null)
   const [apagar, setApagar] = useState<Canal | null>(null)
   const [erro, setErro] = useState<string | null>(null)
+  const { copiado, copiar } = useCopiar({
+    ok: 'Segredo copiado.',
+    falha: 'Não foi possível copiar: selecione o texto e copie manualmente.',
+  })
   // Um POST de reenvio por canal de cada vez:
   // a ref segura a reentrada no mesmo tique, e o estado desabilita o botão,
   // como no pausar. Um DELETE por vez: sem DELETE em dobro.
@@ -376,11 +403,53 @@ export function PaginaCanais() {
           aoCriar={(c) => {
             setCriando(false)
             void recarregar()
+            if (c.kind === 'webhook' && c.signing_secret) {
+              setSegredoCriado(c.signing_secret)
+              avisar('Webhook verificado. Guarde o segredo de assinatura agora.')
+              return
+            }
             avisar(c.kind === 'email'
               ? 'Canal cadastrado. Se receber o e-mail, abra o link para verificar.'
               : 'Canal verificado com a mensagem de teste.')
           }}
         />
+      </Dialogo>
+      <Dialogo
+        aberto={segredoCriado !== null}
+        aoMudar={(v) => {
+          if (!v) setSegredoCriado(null)
+        }}
+        travado
+        titulo="Segredo de assinatura do webhook"
+        descricao="Este segredo aparece uma única vez. Use-o para validar o header X-StillOn-Signature nas entregas."
+      >
+        {segredoCriado !== null && (
+          <div className="space-y-4">
+            <div className="space-y-1">
+              <p className="text-meta text-suave">Segredo HMAC-SHA256</p>
+              <div className="flex items-start gap-2">
+                <code className="min-w-0 flex-1 rounded-padrao bg-painel p-2 text-meta break-all select-all">
+                  {segredoCriado}
+                </code>
+                <Botao
+                  tipo="secundario"
+                  tamanho="pequeno"
+                  aria-label="Copiar segredo do webhook"
+                  onClick={() => copiar(segredoCriado)}
+                >
+                  {copiado ? 'Copiado' : 'Copiar'}
+                </Botao>
+              </div>
+            </div>
+            <p className="text-sm text-suave">
+              Calcule o HMAC-SHA256 sobre <code>&lt;X-StillOn-Timestamp&gt;.&lt;corpo&gt;</code> e compare com{' '}
+              <code>X-StillOn-Signature</code> (formato <code>sha256=&lt;hex&gt;</code>).
+            </p>
+            <div className="flex justify-end">
+              <Botao onClick={() => setSegredoCriado(null)}>Já guardei</Botao>
+            </div>
+          </div>
+        )}
       </Dialogo>
       <Confirmar
         aberto={pausar !== null}

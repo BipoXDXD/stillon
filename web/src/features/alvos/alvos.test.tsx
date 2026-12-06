@@ -595,3 +595,29 @@ describe('intervalo mínimo do projeto', () => {
     expect(r.falsa.corpos('PATCH /projects/:projectId/targets/:id')[0]).toEqual({ name: 'API 2' })
   })
 })
+
+describe('antecedência do aviso TLS', () => {
+  it('cadastra alvo com antecedência TLS configurada (30 dias)', async () => {
+    const r = await renderizarPainel('/targets/new')
+    await r.usuario.type(await screen.findByLabelText('Nome'), 'API TLS')
+    await r.usuario.type(screen.getByLabelText('URL'), 'https://api.exemplo.com/health')
+    await r.usuario.selectOptions(screen.getByLabelText('Antecedência do aviso TLS'), '30')
+    await r.usuario.click(screen.getByRole('button', { name: 'Cadastrar' }))
+    await waitFor(() => expect(r.falsa.corpos('POST /projects/:projectId/targets')).toHaveLength(1))
+    expect(r.falsa.corpos('POST /projects/:projectId/targets')[0]).toMatchObject({ tls_warn_days: 30 })
+  })
+
+  it('edita apenas a antecedência TLS para 7 dias', async () => {
+    const r = await renderizarPainel('/targets/alvo-1/edit', {
+      antes: (falsa) => {
+        falsa.estado.alvos = [alvo({ tls_warn_days: 14 })]
+      },
+    })
+    const select = await screen.findByLabelText('Antecedência do aviso TLS')
+    expect(select).toHaveDisplayValue('14 dias')
+    await r.usuario.selectOptions(select, '7')
+    await r.usuario.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(r.falsa.corpos('PATCH /projects/:projectId/targets/:id')).toHaveLength(1))
+    expect(r.falsa.corpos('PATCH /projects/:projectId/targets/:id')[0]).toEqual({ tls_warn_days: 7 })
+  })
+})

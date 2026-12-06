@@ -11,19 +11,20 @@
 -- name: InsertTarget :exec
 INSERT INTO targets (id, user_id, name, url, method, interval_sec, timeout_ms,
                      expected_status, headers_enc, degraded_threshold_ms, enabled,
-                     next_run_at, created_at, tls_warn, content_mode, content_value,
+                     next_run_at, created_at, tls_warn, tls_warn_days, content_mode, content_value,
                      content_json_pointer, project_id)
 VALUES (sqlc.arg(id), sqlc.arg(user_id)::uuid, sqlc.arg(name), sqlc.arg(url), sqlc.arg(method),
         sqlc.arg(interval_sec), sqlc.arg(timeout_ms), sqlc.arg(expected_status),
         sqlc.arg(headers_enc), sqlc.arg(degraded_threshold_ms), sqlc.arg(enabled),
-        sqlc.arg(next_run_at), sqlc.arg(created_at), sqlc.arg(tls_warn), sqlc.arg(content_mode),
+        sqlc.arg(next_run_at), sqlc.arg(created_at), sqlc.arg(tls_warn),
+        COALESCE(NULLIF(sqlc.arg(tls_warn_days)::smallint, 0), 14), sqlc.arg(content_mode),
         sqlc.arg(content_value), sqlc.arg(content_json_pointer), sqlc.arg(project_id)::uuid);
 
 -- name: GetTarget :one
 SELECT id, user_id, name, url, method, interval_sec, timeout_ms,
        expected_status, headers_enc, degraded_threshold_ms, enabled, next_run_at,
        created_at, tls_warn, content_mode, content_value, content_json_pointer,
-       project_id
+       project_id, tls_warn_days
   FROM targets WHERE project_id = sqlc.arg(project_id)::uuid AND id = sqlc.arg(id);
 
 -- FOR UPDATE, e não FOR NO KEY UPDATE: a gravação do sondador
@@ -33,7 +34,7 @@ SELECT id, user_id, name, url, method, interval_sec, timeout_ms,
 SELECT id, user_id, name, url, method, interval_sec, timeout_ms,
        expected_status, headers_enc, degraded_threshold_ms, enabled, next_run_at,
        created_at, tls_warn, content_mode, content_value, content_json_pointer,
-       project_id
+       project_id, tls_warn_days
   FROM targets WHERE project_id = sqlc.arg(project_id)::uuid AND id = sqlc.arg(id) FOR UPDATE;
 
 -- Paginação por cursor (spec §9.1): o id é UUIDv7, ordenável por tempo, e o
@@ -42,7 +43,7 @@ SELECT id, user_id, name, url, method, interval_sec, timeout_ms,
 SELECT id, user_id, name, url, method, interval_sec, timeout_ms,
        expected_status, headers_enc, degraded_threshold_ms, enabled, next_run_at,
        created_at, tls_warn, content_mode, content_value, content_json_pointer,
-       project_id
+       project_id, tls_warn_days
   FROM targets
  WHERE project_id = sqlc.arg(project_id)::uuid
    AND (sqlc.narg(before)::uuid IS NULL OR id < sqlc.narg(before)::uuid)
@@ -56,6 +57,7 @@ UPDATE targets
        expected_status = sqlc.arg(expected_status), headers_enc = sqlc.arg(headers_enc),
        degraded_threshold_ms = sqlc.arg(degraded_threshold_ms), enabled = sqlc.arg(enabled),
        next_run_at = sqlc.arg(next_run_at), tls_warn = sqlc.arg(tls_warn),
+       tls_warn_days = COALESCE(NULLIF(sqlc.arg(tls_warn_days)::smallint, 0), tls_warn_days),
        content_mode = sqlc.arg(content_mode), content_value = sqlc.arg(content_value),
        content_json_pointer = sqlc.arg(content_json_pointer)
  WHERE project_id = sqlc.arg(project_id)::uuid AND id = sqlc.arg(id);

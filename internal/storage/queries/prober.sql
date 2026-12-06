@@ -53,6 +53,7 @@ UPDATE targets t
  WHERE t.id IN (SELECT id FROM lote)
 RETURNING t.id, t.project_id, t.url, t.method, t.timeout_ms, t.expected_status,
           t.headers_enc, t.degraded_threshold_ms, t.interval_sec,
+          t.tls_warn, t.tls_warn_days,
           t.content_mode, t.content_value, t.content_json_pointer;
 
 -- Adiamento pelo teto por host (prober.tetoPorHost): o alvo reivindicado que

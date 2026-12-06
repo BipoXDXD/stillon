@@ -45,7 +45,8 @@ WITH lote AS MATERIALIZED (
               n.xmin::text AS lease_token
 )
 SELECT cl.id, cl.event, cl.attempts, cl.created_at, cl.lease_token::text AS lease_token,
-       c.id AS channel_id, c.user_id, c.kind, c.config_enc, c.enabled, c.verified_at,
+       c.id AS channel_id, c.user_id, c.project_id, c.kind, c.config_enc, c.signing_secret_enc,
+       c.enabled, c.verified_at,
        i.id AS incident_id, i.started_at, i.resolved_at, i.ack_at, i.cause, i.closed_by_resume,
        COALESCE(cl.target_name, t.name, h.name)::text AS target_name,
        COALESCE(t.enabled, h.enabled)::bool AS target_enabled
@@ -65,25 +66,27 @@ type ClaimDueNotificationsParams struct {
 }
 
 type ClaimDueNotificationsRow struct {
-	ID             uuid.UUID
-	Event          string
-	Attempts       int32
-	CreatedAt      time.Time
-	LeaseToken     string
-	ChannelID      uuid.UUID
-	UserID         *uuid.UUID
-	Kind           string
-	ConfigEnc      []byte
-	Enabled        bool
-	VerifiedAt     *time.Time
-	IncidentID     uuid.UUID
-	StartedAt      time.Time
-	ResolvedAt     *time.Time
-	AckAt          *time.Time
-	Cause          string
-	ClosedByResume bool
-	TargetName     string
-	TargetEnabled  bool
+	ID               uuid.UUID
+	Event            string
+	Attempts         int32
+	CreatedAt        time.Time
+	LeaseToken       string
+	ChannelID        uuid.UUID
+	UserID           *uuid.UUID
+	ProjectID        uuid.UUID
+	Kind             string
+	ConfigEnc        []byte
+	SigningSecretEnc []byte
+	Enabled          bool
+	VerifiedAt       *time.Time
+	IncidentID       uuid.UUID
+	StartedAt        time.Time
+	ResolvedAt       *time.Time
+	AckAt            *time.Time
+	Cause            string
+	ClosedByResume   bool
+	TargetName       string
+	TargetEnabled    bool
 }
 
 // Dispatcher (spec §8). Rodam só sob InProberTx.
@@ -116,8 +119,10 @@ func (q *Queries) ClaimDueNotifications(ctx context.Context, arg ClaimDueNotific
 			&i.LeaseToken,
 			&i.ChannelID,
 			&i.UserID,
+			&i.ProjectID,
 			&i.Kind,
 			&i.ConfigEnc,
+			&i.SigningSecretEnc,
 			&i.Enabled,
 			&i.VerifiedAt,
 			&i.IncidentID,

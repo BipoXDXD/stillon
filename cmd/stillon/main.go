@@ -320,7 +320,10 @@ var (
 // entra com o Resend configurado; sem ele, uma notificação de e-mail falha
 // de vez e vai para a auditoria.
 func notificadores(cfg *config.Config) []notify.Notifier {
-	ns := []notify.Notifier{notify.NewDiscord()}
+	ns := []notify.Notifier{
+		notify.NewDiscord(),
+		notify.NewWebhook(notify.WithWebhookHTTPS(config.EhHTTPS(cfg.PublicBaseURL))),
+	}
 	if cfg.EmailEnabled() {
 		ns = append(ns, novoResend(crypto.Secret(cfg.ResendAPIKey), cfg.EmailFrom))
 	}

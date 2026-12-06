@@ -113,6 +113,10 @@ func (s *Service) Create(ctx context.Context, scope tenancy.ProjectScope, in Inp
 // gravado é o do plano do titular, que recusarAlvoAcimaDosTetos põe no lugar
 // e nunca é menor que este, então o timeout continua cabendo.
 func camposDoCadastro(in Input) fields {
+	tlsWarnDays := in.TLSWarnDays
+	if !in.SetTLSWarnDays && tlsWarnDays == 0 {
+		tlsWarnDays = DefaultTLSWarnDays
+	}
 	return fields{
 		Name:                in.Name,
 		URL:                 in.URL,
@@ -121,6 +125,8 @@ func camposDoCadastro(in Input) fields {
 		TimeoutMS:           cmp.Or(in.TimeoutMS, DefaultTimeoutMS),
 		ExpectedStatus:      cmp.Or(in.ExpectedStatus, DefaultExpectedStatus),
 		DegradedThresholdMS: in.DegradedThresholdMS,
+		SetTLSWarnDays:      in.SetTLSWarnDays,
+		TLSWarnDays:         tlsWarnDays,
 		Headers:             in.Headers,
 		Tags:                in.Tags,
 		ContentRule:         in.ContentRule,
@@ -457,7 +463,8 @@ func fieldsDaLinha(row db.Target, headers map[string]string, tags []string) fiel
 	return fields{
 		Name: row.Name, URL: row.URL, Method: row.Method,
 		IntervalSec: row.IntervalSec, TimeoutMS: row.TimeoutMS, ExpectedStatus: row.ExpectedStatus,
-		DegradedThresholdMS: row.DegradedThresholdMS, Headers: headers, Tags: tags,
+		DegradedThresholdMS: row.DegradedThresholdMS, TLSWarnDays: int32(row.TlsWarnDays),
+		Headers: headers, Tags: tags,
 		ContentRule: RuleFromColumns(row.ContentMode, row.ContentValue, row.ContentJsonPointer),
 		urlGravada:  row.URL,
 	}
@@ -470,6 +477,7 @@ func (f fields) comoTarget(id uuid.UUID, enabled, tlsWarn bool, criadoEm time.Ti
 		ID: id, Name: f.Name, URL: f.URL, Method: f.Method,
 		IntervalSec: f.IntervalSec, TimeoutMS: f.TimeoutMS, ExpectedStatus: f.ExpectedStatus,
 		DegradedThresholdMS: f.DegradedThresholdMS, Enabled: enabled, TLSWarn: tlsWarn,
+		TLSWarnDays: f.TLSWarnDays,
 		HeaderNames: headerNames(f.Headers), Tags: f.Tags, ContentRule: f.ContentRule, CreatedAt: criadoEm,
 	}
 }
@@ -479,13 +487,26 @@ func (f fields) comoTarget(id uuid.UUID, enabled, tlsWarn bool, criadoEm time.Ti
 // a próxima sonda e a criação são o mesmo instante. Nasce no projeto do
 // escopo, e user_id guarda quem o criou. project_id é uuid.UUID: um escopo
 // sem projeto daria uuid.Nil, que a FK para projects(id) recusa.
+// tlsWarnDaysInt16 converte os dias permitidos (7, 14 ou 30) sem estreitamento
+// implícito que dispare G115 no gosec.
+func tlsWarnDaysInt16(dias int32) int16 {
+	switch dias {
+	case 7:
+		return 7
+	case 14:
+		return 14
+	default:
+		return 30
+	}
+}
+
 func (f fields) insertTargetParams(sc tenancy.ProjectScope, id uuid.UUID, sealed []byte, enabled, tlsWarn bool, now time.Time) db.InsertTargetParams {
 	modo, valor, ponteiro := colunasDaRegra(f.ContentRule)
 	return db.InsertTargetParams{
 		ID: id, ProjectID: sc.ProjectID, UserID: sc.UserID, Name: f.Name, URL: f.URL, Method: f.Method,
 		IntervalSec: f.IntervalSec, TimeoutMS: f.TimeoutMS, ExpectedStatus: f.ExpectedStatus,
 		HeadersEnc: sealed, DegradedThresholdMS: f.DegradedThresholdMS,
-		Enabled: enabled, NextRunAt: now, CreatedAt: now, TlsWarn: tlsWarn,
+		Enabled: enabled, NextRunAt: now, CreatedAt: now, TlsWarn: tlsWarn, TlsWarnDays: tlsWarnDaysInt16(f.TLSWarnDays),
 		ContentMode: modo, ContentValue: valor, ContentJsonPointer: ponteiro,
 	}
 }
@@ -498,7 +519,7 @@ func (f fields) updateTargetParams(projectID, id uuid.UUID, sealed []byte, enabl
 		ProjectID: projectID, ID: id, Name: f.Name, URL: f.URL, Method: f.Method,
 		IntervalSec: f.IntervalSec, TimeoutMS: f.TimeoutMS, ExpectedStatus: f.ExpectedStatus,
 		HeadersEnc: sealed, DegradedThresholdMS: f.DegradedThresholdMS,
-		Enabled: enabled, NextRunAt: proximo, TlsWarn: tlsWarn,
+		Enabled: enabled, NextRunAt: proximo, TlsWarn: tlsWarn, TlsWarnDays: tlsWarnDaysInt16(f.TLSWarnDays),
 		ContentMode: modo, ContentValue: valor, ContentJsonPointer: ponteiro,
 	}
 }
@@ -572,6 +593,10 @@ func (p Patch) aplicarCampos(f *fields) {
 	sobrescrever(&f.IntervalSec, p.IntervalSec)
 	sobrescrever(&f.TimeoutMS, p.TimeoutMS)
 	sobrescrever(&f.ExpectedStatus, p.ExpectedStatus)
+	if p.TLSWarnDays != nil {
+		f.SetTLSWarnDays = true
+		f.TLSWarnDays = *p.TLSWarnDays
+	}
 	if p.SetDegradedThreshold {
 		f.DegradedThresholdMS = p.DegradedThresholdMS
 	}

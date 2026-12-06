@@ -183,15 +183,16 @@ type MaintenanceWindowTarget struct {
 type NotifChannel struct {
 	ID uuid.UUID
 	// Quem criou. NULL depois da exclusão da conta. Não concede acesso.
-	UserID          *uuid.UUID
-	Kind            string
-	ConfigEnc       []byte
-	VerifiedAt      *time.Time
-	VerifyTokenHash []byte
-	VerifyExpiresAt *time.Time
-	Enabled         bool
-	CreatedAt       time.Time
-	ProjectID       uuid.UUID
+	UserID           *uuid.UUID
+	Kind             string
+	ConfigEnc        []byte
+	VerifiedAt       *time.Time
+	VerifyTokenHash  []byte
+	VerifyExpiresAt  *time.Time
+	Enabled          bool
+	CreatedAt        time.Time
+	ProjectID        uuid.UUID
+	SigningSecretEnc []byte
 }
 
 type Notification struct {
@@ -310,6 +311,7 @@ type Target struct {
 	ContentValue        *string
 	ContentJsonPointer  *string
 	ProjectID           uuid.UUID
+	TlsWarnDays         int16
 }
 
 type TargetHealth struct {

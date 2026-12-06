@@ -425,7 +425,7 @@ describe('PATCH com null em campo obrigatório', () => {
       caminho: '/targets/x1',
       colecao: 'alvos' as const,
       criar: () => alvo({ id: 'x1', name: 'antes', tags: ['t'] }),
-      obrigatorios: ['name', 'url', 'method', 'interval_sec', 'timeout_ms', 'expected_status', 'enabled', 'tls_warn'],
+      obrigatorios: ['name', 'url', 'method', 'interval_sec', 'timeout_ms', 'expected_status', 'enabled', 'tls_warn', 'tls_warn_days'],
       junto: { tags: [] },
     },
     {

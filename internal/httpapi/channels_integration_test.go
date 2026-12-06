@@ -36,6 +36,19 @@ func (f *discordFalso) SendTest(context.Context, crypto.Secret) error {
 	return f.err
 }
 
+type webhookFalso struct {
+	mu      sync.Mutex
+	err     error
+	secrets []string
+}
+
+func (f *webhookFalso) SendTest(_ context.Context, _ crypto.Secret, signingSecret crypto.Secret) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.secrets = append(f.secrets, string(signingSecret.Reveal()))
+	return f.err
+}
+
 type carteiroFalso struct {
 	mu    sync.Mutex
 	links []string
@@ -624,5 +637,47 @@ func TestExpiredVerifyLinkIs404(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("link vencido deu %d, queria 404", resp.StatusCode)
+	}
+}
+
+func TestWebhookChannelReturnsSecretOnceAndHidesFromList(t *testing.T) {
+	a := newAPI(t)
+	tok := tokenDe(t, a, a.userID)
+
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tok, map[string]string{
+		"kind": "webhook",
+		"url":  "https://hooks.exemplo.com/stillon?token=segredo",
+	})
+	var criado struct {
+		ID            string `json:"id"`
+		Kind          string `json:"kind"`
+		Hint          string `json:"hint"`
+		Status        string `json:"status"`
+		SigningSecret string `json:"signing_secret"`
+	}
+	if cru := lerCorpo(t, resp, &criado); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST webhook deu %d: %s", resp.StatusCode, cru)
+	}
+	if criado.Kind != "webhook" || criado.Status != "verified" || criado.Hint != "hooks.exemplo.com/…" {
+		t.Fatalf("criado inesperado: %+v", criado)
+	}
+	if !strings.HasPrefix(criado.SigningSecret, "whsec_") {
+		t.Fatalf("signing_secret ausente ou invalido: %q", criado.SigningSecret)
+	}
+	if len(a.webhook.secrets) != 1 || a.webhook.secrets[0] != criado.SigningSecret {
+		t.Fatalf("SendTest nao recebeu o segredo criado")
+	}
+
+	var lista struct {
+		Items []map[string]any `json:"items"`
+	}
+	if cru := lerCorpo(t, chamar(t, a, http.MethodGet, rotaNoPadrao(t, a.userID, "/channels"), tok, nil), &lista); len(lista.Items) != 1 {
+		t.Fatalf("GET /channels = %s", cru)
+	}
+	if _, vazou := lista.Items[0]["signing_secret"]; vazou {
+		t.Fatalf("GET /channels expôs signing_secret: %#v", lista.Items[0])
+	}
+	if lista.Items[0]["hint"] != "hooks.exemplo.com/…" {
+		t.Fatalf("hint listado = %#v", lista.Items[0]["hint"])
 	}
 }

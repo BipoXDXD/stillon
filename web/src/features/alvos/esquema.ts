@@ -167,6 +167,7 @@ export function esquemaDoAlvo(
       // Só vale com o limiar personalizado (conferido abaixo): escondido, um
       // valor inválido (ou o campo vazio, NaN) não pode travar o envio.
       degraded_threshold_ms: z.number().or(z.nan()),
+      tls_warn_days: z.union([z.literal(7), z.literal(14), z.literal(30)]),
       enabled: z.boolean(),
       // manter: a edição não mexe nos headers (os valores nunca voltam do
       // servidor); substituir: a lista abaixo troca todos; remover: apaga.
@@ -341,6 +342,7 @@ export const valoresPadrao: ValoresDoAlvo = {
   expected_status: 200,
   lentidao: 'padrao',
   degraded_threshold_ms: 2000,
+  tls_warn_days: 14,
   enabled: true,
   modoHeaders: 'substituir',
   headers: [],
@@ -362,6 +364,7 @@ export function valoresDe(a: Alvo): ValoresDoAlvo {
     lentidao:
       a.degraded_threshold_ms === null ? 'desativado' : a.degraded_threshold_ms === 2000 ? 'padrao' : 'personalizado',
     degraded_threshold_ms: a.degraded_threshold_ms ?? 2000,
+    tls_warn_days: a.tls_warn_days === 7 || a.tls_warn_days === 30 ? a.tls_warn_days : 14,
     enabled: a.enabled,
     modoHeaders: 'manter',
     headers: [],
@@ -380,6 +383,7 @@ export function avancadoPersonalizado(v: ValoresDoAlvo, nomesDeHeaders: readonly
     v.timeout_ms !== valoresPadrao.timeout_ms ||
     v.expected_status !== valoresPadrao.expected_status ||
     v.lentidao !== valoresPadrao.lentidao ||
+    v.tls_warn_days !== valoresPadrao.tls_warn_days ||
     nomesDeHeaders.length > 0
   )
 }
@@ -426,6 +430,7 @@ export function paraCriacao(v: ValoresDoAlvo): EntradaAlvo {
     timeout_ms: v.timeout_ms,
     expected_status: v.expected_status,
     enabled: v.enabled,
+    tls_warn_days: v.tls_warn_days,
   }
   if (v.lentidao !== 'padrao') e.degraded_threshold_ms = limiar(v)
   if (v.headers.length) e.headers = mapaDeHeaders(v)
@@ -448,6 +453,7 @@ export function paraAlteracao(original: ValoresDoAlvo, v: ValoresDoAlvo): Altera
   if (v.timeout_ms !== original.timeout_ms) a.timeout_ms = v.timeout_ms
   if (v.expected_status !== original.expected_status) a.expected_status = v.expected_status
   if (v.enabled !== original.enabled) a.enabled = v.enabled
+  if (v.tls_warn_days !== original.tls_warn_days) a.tls_warn_days = v.tls_warn_days
   if (limiar(v) !== limiar(original)) a.degraded_threshold_ms = limiar(v)
   if (v.modoHeaders === 'substituir') a.headers = mapaDeHeaders(v)
   if (v.modoHeaders === 'remover') a.headers = null
@@ -490,6 +496,7 @@ export const campoDoServidor: Record<string, keyof ValoresDoAlvo> = {
   timeout_ms: 'timeout_ms',
   expected_status: 'expected_status',
   degraded_threshold_ms: 'degraded_threshold_ms',
+  tls_warn_days: 'tls_warn_days',
   headers: 'headers',
   tags: 'tagsTexto',
   content_rule: 'modoDaRegra',

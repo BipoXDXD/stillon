@@ -39,7 +39,7 @@ function entrada(c: (typeof CASOS)[number]): ValoresDoAlvo {
     name: 'API', url: 'https://api.exemplo.com/health', method: 'GET',
     intervaloEscolhido: '60', interval_sec: 60, timeout_ms: 10000,
     expected_status: 200, lentidao: 'padrao', degraded_threshold_ms: 2000,
-    enabled: true, modoHeaders: 'substituir',
+    tls_warn_days: 14, enabled: true, modoHeaders: 'substituir',
     headers: c.header === undefined ? [] : [{ nome: c.header, valor: 'x' }],
     tagsTexto: '', modoDaRegra: c.modo,
     valorDaRegra: completar(c.valor, c.valorAte),
