@@ -3,6 +3,7 @@ package notify
 import (
 	"fmt"
 	"net/mail"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -30,6 +31,32 @@ func openConfig(box *crypto.Box, id uuid.UUID, sealed []byte) (crypto.Secret, er
 }
 
 func configAAD(id uuid.UUID) []byte { return crypto.AAD("notif_channels", "config_enc", id) }
+
+func signingSecretAAD(projectID, channelID uuid.UUID) []byte {
+	aad := crypto.AAD("notif_channels", "signing_secret_enc", channelID)
+	return append(aad, projectID[:]...)
+}
+
+// sealSigningSecret cifra o segredo HMAC do webhook com AAD amarrado ao
+// projeto e ao canal.
+func sealSigningSecret(box *crypto.Box, projectID, channelID uuid.UUID, secret crypto.Secret) ([]byte, error) {
+	sealed, err := box.Seal(secret.Reveal(), signingSecretAAD(projectID, channelID))
+	if err != nil {
+		return nil, fmt.Errorf("cifrar segredo do webhook: %w", err)
+	}
+	return sealed, nil
+}
+
+func openSigningSecret(box *crypto.Box, projectID, channelID uuid.UUID, sealed []byte) (crypto.Secret, error) {
+	if len(sealed) == 0 {
+		return nil, fmt.Errorf("segredo do webhook ausente")
+	}
+	sec, err := box.Open(sealed, signingSecretAAD(projectID, channelID))
+	if err != nil {
+		return nil, fmt.Errorf("decifrar segredo do webhook: %w", err)
+	}
+	return sec, nil
+}
 
 // DestinoExportavel é o que a exportação da conta leva do destino de um canal:
 // o hint e, só do canal de e-mail, o endereço, que é dado da própria pessoa.
@@ -92,6 +119,16 @@ func hint(kind Kind, dest crypto.Secret) string {
 		}
 		primeira, _ := utf8.DecodeRuneInString(s)
 		return string(primeira) + "***" + s[i:]
+	case KindWebhook:
+		u, err := url.Parse(s)
+		if err != nil || u.Host == "" {
+			return "webhook"
+		}
+		host := strings.ToLower(u.Host)
+		if u.RawQuery != "" || (u.Path != "" && u.Path != "/") {
+			return host + "/…"
+		}
+		return host
 	}
 	return ""
 }

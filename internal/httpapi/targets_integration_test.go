@@ -1246,3 +1246,45 @@ func TestContentRuleRejectsUnknownNestedField(t *testing.T) {
 		t.Errorf("o PATCH recusado mexeu na regra: %+v", r)
 	}
 }
+
+func TestTargetTLSWarnDaysCreatePatchValidation(t *testing.T) {
+	a := newAPI(t)
+	tok := tokenDe(t, a, a.userID)
+	rota := rotaNoPadrao(t, a.userID, "/targets")
+
+	type alvoTLS struct {
+		ID          string `json:"id"`
+		TLSWarnDays int32  `json:"tls_warn_days"`
+	}
+
+	// Padrão quando omitido = 14.
+	var padrao alvoTLS
+	resp := chamar(t, a, http.MethodPost, rota, tok, map[string]any{
+		"name": "TLS Default", "url": "https://exemplo.com/",
+	})
+	if cru := lerCorpo(t, resp, &padrao); resp.StatusCode != http.StatusCreated || padrao.TLSWarnDays != 14 {
+		t.Fatalf("POST padrao deu %d (%+v): %s", resp.StatusCode, padrao, cru)
+	}
+
+	// PATCH para 30 dias.
+	var atualizado alvoTLS
+	resp = chamar(t, a, http.MethodPatch, rota+"/"+padrao.ID, tok, map[string]any{"tls_warn_days": 30})
+	if cru := lerCorpo(t, resp, &atualizado); resp.StatusCode != http.StatusOK || atualizado.TLSWarnDays != 30 {
+		t.Fatalf("PATCH 30 deu %d (%+v): %s", resp.StatusCode, atualizado, cru)
+	}
+
+	// Valores inválidos no POST e no PATCH (0, 15, null) voltam 400 validation_failed invalid.
+	for _, ruim := range []any{0, 15, -1, nil} {
+		resp = chamar(t, a, http.MethodPost, rota, tok, map[string]any{
+			"name": "Ruim", "url": "https://exemplo.com/", "tls_warn_days": ruim,
+		})
+		var env envelopeComCampos
+		if cru := lerCorpo(t, resp, &env); resp.StatusCode != http.StatusBadRequest || env.Error.Code != "validation_failed" {
+			t.Fatalf("POST tls_warn_days=%v deu %d/%s: %s", ruim, resp.StatusCode, env.Error.Code, cru)
+		}
+		resp = chamar(t, a, http.MethodPatch, rota+"/"+padrao.ID, tok, map[string]any{"tls_warn_days": ruim})
+		if cru := lerCorpo(t, resp, &env); resp.StatusCode != http.StatusBadRequest || env.Error.Code != "validation_failed" {
+			t.Fatalf("PATCH tls_warn_days=%v deu %d/%s: %s", ruim, resp.StatusCode, env.Error.Code, cru)
+		}
+	}
+}

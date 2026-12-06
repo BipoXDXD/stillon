@@ -162,7 +162,7 @@ it('espera o destino idle após o POST e limpa observadores com eventos reais', 
     expect(await screen.findByRole('heading', { name: 'Site' })).toBeInTheDocument()
     expect(r.falsa.corpos('POST /projects/:projectId/targets')).toEqual([{
       name: 'Site', url: 'https://exemplo.com', method: 'GET', interval_sec: 60,
-      timeout_ms: 10000, expected_status: 200, enabled: true,
+      timeout_ms: 10000, expected_status: 200, enabled: true, tls_warn_days: 14,
     }])
     const entregasAntes = entregas
     const sentinelaAntes = sentinela

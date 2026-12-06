@@ -70,13 +70,53 @@ func TestTLSWarnDepois(t *testing.T) {
 	}
 }
 
+func TestTLSWarnDaysValidationAndPatch(t *testing.T) {
+	for _, valid := range []int32{7, 14, 30} {
+		f := fields{
+			Name: "api", URL: "https://a.test/", Method: "GET",
+			IntervalSec: 60, TimeoutMS: 5000, ExpectedStatus: 200,
+			TLSWarnDays: valid, SetTLSWarnDays: true,
+		}
+		if verr := validate(&f); verr != nil {
+			t.Fatalf("tls_warn_days=%d deveria passar, deu %v", valid, verr.Fields)
+		}
+	}
+
+	for _, invalid := range []int32{0, 1, 15, -7, 60} {
+		f := fields{
+			Name: "api", URL: "https://a.test/", Method: "GET",
+			IntervalSec: 60, TimeoutMS: 5000, ExpectedStatus: 200,
+			TLSWarnDays: invalid, SetTLSWarnDays: true,
+		}
+		verr := validate(&f)
+		if verr == nil || len(verr.Fields) != 1 || verr.Fields[0] != (FieldError{Field: "tls_warn_days", Reason: ReasonInvalid}) {
+			t.Fatalf("tls_warn_days=%d: erro = %+v, queria tls_warn_days invalid", invalid, verr)
+		}
+	}
+
+	if padrao := camposDoCadastro(Input{Name: "api", URL: "https://a.test/"}); padrao.TLSWarnDays != DefaultTLSWarnDays {
+		t.Fatalf("padrao = %d, queria %d", padrao.TLSWarnDays, DefaultTLSWarnDays)
+	}
+
+	f := fields{TLSWarnDays: 14}
+	(Patch{}).aplicarCampos(&f)
+	if f.TLSWarnDays != 14 {
+		t.Fatalf("patch ausente = %d, queria 14", f.TLSWarnDays)
+	}
+	nova := int32(30)
+	(Patch{TLSWarnDays: &nova}).aplicarCampos(&f)
+	if f.TLSWarnDays != 30 || !f.SetTLSWarnDays {
+		t.Fatalf("patch 30 = %d (set=%v), queria 30/true", f.TLSWarnDays, f.SetTLSWarnDays)
+	}
+}
+
 func linhaDeTeste() db.Target {
 	modo, valor, ponteiro := "contains", "ok", ""
 	limiar := int32(800)
 	return db.Target{
 		ID: uuid.MustParse("00000000-0000-7000-8000-000000000001"), Name: "api", URL: "https://a.test/",
 		Method: "GET", IntervalSec: 60, TimeoutMS: 5000, ExpectedStatus: 200,
-		DegradedThresholdMS: &limiar, Enabled: true, TlsWarn: true,
+		DegradedThresholdMS: &limiar, Enabled: true, TlsWarn: true, TlsWarnDays: 14,
 		CreatedAt:   time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC),
 		ContentMode: &modo, ContentValue: &valor, ContentJsonPointer: &ponteiro,
 	}
@@ -92,7 +132,7 @@ func TestFieldsDaLinha(t *testing.T) {
 	quer := fields{
 		Name: "api", URL: "https://a.test/", Method: "GET",
 		IntervalSec: 60, TimeoutMS: 5000, ExpectedStatus: 200,
-		DegradedThresholdMS: row.DegradedThresholdMS, Headers: headers, Tags: tags,
+		DegradedThresholdMS: row.DegradedThresholdMS, TLSWarnDays: 14, Headers: headers, Tags: tags,
 		ContentRule: &ContentRule{Mode: ContentContains, Value: "ok"},
 		urlGravada:  "https://a.test/",
 	}
@@ -115,7 +155,7 @@ func TestComoTargetNaoVazaValorDeHeaderEOrdenaOsNomes(t *testing.T) {
 	limiar := int32(900)
 	f := fields{
 		Name: "api", URL: "https://a.test/", Method: "GET", IntervalSec: 60, TimeoutMS: 5000, ExpectedStatus: 200,
-		DegradedThresholdMS: &limiar,
+		DegradedThresholdMS: &limiar, TLSWarnDays: 7,
 		Headers:             map[string]string{"X-Z": "segredo", "X-A": "segredo"}, Tags: []string{"prod"},
 		ContentRule: &ContentRule{Mode: ContentContains, Value: "ok"},
 	}
@@ -125,7 +165,7 @@ func TestComoTargetNaoVazaValorDeHeaderEOrdenaOsNomes(t *testing.T) {
 	quer := Target{
 		ID: id, Name: "api", URL: "https://a.test/", Method: "GET", IntervalSec: 60, TimeoutMS: 5000, ExpectedStatus: 200,
 		DegradedThresholdMS: &limiar,
-		Enabled:             true, TLSWarn: false, HeaderNames: []string{"X-A", "X-Z"}, Tags: []string{"prod"}, CreatedAt: criado,
+		Enabled:             true, TLSWarn: false, TLSWarnDays: 7, HeaderNames: []string{"X-A", "X-Z"}, Tags: []string{"prod"}, CreatedAt: criado,
 		ContentRule: &ContentRule{Mode: ContentContains, Value: "ok"},
 	}
 	if !reflect.DeepEqual(got, quer) {
@@ -148,7 +188,7 @@ func TestUpdateTargetParams(t *testing.T) {
 	limiar := int32(700)
 	f := fields{
 		Name: "api", URL: "https://a.test/", Method: "GET", IntervalSec: 60, TimeoutMS: 5000, ExpectedStatus: 200,
-		DegradedThresholdMS: &limiar,
+		DegradedThresholdMS: &limiar, TLSWarnDays: 30,
 		ContentRule:         &ContentRule{Mode: ContentJSONEquals, Value: "1", JSONPointer: "/a"},
 	}
 
@@ -158,7 +198,7 @@ func TestUpdateTargetParams(t *testing.T) {
 	quer := db.UpdateTargetParams{
 		ProjectID: projectID, ID: id, Name: "api", URL: "https://a.test/", Method: "GET",
 		IntervalSec: 60, TimeoutMS: 5000, ExpectedStatus: 200, DegradedThresholdMS: &limiar, HeadersEnc: []byte("cifrado"),
-		Enabled: false, NextRunAt: proximo, TlsWarn: true,
+		Enabled: false, NextRunAt: proximo, TlsWarn: true, TlsWarnDays: 30,
 		ContentMode: &modo, ContentValue: &valor, ContentJsonPointer: &ponteiro,
 	}
 	if !reflect.DeepEqual(got, quer) {

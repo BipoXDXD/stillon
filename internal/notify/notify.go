@@ -30,6 +30,7 @@ type Kind string
 const (
 	KindDiscord Kind = "discord"
 	KindEmail   Kind = "email"
+	KindWebhook Kind = "webhook"
 )
 
 // Event é o que uma notificação diz. Tudo nele sai do banco, e nada do
@@ -37,6 +38,7 @@ const (
 // exige isso, porque recusa a mesma Idempotency-Key com outro corpo.
 type Event struct {
 	NotificationID uuid.UUID
+	IncidentID     uuid.UUID
 	Kind           string // incident.EventOpened, EventReminder ou EventResolved
 	TargetName     string
 	StartedAt      time.Time
@@ -56,6 +58,13 @@ type Event struct {
 type Notifier interface {
 	Kind() Kind
 	Send(ctx context.Context, dest crypto.Secret, ev Event) error
+}
+
+// SignedNotifier é o canal que assina entregas com segredo próprio cifrado
+// à parte do destino (ex.: webhook genérico HMAC-SHA256).
+type SignedNotifier interface {
+	Notifier
+	SendSigned(ctx context.Context, dest, signingSecret crypto.Secret, ev Event) error
 }
 
 // Reason é o motivo de uma falha de envio. Os valores são os do CHECK de

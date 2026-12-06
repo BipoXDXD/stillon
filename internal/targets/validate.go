@@ -85,6 +85,8 @@ type fields struct {
 	TimeoutMS           int32
 	ExpectedStatus      int32
 	DegradedThresholdMS *int32
+	SetTLSWarnDays      bool
+	TLSWarnDays         int32
 	Headers             map[string]string
 	Tags                []string
 	ContentRule         *ContentRule
@@ -116,6 +118,7 @@ func validate(f *fields) *ValidationError {
 	v.addSe("timeout_ms", motivoDoTimeout(f.TimeoutMS, f.IntervalSec))
 	v.addSe("expected_status", motivoDoStatusEsperado(f.ExpectedStatus))
 	v.addSe("degraded_threshold_ms", motivoDoLimiarDegradado(f.DegradedThresholdMS))
+	v.addSe("tls_warn_days", motivoDoTLSWarnDays(f.TLSWarnDays, f.SetTLSWarnDays))
 
 	if h, motivo := normalizeHeaders(f.Headers); motivo != "" {
 		v.add("headers", motivo)
@@ -215,6 +218,23 @@ func motivoDoLimiarDegradado(d *int32) string {
 		return ReasonOutOfRange
 	}
 	return ""
+}
+
+// motivoDoTLSWarnDays aceita apenas 7, 14 ou 30 dias (par do CHECK em targets).
+// Quando set é falso e days é zero (struct fields montada direto em testes de
+// unidade sem o campo), não acusa erro para manter compatibilidade com os testes
+// existentes; quando set é true (ex.: entrada HTTP explícita com 0), 0 é
+// recusado como invalid.
+func motivoDoTLSWarnDays(days int32, set bool) string {
+	if !set && days == 0 {
+		return ""
+	}
+	switch days {
+	case 7, 14, 30:
+		return ""
+	default:
+		return ReasonInvalid
+	}
 }
 
 // checkURL é a recusa antecipada, só para dar resposta útil no cadastro.

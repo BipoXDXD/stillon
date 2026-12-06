@@ -22,7 +22,7 @@ function entrada(p: Partial<ValoresDoAlvo> = {}): ValoresDoAlvo {
     name: 'API', url: 'https://api.exemplo.com/health', method: 'GET',
     intervaloEscolhido: '60', interval_sec: 60, timeout_ms: 10000,
     expected_status: 200, lentidao: 'padrao', degraded_threshold_ms: 2000,
-    enabled: true, modoHeaders: 'substituir', headers: [], tagsTexto: '',
+    tls_warn_days: 14, enabled: true, modoHeaders: 'substituir', headers: [], tagsTexto: '',
     modoDaRegra: 'desligada', valorDaRegra: '', ponteiroDaRegra: '', ...p,
   }
 }
@@ -210,14 +210,14 @@ describe('corpos e valores públicos do formulário', () => {
     const a: Alvo = {
       id: 'alvo-1', name: 'Site', url: 'https://site.exemplo.com/', method: 'HEAD',
       interval_sec: 42, timeout_ms: 2000, expected_status: 204, degraded_threshold_ms: limiar,
-      enabled: false, header_names: ['Authorization'], tags: ['b', 'a'], tls_warn: true, tls: null,
+      enabled: false, header_names: ['Authorization'], tags: ['b', 'a'], tls_warn: true, tls_warn_days: 14, tls: null,
       content_rule: null,
       created_at: '2026-10-05T00:00:00Z',
     }
     expect(valoresDe(a)).toEqual({
       name: 'Site', url: 'https://site.exemplo.com/', method: 'HEAD', intervaloEscolhido: 'outro',
       interval_sec: 42, timeout_ms: 2000, expected_status: 204, lentidao: modo,
-      degraded_threshold_ms: valor, enabled: false, modoHeaders: 'manter', headers: [], tagsTexto: 'b, a',
+      degraded_threshold_ms: valor, tls_warn_days: 14, enabled: false, modoHeaders: 'manter', headers: [], tagsTexto: 'b, a',
       modoDaRegra: 'desligada', valorDaRegra: '', ponteiroDaRegra: '',
     })
   })
@@ -225,7 +225,7 @@ describe('corpos e valores públicos do formulário', () => {
   it('POST manda números explícitos e headers, mas omite o limiar padrão', () => {
     expect(paraCriacao(entrada({ headers: [{ nome: 'X-A', valor: '1' }] }))).toEqual({
       name: 'API', url: 'https://api.exemplo.com/health', method: 'GET', interval_sec: 60,
-      timeout_ms: 10000, expected_status: 200, enabled: true, headers: { 'X-A': '1' },
+      timeout_ms: 10000, expected_status: 200, enabled: true, tls_warn_days: 14, headers: { 'X-A': '1' },
     })
     expect(paraCriacao(entrada())).not.toHaveProperty('headers')
     expect(paraCriacao(entrada({ lentidao: 'desativado' }))).toHaveProperty('degraded_threshold_ms', null)
@@ -445,7 +445,7 @@ describe('regra de conteúdo', () => {
       id: 'alvo-1', name: 'Site', url: 'https://site.exemplo.com/', method: 'GET',
       interval_sec: 60, timeout_ms: 2000, expected_status: 200, degraded_threshold_ms: 2000,
       enabled: true, header_names: [], tags: [], created_at: '2026-10-05T00:00:00Z',
-      tls_warn: true, tls: null,
+      tls_warn: true, tls_warn_days: 14, tls: null,
       content_rule: { mode: 'json_equals', value: 'up', json_pointer: '/status' },
     }
     expect(valoresDe(a)).toMatchObject({ modoDaRegra: 'json_equals', valorDaRegra: 'up', ponteiroDaRegra: '/status' })

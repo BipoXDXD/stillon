@@ -41,3 +41,11 @@ export function certificadoDoAlvo(alvo: Pick<Alvo, 'url' | 'tls'>, agora: Date):
 export function textoDoCertificado(alvo: Pick<Alvo, 'url' | 'tls'>, agora: Date): string {
   return certificadoDoAlvo(alvo, agora).texto
 }
+
+export function certificadoEmAviso(
+  alvo: Pick<Alvo, 'url' | 'tls' | 'tls_warn' | 'tls_warn_days'>,
+  agora: Date,
+): boolean {
+  if (!alvo.tls_warn || alvo.tls === null || !certificadoSeAplica(alvo.url)) return false
+  return diasRestantes(alvo.tls.not_after, agora) <= alvo.tls_warn_days
+}

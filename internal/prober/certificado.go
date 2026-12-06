@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/BipoXDXD/stillon/internal/prober/safedial"
+	"github.com/BipoXDXD/stillon/internal/storage/db"
 )
 
 // coletorDeHandshakes devolve um trace que guarda o estado de cada handshake
@@ -184,4 +185,39 @@ func substituirValidade(guardada *validadeGuardada, lida, em time.Time, interval
 
 func janelaDeTroca(intervalo time.Duration) time.Duration {
 	return max(janelaMinimaDeTroca, fatorDaJanelaDeTroca*intervalo)
+}
+
+const (
+	diaTLS             = 24 * time.Hour
+	padraoWarnDaysTLS  = int32(14)
+)
+
+// DiasRestantesTLS devolve quantos dias inteiros faltam até notAfter em em,
+// arredondando para cima por blocos de 24 h (igual ao painel e à spec §5.2):
+// 14 dias exatos dão 14, 14 dias + 1 s dão 15, e vencido dá <= 0.
+func DiasRestantesTLS(notAfter, em time.Time) int {
+	diff := notAfter.Sub(em)
+	if diff <= 0 {
+		return -int((-diff) / diaTLS)
+	}
+	return int((diff-1)/diaTLS) + 1
+}
+
+// CertificadoEmAviso informa se o certificado está dentro da janela de
+// antecedência configurada para o alvo (tls_warn_days). Quando tlsWarnDays <= 0,
+// assume o padrão de 14 dias.
+func CertificadoEmAviso(tlsWarn bool, tlsWarnDays int32, notAfter, em time.Time) bool {
+	if !tlsWarn || notAfter.IsZero() {
+		return false
+	}
+	if tlsWarnDays <= 0 {
+		tlsWarnDays = padraoWarnDaysTLS
+	}
+	return DiasRestantesTLS(notAfter, em) <= int(tlsWarnDays)
+}
+
+// AvisoTLSDoAlvo aplica CertificadoEmAviso usando a configuração do alvo
+// reivindicado pelo sondador.
+func AvisoTLSDoAlvo(a db.ClaimDueTargetsRow, notAfter, em time.Time) bool {
+	return CertificadoEmAviso(a.TlsWarn, int32(a.TlsWarnDays), notAfter, em)
 }

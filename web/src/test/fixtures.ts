@@ -39,6 +39,7 @@ export function alvo(p: Partial<z.input<typeof Alvo>> = {}): z.input<typeof Alvo
     header_names: [],
     tags: [],
     tls_warn: true,
+    tls_warn_days: 14,
     tls: null,
     content_rule: null,
     created_at: '2026-09-20T10:00:00Z',

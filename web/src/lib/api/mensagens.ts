@@ -120,6 +120,7 @@ const porCampo: Record<string, Record<string, string>> = {
   timezone: { invalid: 'Use um fuso IANA, como America/Sao_Paulo.' },
   timeout_ms: { out_of_range: 'Entre 1000 e 30000 ms, e menor que 90% do intervalo.' },
   interval_sec: { out_of_range: 'Entre 30 segundos e 1 dia.' },
+  tls_warn_days: { invalid: 'Escolha 7, 14 ou 30 dias.' },
   kind: { unavailable: 'O envio de e-mail não está configurado neste servidor.' },
   email: { invalid: 'E-mail inválido.' },
   slug: { invalid: 'De 3 a 40 caracteres: letras minúsculas, números e hífens, sem hífen nas pontas.' },

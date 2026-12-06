@@ -35,6 +35,7 @@ type targetRequest struct {
 	DegradedThresholdMS optional[int32]   `json:"degraded_threshold_ms"`
 	Enabled             *bool             `json:"enabled"`
 	TLSWarn             *bool             `json:"tls_warn"`
+	TLSWarnDays         optional[int32]   `json:"tls_warn_days"`
 	Headers             map[string]string `json:"headers"`
 	Tags                []string          `json:"tags"`
 	ContentRule         *contentRuleDTO   `json:"content_rule"` // ausente ou null: sem regra
@@ -64,6 +65,7 @@ type targetPatchRequest struct {
 	DegradedThresholdMS optional[int32]             `json:"degraded_threshold_ms"`
 	Enabled             optional[bool]              `json:"enabled"`
 	TLSWarn             optional[bool]              `json:"tls_warn"`
+	TLSWarnDays         optional[int32]             `json:"tls_warn_days"`
 	Headers             optional[map[string]string] `json:"headers"`
 	Tags                optional[[]string]          `json:"tags"`
 	ContentRule         optional[contentRuleDTO]    `json:"content_rule"` // null limpa
@@ -85,6 +87,7 @@ type targetResponse struct {
 	HeaderNames         []string                 `json:"header_names"`
 	Tags                []string                 `json:"tags"`
 	TLSWarn             bool                     `json:"tls_warn"`
+	TLSWarnDays         int32                    `json:"tls_warn_days"`
 	TLS                 *certificateReadingReply `json:"tls"` // null: nenhuma leitura ainda
 	ContentRule         *contentRuleResponse     `json:"content_rule"`
 	CreatedAt           time.Time                `json:"created_at"`
@@ -146,7 +149,8 @@ func toTargetResponse(t targets.Target) targetResponse {
 		ID: t.ID.String(), Name: t.Name, URL: t.URL, Method: t.Method,
 		IntervalSec: t.IntervalSec, TimeoutMS: t.TimeoutMS, ExpectedStatus: t.ExpectedStatus,
 		DegradedThresholdMS: t.DegradedThresholdMS, Enabled: t.Enabled,
-		HeaderNames: t.HeaderNames, Tags: t.Tags, TLSWarn: t.TLSWarn, TLS: toCertificateReadingReply(t.TLS),
+		HeaderNames: t.HeaderNames, Tags: t.Tags, TLSWarn: t.TLSWarn, TLSWarnDays: t.TLSWarnDays,
+		TLS:         toCertificateReadingReply(t.TLS),
 		ContentRule: toContentRuleResponse(t.ContentRule),
 		CreatedAt:   t.CreatedAt,
 	}
@@ -179,6 +183,14 @@ func (h *TargetHandlers) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.TLSWarn != nil {
 		in.TLSWarn = *req.TLSWarn
+	}
+	if req.TLSWarnDays.Set {
+		if req.TLSWarnDays.Null {
+			campoInvalido(w, r, "tls_warn_days", targets.ReasonInvalid)
+			return
+		}
+		in.SetTLSWarnDays = true
+		in.TLSWarnDays = req.TLSWarnDays.Value
 	}
 	if req.ContentRule != nil {
 		in.ContentRule = req.ContentRule.toDomain()
@@ -252,7 +264,7 @@ func (h *TargetHandlers) Update(w http.ResponseWriter, r *http.Request) {
 		{"name", req.Name.Null}, {"url", req.URL.Null}, {"method", req.Method.Null},
 		{"interval_sec", req.IntervalSec.Null}, {"timeout_ms", req.TimeoutMS.Null},
 		{"expected_status", req.ExpectedStatus.Null}, {"enabled", req.Enabled.Null},
-		{"tls_warn", req.TLSWarn.Null},
+		{"tls_warn", req.TLSWarn.Null}, {"tls_warn_days", req.TLSWarnDays.Null},
 	}) {
 		return
 	}
@@ -261,7 +273,7 @@ func (h *TargetHandlers) Update(w http.ResponseWriter, r *http.Request) {
 		Name: req.Name.ponteiro(), URL: req.URL.ponteiro(), Method: req.Method.ponteiro(),
 		IntervalSec: req.IntervalSec.ponteiro(), TimeoutMS: req.TimeoutMS.ponteiro(),
 		ExpectedStatus: req.ExpectedStatus.ponteiro(), Enabled: req.Enabled.ponteiro(),
-		TLSWarn: req.TLSWarn.ponteiro(),
+		TLSWarn: req.TLSWarn.ponteiro(), TLSWarnDays: req.TLSWarnDays.ponteiro(),
 	}
 	if req.DegradedThresholdMS.Set {
 		p.SetDegradedThreshold = true

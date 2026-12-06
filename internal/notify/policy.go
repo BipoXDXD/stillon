@@ -31,13 +31,15 @@ type Policy struct {
 }
 
 // DefaultPolicy é a tabela aprovada: Discord a cada 30 min e e-mail a cada
-// 2 h nas primeiras 6 h; depois, 6 h e 24 h.
+// 2 h nas primeiras 6 h; depois, 6 h e 24 h. Webhook genérico não recebe
+// lembretes repetidos.
 func DefaultPolicy() Policy {
 	return Policy{
 		longBandAge: reminderLongBandAge,
 		cadences: map[Kind]*cadence{
 			KindDiscord: {short: discordShortInterval, long: discordLongInterval},
 			KindEmail:   {short: emailShortInterval, long: emailLongInterval},
+			KindWebhook: nil,
 		},
 	}
 }

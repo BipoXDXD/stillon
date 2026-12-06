@@ -41,6 +41,13 @@ type channelResponse struct {
 	LastFailureAt *time.Time `json:"last_failure_at"`
 }
 
+// channelCreatedResponse inclui o segredo de assinatura em claro apenas uma
+// única vez na resposta da criação de um canal webhook.
+type channelCreatedResponse struct {
+	channelResponse
+	SigningSecret string `json:"signing_secret"`
+}
+
 func toChannelResponse(c notify.Channel) channelResponse {
 	r := channelResponse{
 		ID: c.ID.String(), Kind: string(c.Kind), Hint: c.Hint, Status: string(c.Status),
@@ -82,6 +89,13 @@ func (h *ChannelHandlers) Create(w http.ResponseWriter, r *http.Request) {
 		Kind: notify.Kind(req.Kind), URL: req.URL, Email: req.Email,
 	})
 	if h.falhou(w, r, "criar canal", err) {
+		return
+	}
+	if len(c.SigningSecret) > 0 {
+		apierr.WriteJSON(w, http.StatusCreated, channelCreatedResponse{
+			channelResponse: toChannelResponse(c),
+			SigningSecret:   string(c.SigningSecret.Reveal()),
+		})
 		return
 	}
 	apierr.WriteJSON(w, http.StatusCreated, toChannelResponse(c))

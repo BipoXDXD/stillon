@@ -31,6 +31,7 @@ const CAMPOS_AVANCADOS: readonly (keyof ValoresDoAlvo)[] = [
   'expected_status',
   'lentidao',
   'degraded_threshold_ms',
+  'tls_warn_days',
   'modoHeaders',
   'headers',
   ...CAMPOS_DA_REGRA,
@@ -219,7 +220,7 @@ export function FormularioAlvo({
             baixo (a 21,5 px do centro) para o pixel do conteúdo. */}
         <summary className="flex min-h-12 cursor-pointer items-center font-semibold">
           Avançado
-          <span className="ml-2 text-sm font-normal text-suave">método, timeout, status, lentidão, headers e conteúdo</span>
+          <span className="ml-2 text-sm font-normal text-suave">método, timeout, status, lentidão, TLS, headers e conteúdo</span>
         </summary>
         <div className="space-y-6 pt-4">
           <div className="grid gap-4 sm:grid-cols-3">
@@ -270,6 +271,20 @@ export function FormularioAlvo({
               </Campo>
             )}
           </fieldset>
+
+          <Campo
+            rotulo="Antecedência do aviso TLS"
+            erro={e.tls_warn_days?.message}
+            ajuda="Quantos dias antes do vencimento o certificado entra em alerta."
+          >
+            {(a) => (
+              <Selecao {...a} {...f.register('tls_warn_days', numero)}>
+                <option value={7}>7 dias</option>
+                <option value={14}>14 dias</option>
+                <option value={30}>30 dias</option>
+              </Selecao>
+            )}
+          </Campo>
 
           <fieldset className="space-y-3">
             <legend className="text-sm font-semibold">Headers</legend>

@@ -17,11 +17,12 @@ SELECT count(*) FROM notif_channels WHERE project_id = sqlc.arg(project_id)::uui
 -- user_id é quem criou o canal; project_id é NOT NULL e obrigatório no escopo
 -- de projeto (a RLS também recusa outro projeto).
 -- name: InsertChannel :exec
-INSERT INTO notif_channels (id, user_id, kind, config_enc, verified_at,
+INSERT INTO notif_channels (id, user_id, kind, config_enc, signing_secret_enc, verified_at,
                             verify_token_hash, verify_expires_at, enabled, created_at,
                             project_id)
 VALUES (sqlc.arg(id), sqlc.arg(user_id)::uuid, sqlc.arg(kind), sqlc.arg(config_enc),
-        sqlc.narg(verified_at), sqlc.narg(verify_token_hash), sqlc.narg(verify_expires_at),
+        sqlc.narg(signing_secret_enc), sqlc.narg(verified_at),
+        sqlc.narg(verify_token_hash), sqlc.narg(verify_expires_at),
         true, sqlc.arg(created_at), sqlc.arg(project_id)::uuid);
 
 -- Sem paginação: a listagem traz os canais do projeto, que nunca passam do
@@ -52,7 +53,7 @@ UPDATE notif_channels SET enabled = sqlc.arg(enabled)
 
 -- name: GetChannel :one
 SELECT id, user_id, kind, config_enc, verified_at, verify_token_hash,
-       verify_expires_at, enabled, created_at, project_id
+       verify_expires_at, enabled, created_at, project_id, signing_secret_enc
   FROM notif_channels WHERE project_id = sqlc.arg(project_id)::uuid AND id = sqlc.arg(id);
 
 -- name: DeleteChannel :execrows
