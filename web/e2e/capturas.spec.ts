@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test'
 import type { z } from 'zod'
 import type { Check, Hora, HoraDoSpark, Serie } from '../src/lib/api/schemas'
 import { alvo, eventoDeHeartbeat, heartbeat, incidente, incidenteDeHeartbeat, itemDoResumo, pagina } from '../src/test/fixtures'
-import { imitarApi, NO_PROJETO as P } from './api-imitada'
+import { AGORA_FIXO, imitarApi, NO_PROJETO as P } from './api-imitada'
 import { expect, test } from './fixtures'
 
 // As capturas "depois" do redesign (PR 8), no formato das de
@@ -54,7 +54,8 @@ const HORAS_ATRAS_DA_HORA_INSTAVEL = 14
 const HORAS_ATRAS_DO_PICO = 52
 const PICO_MS = 9800
 
-const horaCheia = (horasAtras: number) => (Math.floor(Date.now() / HORA_MS) - horasAtras) * HORA_MS
+const AGORA_MS = Date.parse(AGORA_FIXO)
+const horaCheia = (horasAtras: number) => (Math.floor(AGORA_MS / HORA_MS) - horasAtras) * HORA_MS
 const iso = (ms: number) => new Date(ms).toISOString()
 
 function checksOkDaHora(horasAtras: number): number {
@@ -130,7 +131,7 @@ function comSpark(
     id,
     name,
     state,
-    last_checked_at: iso(Date.now() - 20_000),
+    last_checked_at: iso(AGORA_MS - 20_000),
     last_latency_ms: latencia,
     uptime_24h: uptimeDe(spark),
     open_incident_id: state === 'down' ? 'inc-1' : null,
@@ -154,7 +155,7 @@ const resumoDoPainel = () => ({
       name: 'Parado',
       enabled: false,
       state: 'unknown',
-      last_checked_at: iso(Date.now() - 3 * 24 * HORA_MS),
+      last_checked_at: iso(AGORA_MS - 3 * 24 * HORA_MS),
       last_latency_ms: null,
       uptime_24h: null,
       spark: [],
@@ -169,7 +170,7 @@ const TOLERANCIA_DA_FIXTURE_MS = 15 * MINUTO_MS
 
 // O backup roda uma vez por dia. O prazo venceu há 42 minutos: o último sucesso
 // foi um período e uma tolerância antes dele.
-const ultimoSucessoDoBackup = () => Date.now() - 42 * MINUTO_MS - TOLERANCIA_DA_FIXTURE_MS - DIA_MS
+const ultimoSucessoDoBackup = () => AGORA_MS - 42 * MINUTO_MS - TOLERANCIA_DA_FIXTURE_MS - DIA_MS
 
 // Uma tarefa de cada situação: o backup perdeu o prazo, o relatório terminou
 // com a duração medida, a limpeza está rodando e o resumo foi pausado.
@@ -179,40 +180,40 @@ const heartbeatsDoPainel = () => [
     name: 'Backup noturno',
     tags: ['prod', 'dados'],
     state: 'late',
-    deadline_at: iso(Date.now() - 42 * MINUTO_MS),
+    deadline_at: iso(AGORA_MS - 42 * MINUTO_MS),
     open_incident_id: 'hi1',
     last_ping_at: iso(ultimoSucessoDoBackup()),
     last_success_at: iso(ultimoSucessoDoBackup()),
     last_runtime_ms: 183_000,
-    created_at: iso(Date.now() - 30 * DIA_S * 1000),
+    created_at: iso(AGORA_MS - 30 * DIA_S * 1000),
   }),
   heartbeat({
     id: 'h2',
     name: 'Relatório diário',
     tags: ['financeiro'],
-    last_ping_at: iso(Date.now() - 3 * MINUTO_MS),
-    last_success_at: iso(Date.now() - 3 * MINUTO_MS),
+    last_ping_at: iso(AGORA_MS - 3 * MINUTO_MS),
+    last_success_at: iso(AGORA_MS - 3 * MINUTO_MS),
     last_runtime_ms: 12_000,
-    deadline_at: iso(Date.now() + DIA_S * 1000),
-    created_at: iso(Date.now() - 30 * DIA_S * 1000),
+    deadline_at: iso(AGORA_MS + DIA_S * 1000),
+    created_at: iso(AGORA_MS - 30 * DIA_S * 1000),
   }),
   heartbeat({
     id: 'h3',
     name: 'Limpeza de arquivos',
     tags: ['prod'],
-    last_ping_at: iso(Date.now() - 2 * MINUTO_MS),
-    last_start_at: iso(Date.now() - 2 * MINUTO_MS),
-    last_success_at: iso(Date.now() - DIA_S * 1000),
-    deadline_at: iso(Date.now() + DIA_S * 1000),
-    created_at: iso(Date.now() - 30 * DIA_S * 1000),
+    last_ping_at: iso(AGORA_MS - 2 * MINUTO_MS),
+    last_start_at: iso(AGORA_MS - 2 * MINUTO_MS),
+    last_success_at: iso(AGORA_MS - DIA_S * 1000),
+    deadline_at: iso(AGORA_MS + DIA_S * 1000),
+    created_at: iso(AGORA_MS - 30 * DIA_S * 1000),
   }),
   heartbeat({
     id: 'h4',
     name: 'Resumo semanal',
     enabled: false,
     state: 'paused',
-    deadline_at: iso(Date.now() + DIA_S * 1000),
-    created_at: iso(Date.now() - 30 * DIA_S * 1000),
+    deadline_at: iso(AGORA_MS + DIA_S * 1000),
+    created_at: iso(AGORA_MS - 30 * DIA_S * 1000),
   }),
 ]
 
@@ -401,6 +402,7 @@ async function fotografar(page: Page, largura: number, arquivo: string) {
 test('capturas das telas do painel', async ({ page }) => {
   test.setTimeout(10 * 60_000)
   mkdirSync(DESTINO, { recursive: true })
+  await page.clock.setFixedTime(AGORA_FIXO)
   for (const tela of TELAS) {
     for (const largura of LARGURAS) {
       for (const [tema, esquema] of TEMAS) {

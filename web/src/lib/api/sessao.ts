@@ -35,6 +35,7 @@ export type Opcoes = {
   // Prazo das requisições da sessão. Uma rede travada não pode deixar
   // o formulário pendente nem segurar a trava de refresh entre abas.
   prazoMs?: number
+  onErroInesperado?: (erro: unknown) => void
 }
 
 export type ResultadoLogin = { tipo: 'ok' } | { tipo: 'totp'; desafio: string }
@@ -183,7 +184,13 @@ export function criarSessao(o: Opcoes) {
   async function estadoPeloCookie(): Promise<Estado> {
     try {
       return (await renovar(null)) ? 'autenticado' : 'anonimo'
-    } catch {
+    } catch (erro) {
+      const ehCancelamentoOuPrazo =
+        erro instanceof DOMException && (erro.name === 'AbortError' || erro.name === 'TimeoutError')
+      if (!(erro instanceof ApiError) && !ehCancelamentoOuPrazo) {
+        if (o.onErroInesperado) o.onErroInesperado(erro)
+        else console.error('falha inesperada ao verificar sessão:', erro instanceof Error ? erro.name : typeof erro)
+      }
       return 'offline'
     }
   }

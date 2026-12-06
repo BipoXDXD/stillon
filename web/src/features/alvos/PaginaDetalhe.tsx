@@ -86,8 +86,8 @@ function Tabela({ serie }: { serie: Serie }) {
         </tr>
       </thead>
       <tbody className="divide-y divide-borda">
-        {linhas.map((c) => (
-          <tr key={c.checked_at} className="transition-colors duration-150 hover:bg-painel">
+        {linhas.map((c, i) => (
+          <tr key={`${c.checked_at}-${i}`} className="transition-colors duration-150 hover:bg-painel">
             <td className="py-2">{dataHora(c.checked_at)}</td>
             <td className="py-2">
               <SeloDeEstado estado={c.status} />
