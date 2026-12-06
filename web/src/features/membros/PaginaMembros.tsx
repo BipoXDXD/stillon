@@ -21,6 +21,7 @@ import { ExclusaoDeProjeto } from './ExclusaoDeProjeto'
 import { ListaDeMembros } from './ListaDeMembros'
 import { RenomearProjeto } from './RenomearProjeto'
 import { O_QUE_VOCE_PODE, PAPEIS } from './rotulos'
+import { SecaoChavesAPI } from './SecaoChavesAPI'
 import { Titularidade } from './Titularidade'
 
 // A página "Equipe e projeto" (D6-2): a equipe e os convites, o nome, a
@@ -48,6 +49,7 @@ export function PaginaMembros() {
         </EstadoDaConsulta>
       </section>
       <RenomearProjeto />
+      {pode(papel, 'manage_members') && <SecaoChavesAPI />}
       {pode(papel, 'manage_members') && membros.data && <Titularidade membros={membros.data.items} />}
       {membros.data && <SairDoProjeto membros={membros.data.items} />}
       <ExclusaoDeProjeto />

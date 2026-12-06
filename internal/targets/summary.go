@@ -75,7 +75,7 @@ func (s *Service) Summary(ctx context.Context, scope tenancy.ProjectScope, filtr
 	}
 
 	var out []Summary
-	err = storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err = storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermRead); err != nil {
 			return err
 		}

@@ -75,7 +75,7 @@ func (s *Service) List(ctx context.Context, scope tenancy.ProjectScope, f Filter
 		f.Limit = DefaultPageSize
 	}
 	var out []Incident
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermRead); err != nil {
 			return err
 		}
@@ -106,7 +106,7 @@ func (s *Service) List(ctx context.Context, scope tenancy.ProjectScope, f Filter
 // ErrNotFound (spec §5.5).
 func (s *Service) Ack(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID) (Incident, error) {
 	var out Incident
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
 		}

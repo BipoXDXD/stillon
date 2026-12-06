@@ -427,7 +427,7 @@ const insertHeartbeat = `-- name: InsertHeartbeat :exec
 INSERT INTO heartbeats (id, user_id, name, ping_token_hash, period_sec, cron_expr, timezone,
                         grace_sec, enabled, created_at, deadline_at, description, ping_resumes,
                         project_id)
-VALUES ($1, $2::uuid, $3, $4,
+VALUES ($1, NULLIF($2::uuid, '00000000-0000-0000-0000-000000000000'::uuid), $3, $4,
         $5, $6, $7, $8,
         $9, $10, $11, $12,
         $13, $14::uuid)

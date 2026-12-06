@@ -220,6 +220,19 @@ type Project struct {
 	PendingTitularID *uuid.UUID
 }
 
+type ProjectApiKey struct {
+	ID         uuid.UUID
+	ProjectID  uuid.UUID
+	Name       string
+	Prefix     string
+	KeyHash    []byte
+	Scope      string
+	CreatedBy  *uuid.UUID
+	LastUsedAt *time.Time
+	RevokedAt  *time.Time
+	CreatedAt  time.Time
+}
+
 type ProjectInvitation struct {
 	ID         uuid.UUID
 	ProjectID  uuid.UUID

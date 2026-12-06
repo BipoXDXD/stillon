@@ -16,12 +16,12 @@ import (
 // transferência de titularidade (só o titular propõe, e só quem recebe
 // aceita). O {userID} das rotas de membros é o titular, e não o próprio
 // member: sair do projeto é dele.
-var recursosDeGestao = []string{"channels", "status-pages", "members", "invitations", "titular-transfer"}
+var recursosDeGestao = []string{"channels", "status-pages", "members", "invitations", "titular-transfer", "api-keys"}
 
 // leiturasDeGestao são os recursos que nem a leitura é de qualquer papel: a
 // lista de convites mostra e-mails de quem ainda não entrou, e é de manager
-// para cima.
-var leiturasDeGestao = []string{"invitations"}
+// para cima; chaves de API pertencem somente ao owner.
+var leiturasDeGestao = []string{"invitations", "api-keys"}
 
 func leituraDeGestao(rota string) bool {
 	_, molde, _ := strings.Cut(rota, " ")

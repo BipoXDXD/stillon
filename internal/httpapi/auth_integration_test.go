@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BipoXDXD/stillon/internal/account"
+	"github.com/BipoXDXD/stillon/internal/apikeys"
 	"github.com/BipoXDXD/stillon/internal/auth"
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/config"
@@ -197,6 +198,7 @@ func montarAPI(t *testing.T, ajustar func(*config.Config), ajustarDeps func(*htt
 		Maintenances:    maintenance.NewService(pool, clk, maintenance.ComAoInvalidarPaginaPublica(sp.InvalidateSlugs)),
 		Channels:        notify.NewChannelService(pool, box, clk, discord, email, cfg.PublicBaseURL).WithWebhook(webhook),
 		StatusPages:     sp,
+		APIKeys:         apikeys.NewService(pool, clk),
 		Pings:           heartbeat.NewPingService(pool, clk),
 		Heartbeats:      heartbeat.NewService(pool, clk),
 		Projects:        tenancy.NewService(pgstore.New(pool), clk),

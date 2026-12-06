@@ -55,6 +55,7 @@ const porCodigo: Record<string, string> = {
   invitation_other_account: 'Este convite foi enviado para outro e-mail. Saia e entre com a conta desse e-mail.',
   titular_transfer_target:
     'A titularidade só pode ir para um Administrador deste projeto. O Projeto padrão não é transferível.',
+  api_key_limit_reached: 'Limite de chaves de API deste projeto atingido.',
 }
 
 function duracao(segundos: number): string {

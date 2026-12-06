@@ -233,7 +233,7 @@ func (s *ChannelService) Create(ctx context.Context, scope tenancy.ProjectScope,
 		out.SigningSecret = secret
 	}
 
-	err = storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err = storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermManageChannels); err != nil {
 			return err
 		}
@@ -301,7 +301,7 @@ func (s *ChannelService) exigir(ctx context.Context, scope tenancy.ProjectScope,
 // InProjectTx e conta o mesmo que a conferência definitiva (cabeNa com a
 // trava, em Create): os canais do projeto do escopo.
 func (s *ChannelService) cabe(ctx context.Context, scope tenancy.ProjectScope) error {
-	return storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	return storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		return s.cabeNa(ctx, q, atual, false)
 	})
 }
@@ -339,7 +339,7 @@ func (s *ChannelService) cabeNa(ctx context.Context, q *db.Queries, sc tenancy.P
 // inteira.
 func (s *ChannelService) List(ctx context.Context, scope tenancy.ProjectScope) ([]Channel, error) {
 	var out []Channel
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermRead); err != nil {
 			return err
 		}
@@ -391,7 +391,7 @@ func falhandoDepoisDoSucesso(falha, sucesso *time.Time) bool {
 
 // Delete (PermManageChannels) apaga o canal do projeto.
 func (s *ChannelService) Delete(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID) error {
-	return storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	return storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermManageChannels); err != nil {
 			return err
 		}
@@ -417,7 +417,7 @@ func (s *ChannelService) Delete(ctx context.Context, scope tenancy.ProjectScope,
 // retomar.
 func (s *ChannelService) SetEnabled(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID, enabled bool) (Channel, error) {
 	var out Channel
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermManageChannels); err != nil {
 			return err
 		}
@@ -444,7 +444,7 @@ func (s *ChannelService) SetEnabled(ctx context.Context, scope tenancy.ProjectSc
 // A permissão é conferida na leitura, antes do envio, e de novo na troca do token.
 func (s *ChannelService) ResendVerification(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID) error {
 	var row db.NotifChannel
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermManageChannels); err != nil {
 			return err
 		}
@@ -482,7 +482,7 @@ func (s *ChannelService) ResendVerification(ctx context.Context, scope tenancy.P
 		slog.Warn("e-mail de verificação falhou", "motivo", motivo(err))
 		return ErrDeliveryFailed
 	}
-	return storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	return storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermManageChannels); err != nil {
 			return err
 		}

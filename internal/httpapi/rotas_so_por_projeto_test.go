@@ -10,7 +10,7 @@ const prefixoDoProjeto = "/api/v1/projects/{projectID}/"
 
 // recursosDeProjeto são os recursos que vivem num projeto. Depois do 7.3,
 // nenhuma rota deles pode existir fora de /api/v1/projects/{projectID}/.
-var recursosDeProjeto = []string{"targets", "incidents", "heartbeats", "channels", "status-pages"}
+var recursosDeProjeto = []string{"targets", "incidents", "heartbeats", "channels", "status-pages", "api-keys"}
 
 // TestNoResourceRouteOutsideAProject lê todas as rotas registradas e falha se
 // alguma rota de recurso estiver fora de /api/v1/projects/{projectID}/.

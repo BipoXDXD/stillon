@@ -75,11 +75,13 @@ func porIP(px Proxies) chaveFn {
 // recusada, em vez de cair num balde anônimo que todos dividiriam. O
 // prefixo "u:" impede que uma chave de usuário colida com uma de IP.
 func porUsuario(r *http.Request) (string, bool) {
-	id, ok := UserID(r.Context())
-	if !ok {
-		return "", false
+	if id, ok := UserID(r.Context()); ok {
+		return "u:" + id.String(), true
 	}
-	return "u:" + id.String(), true
+	if key, ok := APIKey(r.Context()); ok {
+		return "k:" + key.ID.String(), true
+	}
+	return "", false
 }
 
 type bucket struct {

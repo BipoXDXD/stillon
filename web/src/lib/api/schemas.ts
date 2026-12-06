@@ -160,6 +160,27 @@ export type Convite = z.infer<typeof Convite>
 export const ListaDeConvites = z.object({ items: z.array(Convite) })
 export type ListaDeConvites = z.infer<typeof ListaDeConvites>
 
+export const EscopoChaveAPI = z.enum(['read', 'write'])
+export type EscopoChaveAPI = z.infer<typeof EscopoChaveAPI>
+
+export const ChaveAPI = z.object({
+  id,
+  project_id: id,
+  name: z.string(),
+  prefix: z.string(),
+  scope: EscopoChaveAPI,
+  last_used_at: instante.nullable().optional(),
+  created_at: instante,
+})
+export type ChaveAPI = z.infer<typeof ChaveAPI>
+
+export const ListaDeChavesAPI = z.object({ items: z.array(ChaveAPI) })
+
+export const ChaveAPICriada = ChaveAPI.extend({
+  token: z.string(),
+})
+export type ChaveAPICriada = z.infer<typeof ChaveAPICriada>
+
 export const RegraDeConteudo = z.object({
   mode: z.enum(['contains', 'not_contains', 'json_equals']),
   value: z.string(),

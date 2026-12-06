@@ -7,8 +7,10 @@ import (
 )
 
 // ProjectScope é quem age e em qual projeto, com o papel que tem nele.
+// Quando APIKeyID != uuid.Nil, a ação vem de uma API Key do projeto (UserID é uuid.Nil).
 type ProjectScope struct {
 	ProjectID, UserID uuid.UUID
+	APIKeyID          uuid.UUID
 	Role              Role
 }
 

@@ -40,6 +40,7 @@ func recursosPersistidos(t *testing.T, a *api) string {
 		(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM heartbeat_events t),
 		(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM maintenance_windows t),
 		(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM status_updates t),
+		(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM project_api_keys t),
 		(SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]') FROM project_invitations t)
 	)::text`).Scan(&estado)
 	if err != nil {
@@ -106,6 +107,14 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("preparar manutenção: %d", resp.StatusCode)
 	}
+	var chaveAPI struct {
+		ID string `json:"id"`
+	}
+	resp = chamar(t, a, http.MethodPost, noProjeto+"/api-keys", token, map[string]string{"name": "Sessão viva", "scope": "read"})
+	lerCorpo(t, resp, &chaveAPI)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("preparar api-key: %d", resp.StatusCode)
+	}
 	antes := recursosPersistidos(t, a)
 	a.email.mu.Lock()
 	enviosAntes := len(a.email.links)
@@ -139,6 +148,9 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 		{"GET /api/v1/projects/{projectID}/members", noProjeto + "/members", nil},
 		{"PATCH /api/v1/projects/{projectID}/members/{userID}", noProjeto + "/members/" + a.userID.String(), map[string]string{"role": "viewer"}},
 		{"DELETE /api/v1/projects/{projectID}/members/{userID}", noProjeto + "/members/" + a.userID.String(), nil},
+		{"GET /api/v1/projects/{projectID}/api-keys", noProjeto + "/api-keys", nil},
+		{"POST /api/v1/projects/{projectID}/api-keys", noProjeto + "/api-keys", map[string]string{"name": "Sem sessão", "scope": "read"}},
+		{"DELETE /api/v1/projects/{projectID}/api-keys/{id}", noProjeto + "/api-keys/" + chaveAPI.ID, nil},
 		{"GET /api/v1/projects/{projectID}/invitations", noProjeto + "/invitations", nil},
 		{"POST /api/v1/projects/{projectID}/invitations", noProjeto + "/invitations", map[string]string{"email": "revogado@exemplo.com", "role": "viewer"}},
 		{"DELETE /api/v1/projects/{projectID}/invitations/{invitationID}", noProjeto + "/invitations/" + uuid.NewString(), nil},

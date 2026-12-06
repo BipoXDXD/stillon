@@ -5,6 +5,7 @@ import {
   Alvo,
   AtualizacaoDeStatus,
   CadastroTotp,
+  ChaveAPICriada,
   Convite,
   AgendamentoEditavel,
   Canal,
@@ -19,6 +20,7 @@ import {
   InicioDaTroca,
   ListaDeAlvos,
   ListaDeCanais,
+  ListaDeChavesAPI,
   ListaDeConvites,
   ListaDeEventos,
   ListaDeHeartbeats,
@@ -40,6 +42,7 @@ import {
   PreviaDoCron,
   PreviaDaExclusao,
   Serie,
+  type EscopoChaveAPI,
   type RegraDeConteudo,
 } from './schemas'
 import type { Sessao } from './sessao'
@@ -127,6 +130,8 @@ export type Redefinicao = { token: string; new_password: string }
 export type EntradaProjeto = { name: string }
 
 export type EntradaConvite = { email: string; role: PapelConhecido }
+
+export type EntradaChaveAPI = { name: string; scope: EscopoChaveAPI }
 
 export type TrocaDeSenha = { current_password: string; new_password: string; totp_code?: string }
 
@@ -264,6 +269,12 @@ function criarApiDoProjeto(get: Get, pedir: Pedir, projeto: string) {
       pedir({ metodo: 'POST', caminho: prefixo + '/titular-transfer', corpo: { user_id: userId } }, null),
     aceitarTransferencia: () => pedir({ metodo: 'POST', caminho: prefixo + '/titular-transfer/accept' }, Projeto),
     cancelarTransferencia: () => pedir({ metodo: 'DELETE', caminho: prefixo + '/titular-transfer' }, null),
+
+    // Chaves de API por projeto (somente Administrador / owner).
+    chavesAPI: (sinal?: AbortSignal) => get(prefixo + '/api-keys', ListaDeChavesAPI, sinal),
+    criarChaveAPI: (e: EntradaChaveAPI) =>
+      pedir({ metodo: 'POST', caminho: prefixo + '/api-keys', corpo: e }, ChaveAPICriada),
+    revogarChaveAPI: (id: string) => pedir({ metodo: 'DELETE', caminho: prefixo + caminho`/api-keys/${id}` }, null),
   }
 }
 

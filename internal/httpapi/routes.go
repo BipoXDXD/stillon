@@ -10,6 +10,7 @@ import (
 
 	"github.com/BipoXDXD/stillon/internal/account"
 	"github.com/BipoXDXD/stillon/internal/apierr"
+	"github.com/BipoXDXD/stillon/internal/apikeys"
 	"github.com/BipoXDXD/stillon/internal/auth"
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/config"
@@ -130,6 +131,9 @@ type Deps struct {
 	// produção, ligado ou desligado. Obrigatório; os testes sem banco passam
 	// um serviço desligado.
 	Discord *discordlink.LinkService
+	// APIKeys autentica e gerencia chaves de API por projeto. Obrigatório; os
+	// testes sem banco passam apikeys.NewService(nil, clk).
+	APIKeys *apikeys.Service
 	// PrazoExportacao troca o prazo da rota de exportação; o zero é
 	// prazoExportacao (10 min). Existe para os testes não esperarem minutos.
 	PrazoExportacao time.Duration
@@ -190,6 +194,9 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	if d.Discord == nil {
 		panic("httpapi: Deps sem Discord; passe discordlink.NewService(pool, opts, api, clk, ipKey) (ou, sem banco, um desligado)")
 	}
+	if d.APIKeys == nil {
+		panic("httpapi: Deps sem APIKeys; passe apikeys.NewService(pool, clk)")
+	}
 	secureCookie := config.EhHTTPS(cfg.PublicBaseURL)
 	// O teto de Argon2id simultâneos é do processo, e quem o
 	// paga é a API: o config.Load sempre o preenche; um Config montado à mão
@@ -224,7 +231,8 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	dh := NewDiscordHandlers(d.Discord, proxiesDe(cfg), secureCookie)
 	exh := NewExportacaoHandlers(d.Exportacao, d.Clock, proxiesDe(cfg), cfg.IPHashKey)
 	cad := NewCadastroHandlers(d.Cadastro, d.Recuperacao, d.Turnstile, d.CadastroPublico, proxiesDe(cfg), cfg.IPHashKey, d.Clock)
-	authn := middleware.Authn(cfg.JWTSecret, d.Clock)
+	akh := NewAPIKeyHandlers(d.APIKeys)
+	authn := middleware.AuthnWithAPIKeys(cfg.JWTSecret, d.Clock, d.APIKeys)
 	// criacao é a trava "sem e-mail confirmado não cria" (403
 	// email_not_verified), em todo POST que cria targets, heartbeats (inclusive
 	// o clone), canais, páginas de status e projetos, nas duas variantes, e no
@@ -282,6 +290,7 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	// global por IP. Mesma taxa do login: 10/min, rajada 5.
 	limiteConta := middleware.RateLimitUser(ctx, d.Clock, 10, 5)
 	viva := ah.exigirSessaoViva
+	vivaOuAPIKey := ah.exigirSessaoOuAPIKey
 	autenticadaComLimite := func(fn http.HandlerFunc) http.Handler { return authn(viva(limiteConta(fn))) }
 	mux.Handle("POST /api/v1/auth/password", autenticadaComLimite(ah.ChangePassword))
 	// A exclusão de conta pede senha (e código): divide o balde por conta e o
@@ -361,6 +370,7 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	// middleware.Projeto.
 	doCaminho := middleware.ProjetoDoCaminho(d.Projects)
 	noProjeto := func(fn http.HandlerFunc) http.Handler { return authn(porUsuario(viva(doCaminho(fn)))) }
+	noProjetoRecurso := func(fn http.HandlerFunc) http.Handler { return authn(porUsuario(vivaOuAPIKey(doCaminho(fn)))) }
 
 	mux.Handle("GET /api/v1/me", protegida(ah.Me))
 	mux.Handle("GET /api/v1/me/deletion-preview", protegida(xh.Previa))
@@ -430,18 +440,22 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	porReenvio := baldeUsuario(middleware.BaldeUsuario{Nome: "conta_reenvio", ACada: 10 * time.Minute, Rajada: 3})
 	mux.Handle("POST /api/v1/auth/email/resend", authn(porUsuario(porReenvio(viva(http.HandlerFunc(cad.ReenviarConfirmacao))))))
 
-	mux.Handle("GET /api/v1/projects/{projectID}/targets", noProjeto(th.List))
-	mux.Handle("POST /api/v1/projects/{projectID}/targets", noProjeto(criacao(th.Create)))
-	// O literal é mais específico que {id} e ganha no ServeMux, sem conflito.
-	mux.Handle("GET /api/v1/projects/{projectID}/targets/summary", noProjeto(th.Summary))
-	mux.Handle("GET /api/v1/projects/{projectID}/sla-summary", noProjeto(th.SLASummary))
-	mux.Handle("GET /api/v1/projects/{projectID}/targets/{id}", noProjeto(th.Get))
-	mux.Handle("PATCH /api/v1/projects/{projectID}/targets/{id}", noProjeto(th.Update))
-	mux.Handle("DELETE /api/v1/projects/{projectID}/targets/{id}", noProjeto(th.Delete))
-	mux.Handle("GET /api/v1/projects/{projectID}/targets/{id}/checks", noProjeto(th.Checks))
+	mux.Handle("GET /api/v1/projects/{projectID}/api-keys", noProjeto(akh.List))
+	mux.Handle("POST /api/v1/projects/{projectID}/api-keys", noProjeto(criacao(akh.Create)))
+	mux.Handle("DELETE /api/v1/projects/{projectID}/api-keys/{id}", noProjeto(akh.Revoke))
 
-	mux.Handle("GET /api/v1/projects/{projectID}/incidents", noProjeto(ih.List))
-	mux.Handle("POST /api/v1/projects/{projectID}/incidents/{id}/ack", noProjeto(ih.Ack))
+	mux.Handle("GET /api/v1/projects/{projectID}/targets", noProjetoRecurso(th.List))
+	mux.Handle("POST /api/v1/projects/{projectID}/targets", noProjetoRecurso(criacao(th.Create)))
+	// O literal é mais específico que {id} e ganha no ServeMux, sem conflito.
+	mux.Handle("GET /api/v1/projects/{projectID}/targets/summary", noProjetoRecurso(th.Summary))
+	mux.Handle("GET /api/v1/projects/{projectID}/sla-summary", noProjeto(th.SLASummary))
+	mux.Handle("GET /api/v1/projects/{projectID}/targets/{id}", noProjetoRecurso(th.Get))
+	mux.Handle("PATCH /api/v1/projects/{projectID}/targets/{id}", noProjetoRecurso(th.Update))
+	mux.Handle("DELETE /api/v1/projects/{projectID}/targets/{id}", noProjetoRecurso(th.Delete))
+	mux.Handle("GET /api/v1/projects/{projectID}/targets/{id}/checks", noProjetoRecurso(th.Checks))
+
+	mux.Handle("GET /api/v1/projects/{projectID}/incidents", noProjetoRecurso(ih.List))
+	mux.Handle("POST /api/v1/projects/{projectID}/incidents/{id}/ack", noProjetoRecurso(ih.Ack))
 	mux.Handle("POST /api/v1/projects/{projectID}/incidents/{id}/updates", noProjeto(criacao(mwh.AddIncidentUpdate)))
 
 	mux.Handle("GET /api/v1/projects/{projectID}/maintenances", noProjeto(mwh.List))
@@ -449,33 +463,33 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	mux.Handle("DELETE /api/v1/projects/{projectID}/maintenances/{id}", noProjeto(mwh.Delete))
 	mux.Handle("POST /api/v1/projects/{projectID}/maintenances/{id}/updates", noProjeto(criacao(mwh.AddMaintenanceUpdate)))
 
-	mux.Handle("GET /api/v1/projects/{projectID}/heartbeats", noProjeto(hb.List))
-	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats", noProjeto(criacao(hb.Create)))
-	mux.Handle("GET /api/v1/projects/{projectID}/heartbeats/cron-preview", noProjeto(hb.CronPreview))
-	mux.Handle("GET /api/v1/projects/{projectID}/heartbeats/{id}", noProjeto(hb.Get))
-	mux.Handle("PATCH /api/v1/projects/{projectID}/heartbeats/{id}", noProjeto(hb.Update))
-	mux.Handle("DELETE /api/v1/projects/{projectID}/heartbeats/{id}", noProjeto(hb.Delete))
-	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats/{id}/token/rotate", noProjeto(hb.RotateToken))
-	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats/{id}/clone", noProjeto(criacao(hb.Clone)))
-	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats/{id}/ping-now", noProjeto(hb.PingNow))
-	mux.Handle("GET /api/v1/projects/{projectID}/heartbeats/{id}/events", noProjeto(hb.Events))
-	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats/{id}/events/clear", noProjeto(hb.ClearEvents))
-	mux.Handle("GET /api/v1/projects/{projectID}/heartbeats/{id}/incidents", noProjeto(hb.Incidents))
-	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats/{id}/incidents/{incident_id}/ack", noProjeto(hb.AckIncident))
+	mux.Handle("GET /api/v1/projects/{projectID}/heartbeats", noProjetoRecurso(hb.List))
+	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats", noProjetoRecurso(criacao(hb.Create)))
+	mux.Handle("GET /api/v1/projects/{projectID}/heartbeats/cron-preview", noProjetoRecurso(hb.CronPreview))
+	mux.Handle("GET /api/v1/projects/{projectID}/heartbeats/{id}", noProjetoRecurso(hb.Get))
+	mux.Handle("PATCH /api/v1/projects/{projectID}/heartbeats/{id}", noProjetoRecurso(hb.Update))
+	mux.Handle("DELETE /api/v1/projects/{projectID}/heartbeats/{id}", noProjetoRecurso(hb.Delete))
+	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats/{id}/token/rotate", noProjetoRecurso(hb.RotateToken))
+	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats/{id}/clone", noProjetoRecurso(criacao(hb.Clone)))
+	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats/{id}/ping-now", noProjetoRecurso(hb.PingNow))
+	mux.Handle("GET /api/v1/projects/{projectID}/heartbeats/{id}/events", noProjetoRecurso(hb.Events))
+	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats/{id}/events/clear", noProjetoRecurso(hb.ClearEvents))
+	mux.Handle("GET /api/v1/projects/{projectID}/heartbeats/{id}/incidents", noProjetoRecurso(hb.Incidents))
+	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats/{id}/incidents/{incident_id}/ack", noProjetoRecurso(hb.AckIncident))
 
 	porEnvio := baldeUsuario(middleware.BaldeUsuario{Nome: "canal_envio", ACada: envioACada, Rajada: envioBurst})
-	comEnvioNoProjeto := func(fn http.HandlerFunc) http.Handler { return authn(porUsuario(porEnvio(viva(doCaminho(fn))))) }
-	mux.Handle("GET /api/v1/projects/{projectID}/channels", noProjeto(ch.List))
+	comEnvioNoProjeto := func(fn http.HandlerFunc) http.Handler { return authn(porUsuario(porEnvio(vivaOuAPIKey(doCaminho(fn))))) }
+	mux.Handle("GET /api/v1/projects/{projectID}/channels", noProjetoRecurso(ch.List))
 	mux.Handle("POST /api/v1/projects/{projectID}/channels", comEnvioNoProjeto(criacao(ch.Create)))
-	mux.Handle("DELETE /api/v1/projects/{projectID}/channels/{id}", noProjeto(ch.Delete))
+	mux.Handle("DELETE /api/v1/projects/{projectID}/channels/{id}", noProjetoRecurso(ch.Delete))
 	// Pausar e retomar não manda mensagem para fora: fica no
 	// limitador comum, e não no balde de envio.
-	mux.Handle("PATCH /api/v1/projects/{projectID}/channels/{id}", noProjeto(ch.SetEnabled))
+	mux.Handle("PATCH /api/v1/projects/{projectID}/channels/{id}", noProjetoRecurso(ch.SetEnabled))
 	mux.Handle("POST /api/v1/projects/{projectID}/channels/{id}/verify/resend", comEnvioNoProjeto(ch.Resend))
 
-	mux.Handle("GET /api/v1/projects/{projectID}/status-pages", noProjeto(sp.List))
-	mux.Handle("POST /api/v1/projects/{projectID}/status-pages", noProjeto(criacao(sp.Create)))
-	mux.Handle("PATCH /api/v1/projects/{projectID}/status-pages/{id}", noProjeto(sp.Update))
+	mux.Handle("GET /api/v1/projects/{projectID}/status-pages", noProjetoRecurso(sp.List))
+	mux.Handle("POST /api/v1/projects/{projectID}/status-pages", noProjetoRecurso(criacao(sp.Create)))
+	mux.Handle("PATCH /api/v1/projects/{projectID}/status-pages/{id}", noProjetoRecurso(sp.Update))
 
 	// Spec §13: /healthz é raso (o processo responde); /readyz verifica o
 	// banco.
@@ -505,6 +519,7 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	raiz.Handle("/healthz", handler)
 	raiz.Handle("/readyz", handler)
 	raiz.Handle("/verify/", verificacao(ctx, cfg, d.Clock, d.Channels))
+	raiz.Handle("/badge/", badgePublico(ctx, cfg, d.Clock, (&BadgeHandlers{svc: d.StatusPages}).Badge))
 	raiz.Handle("/p/", paginaPublica(ctx, cfg, d.Clock, (&PublicPageHandlers{svc: d.StatusPages}).Page))
 	raiz.Handle("/ping/", pingPublico(ctx, cfg, d.Clock, d.Pings))
 	raiz.Handle("/", painel(d.Painel))

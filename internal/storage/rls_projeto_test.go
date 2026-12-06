@@ -27,7 +27,7 @@ var tabelasDoProjeto = []string{
 	"notif_channels", "notifications", "channel_health",
 	"status_pages", "status_page_items",
 	"maintenance_windows", "maintenance_window_targets", "status_updates",
-	"project_invitations",
+	"project_invitations", "project_api_keys",
 }
 
 // tabelasForaDoProjeto são as tabelas com RLS que não pertencem a projeto, cada
@@ -127,6 +127,9 @@ func semearProjeto(t *testing.T, dono, projeto uuid.UUID, nome, slug string) rec
 		{`INSERT INTO status_updates (id, project_id, incident_id, status, body, created_by, created_at)
 		  VALUES ($1, $2, $3, 'investigating', 'Atualização', $4, $5)`,
 			[]any{novoID(), projeto, r.incAlvo, dono, agora}},
+		{`INSERT INTO project_api_keys (id, project_id, name, prefix, key_hash, scope, created_by, created_at)
+		  VALUES ($1, $2, $3, 'stillon_pk_test', $4, 'read', $5, $6)`,
+			[]any{novoID(), projeto, "chave-" + nome, hashDe("chave-" + nome), dono, agora}},
 	}
 	if slug != "" {
 		pagina := novoID()

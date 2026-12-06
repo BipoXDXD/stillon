@@ -20,7 +20,7 @@ SELECT count(*) FROM notif_channels WHERE project_id = sqlc.arg(project_id)::uui
 INSERT INTO notif_channels (id, user_id, kind, config_enc, signing_secret_enc, verified_at,
                             verify_token_hash, verify_expires_at, enabled, created_at,
                             project_id)
-VALUES (sqlc.arg(id), sqlc.arg(user_id)::uuid, sqlc.arg(kind), sqlc.arg(config_enc),
+VALUES (sqlc.arg(id), NULLIF(sqlc.arg(user_id)::uuid, '00000000-0000-0000-0000-000000000000'::uuid), sqlc.arg(kind), sqlc.arg(config_enc),
         sqlc.narg(signing_secret_enc), sqlc.narg(verified_at),
         sqlc.narg(verify_token_hash), sqlc.narg(verify_expires_at),
         true, sqlc.arg(created_at), sqlc.arg(project_id)::uuid);

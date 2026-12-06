@@ -208,7 +208,7 @@ func (s *Service) Create(ctx context.Context, scope tenancy.ProjectScope, in Inp
 	params.PeriodSec, params.CronExpr, params.Timezone = scheduleColumns(in.Schedule)
 
 	var out Heartbeat
-	err = storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err = storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
 		}
@@ -271,7 +271,7 @@ func (s *Service) Clone(ctx context.Context, scope tenancy.ProjectScope, id uuid
 	}
 	token, hash := NewPingToken()
 	var out Heartbeat
-	err = storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err = storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
 		}
@@ -376,7 +376,7 @@ func (s *Service) view(ctx context.Context, q *db.Queries, projectID, id uuid.UU
 // Get lê um heartbeat do projeto (PermRead). O de outro projeto é ErrNotFound.
 func (s *Service) Get(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID) (Heartbeat, error) {
 	var out Heartbeat
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermRead); err != nil {
 			return err
 		}
@@ -391,7 +391,7 @@ func (s *Service) Get(ctx context.Context, scope tenancy.ProjectScope, id uuid.U
 // mais antigo.
 func (s *Service) List(ctx context.Context, scope tenancy.ProjectScope, before *uuid.UUID, limit int32) ([]Heartbeat, error) {
 	var out []Heartbeat
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermRead); err != nil {
 			return err
 		}
@@ -456,7 +456,7 @@ func (s *Service) Update(ctx context.Context, scope tenancy.ProjectScope, id uui
 		}
 		p.Tags = tags
 	}
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
 		}
@@ -549,7 +549,7 @@ func (s *Service) updateParams(h db.Heartbeat, p Patch) (db.UpdateHeartbeatParam
 
 // Delete apaga o heartbeat do projeto (PermEditMonitors).
 func (s *Service) Delete(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID) error {
-	return storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	return storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
 		}
@@ -582,7 +582,7 @@ func (s *Service) ClearEvents(ctx context.Context, scope tenancy.ProjectScope, i
 		return fmt.Errorf("gerar id de auditoria: %w", err)
 	}
 	entity := auditEntity
-	return storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	return storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
 		}
@@ -592,8 +592,12 @@ func (s *Service) ClearEvents(ctx context.Context, scope tenancy.ProjectScope, i
 		if _, err := q.DeleteHeartbeatEvents(ctx, db.DeleteHeartbeatEventsParams{ProjectID: atual.ProjectID, HeartbeatID: id}); err != nil {
 			return fmt.Errorf("apagar eventos: %w", err)
 		}
+		var auditUserID *uuid.UUID
+		if atual.UserID != uuid.Nil {
+			auditUserID = &atual.UserID
+		}
 		if err := q.InsertAuditEntry(ctx, db.InsertAuditEntryParams{
-			ID: auditID, UserID: &atual.UserID, Action: AuditEventsCleared, Entity: &entity, EntityID: &id, At: s.clk.Now(),
+			ID: auditID, UserID: auditUserID, Action: AuditEventsCleared, Entity: &entity, EntityID: &id, At: s.clk.Now(),
 		}); err != nil {
 			return fmt.Errorf("auditar %s: %w", AuditEventsCleared, err)
 		}
@@ -606,7 +610,7 @@ func (s *Service) ClearEvents(ctx context.Context, scope tenancy.ProjectScope, i
 func (s *Service) RotateToken(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID) (Heartbeat, string, error) {
 	token, hash := NewPingToken()
 	var out Heartbeat
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
 		}
@@ -633,7 +637,7 @@ func (s *Service) RotateToken(ctx context.Context, scope tenancy.ProjectScope, i
 // Exige PermEditMonitors.
 func (s *Service) PingNow(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID) (Heartbeat, error) {
 	var out Heartbeat
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
 		}
@@ -658,7 +662,7 @@ func (s *Service) PingNow(ctx context.Context, scope tenancy.ProjectScope, id uu
 // Events é o log do heartbeat, do mais novo ao mais velho (PermRead).
 func (s *Service) Events(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID, before *uuid.UUID, limit int32) ([]db.HeartbeatEvent, error) {
 	var out []db.HeartbeatEvent
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermRead); err != nil {
 			return err
 		}
@@ -680,7 +684,7 @@ func (s *Service) Events(ctx context.Context, scope tenancy.ProjectScope, id uui
 // Incidents é o histórico do heartbeat (PermRead). open nil lista tudo.
 func (s *Service) Incidents(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID, open *bool, before *uuid.UUID, limit int32) ([]Incident, error) {
 	var out []Incident
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermRead); err != nil {
 			return err
 		}
@@ -706,7 +710,7 @@ func (s *Service) Incidents(ctx context.Context, scope tenancy.ProjectScope, id 
 // primeiro, e reconhecer interrompe só os lembretes. Exige PermEditMonitors.
 func (s *Service) Ack(ctx context.Context, scope tenancy.ProjectScope, id, incidentID uuid.UUID) (Incident, error) {
 	var out Incident
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
 		}

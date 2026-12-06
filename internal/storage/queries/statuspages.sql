@@ -14,7 +14,7 @@ SELECT id FROM status_pages WHERE project_id = sqlc.arg(project_id)::uuid FOR UP
 -- escopo de projeto (a RLS também recusa outro projeto).
 -- name: InsertStatusPage :exec
 INSERT INTO status_pages (id, user_id, slug, title, published, created_at, project_id)
-VALUES (sqlc.arg(id), sqlc.arg(user_id)::uuid, sqlc.arg(slug), sqlc.arg(title), sqlc.arg(published),
+VALUES (sqlc.arg(id), NULLIF(sqlc.arg(user_id)::uuid, '00000000-0000-0000-0000-000000000000'::uuid), sqlc.arg(slug), sqlc.arg(title), sqlc.arg(published),
         sqlc.arg(created_at), sqlc.arg(project_id)::uuid);
 
 -- name: UpdateStatusPage :execrows
