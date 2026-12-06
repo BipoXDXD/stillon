@@ -3,6 +3,7 @@ import { caminho } from './caminho'
 import { ApiError, enviar, erroDeRede, lerCorpo, lerErro, type Buscar, type Pedido } from './http'
 import {
   Alvo,
+  AtualizacaoDeStatus,
   CadastroTotp,
   Convite,
   AgendamentoEditavel,
@@ -22,11 +23,13 @@ import {
   ListaDeHeartbeats,
   ListaDeIncidentes,
   ListaDeIncidentesDeHeartbeat,
+  ListaDeManutencoes,
   ListaDeMembros,
   ListaDePaginas,
   ListaDeProjetos,
   ListaDeSessoes,
   Incidente,
+  Manutencao,
   Me,
   Membro,
   PaginaDeStatus,
@@ -97,6 +100,20 @@ export type EntradaPagina = {
   published: boolean
   items: { target_id: string; display_name: string }[]
 }
+
+export type EntradaManutencao = {
+  title: string
+  message: string
+  starts_at: string
+  ends_at: string
+  scope: 'all' | 'targets'
+  target_ids: string[]
+}
+
+export type StatusAtualizacaoManutencao = 'scheduled' | 'in_progress' | 'completed'
+export type StatusAtualizacaoIncidente = 'investigating' | 'identified' | 'monitoring' | 'resolved'
+export type EntradaAtualizacaoDeManutencao = { status: StatusAtualizacaoManutencao; body: string }
+export type EntradaAtualizacaoDeIncidente = { status: StatusAtualizacaoIncidente; body: string }
 
 export type EntradaCadastro = { email: string; password: string; turnstile_token: string; accepted_terms_version: string }
 export type PedidoDeRedefinicao = { email: string; turnstile_token: string }
@@ -214,6 +231,16 @@ function criarApiDoProjeto(get: Get, pedir: Pedir, projeto: string) {
     criarPagina: (e: EntradaPagina) => pedir({ metodo: 'POST', caminho: prefixo + '/status-pages', corpo: e }, PaginaDeStatus),
     alterarPagina: (id: string, e: Partial<EntradaPagina>) =>
       pedir({ metodo: 'PATCH', caminho: prefixo + caminho`/status-pages/${id}`, corpo: e }, PaginaDeStatus),
+
+    manutencoes: (sinal?: AbortSignal) => get(prefixo + '/maintenances', ListaDeManutencoes, sinal),
+    criarManutencao: (e: EntradaManutencao) =>
+      pedir({ metodo: 'POST', caminho: prefixo + '/maintenances', corpo: e }, Manutencao),
+    apagarManutencao: (id: string) =>
+      pedir({ metodo: 'DELETE', caminho: prefixo + caminho`/maintenances/${id}` }, null),
+    publicarAtualizacaoDaManutencao: (id: string, e: EntradaAtualizacaoDeManutencao) =>
+      pedir({ metodo: 'POST', caminho: prefixo + caminho`/maintenances/${id}/updates`, corpo: e }, AtualizacaoDeStatus),
+    publicarAtualizacaoDoIncidente: (id: string, e: EntradaAtualizacaoDeIncidente) =>
+      pedir({ metodo: 'POST', caminho: prefixo + caminho`/incidents/${id}/updates`, corpo: e }, AtualizacaoDeStatus),
 
     // A equipe (PR 4). Remover o próprio id é sair do projeto.
     membros: (sinal?: AbortSignal) => get(prefixo + '/members', ListaDeMembros, sinal),

@@ -23,13 +23,14 @@ func NewIncidentHandlers(svc *history.Service) *IncidentHandlers {
 
 // incidentResponse é construído campo a campo, como targetResponse.
 type incidentResponse struct {
-	ID             string     `json:"id"`
-	TargetID       string     `json:"target_id"`
-	TargetName     string     `json:"target_name"`
-	StartedAt      time.Time  `json:"started_at"`
-	ResolvedAt     *time.Time `json:"resolved_at"`
-	Cause          string     `json:"cause"`
-	AcknowledgedAt *time.Time `json:"acknowledged_at"`
+	ID             string                 `json:"id"`
+	TargetID       string                 `json:"target_id"`
+	TargetName     string                 `json:"target_name"`
+	StartedAt      time.Time              `json:"started_at"`
+	ResolvedAt     *time.Time             `json:"resolved_at"`
+	Cause          string                 `json:"cause"`
+	AcknowledgedAt *time.Time             `json:"acknowledged_at"`
+	Updates        []statusUpdateResponse `json:"updates"`
 }
 
 type incidentListResponse struct {
@@ -38,9 +39,21 @@ type incidentListResponse struct {
 }
 
 func toIncidentResponse(i history.Incident) incidentResponse {
+	updates := make([]statusUpdateResponse, 0, len(i.Updates))
+	for _, u := range i.Updates {
+		incID := u.IncidentID.String()
+		updates = append(updates, statusUpdateResponse{
+			ID:         u.ID.String(),
+			IncidentID: &incID,
+			Status:     u.Status,
+			Body:       u.Body,
+			CreatedAt:  u.CreatedAt,
+		})
+	}
 	return incidentResponse{
 		ID: i.ID.String(), TargetID: i.TargetID.String(), TargetName: i.TargetName,
 		StartedAt: i.StartedAt, ResolvedAt: i.ResolvedAt, Cause: i.Cause, AcknowledgedAt: i.AckAt,
+		Updates: updates,
 	}
 }
 

@@ -24,6 +24,7 @@ import { MENSAGEM_INVISIVEL, temInvisivel } from '@/lib/rotulo'
 import { usePode } from '@/lib/permissoes'
 import { cn } from '@/lib/utils'
 import { PreviaDaPagina } from './PreviaDaPagina'
+import { SecaoManutencoes } from './SecaoManutencoes'
 
 // O CHECK de status_pages.slug.
 const SLUG = /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/
@@ -367,7 +368,12 @@ export function PaginaStatusPage() {
                 </div>
               )}
               <EstadoDaConsulta consulta={alvos}>
-                {(a) => <Formulario key={pagina?.id ?? 'nova'} pagina={pagina} alvos={a.items} />}
+                {(a) => (
+                  <>
+                    <Formulario key={pagina?.id ?? 'nova'} pagina={pagina} alvos={a.items} />
+                    <SecaoManutencoes alvos={a.items} />
+                  </>
+                )}
               </EstadoDaConsulta>
             </>
           )

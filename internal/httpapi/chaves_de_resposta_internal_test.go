@@ -11,6 +11,7 @@ import (
 
 	"github.com/BipoXDXD/stillon/internal/discordlink"
 	"github.com/BipoXDXD/stillon/internal/incident/history"
+	"github.com/BipoXDXD/stillon/internal/maintenance"
 	"github.com/BipoXDXD/stillon/internal/notify"
 	"github.com/BipoXDXD/stillon/internal/statuspage"
 	"github.com/BipoXDXD/stillon/internal/targets"
@@ -34,7 +35,21 @@ func TestDTOsDeSaidaTemExatamenteAsChavesDoContrato(t *testing.T) {
 		},
 		"incidente": {
 			toIncidentResponse(history.Incident{ID: uuid.New(), TargetID: uuid.New(), TargetName: "api", StartedAt: agora, Cause: "timeout"}),
-			[]string{"acknowledged_at", "cause", "id", "resolved_at", "started_at", "target_id", "target_name"},
+			[]string{"acknowledged_at", "cause", "id", "resolved_at", "started_at", "target_id", "target_name", "updates"},
+		},
+		"manutenção": {
+			toMaintenanceResponse(maintenance.Maintenance{
+				ID: uuid.New(), Title: "Janela", StartsAt: agora, EndsAt: agora.Add(time.Hour),
+				Scope: maintenance.ScopeAll, CreatedAt: agora,
+			}),
+			[]string{"created_at", "ends_at", "id", "message", "scope", "starts_at", "target_ids", "title", "updates"},
+		},
+		"atualização de status": {
+			toStatusUpdateResponse(maintenance.StatusUpdate{
+				ID: uuid.New(), IncidentID: new(uuid.New()), Status: maintenance.StatusInvestigating,
+				Body: "Analisando", CreatedAt: agora,
+			}),
+			[]string{"body", "created_at", "id", "incident_id", "status"},
 		},
 		"página de status": {
 			(&StatusPageHandlers{baseURL: "https://exemplo.com"}).toResponse(statuspage.Page{

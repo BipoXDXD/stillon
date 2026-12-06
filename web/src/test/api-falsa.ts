@@ -2,6 +2,7 @@ import { delay, http, HttpResponse, type HttpHandler } from 'msw'
 import type { z } from 'zod'
 import type {
   Alvo,
+  AtualizacaoDeStatus,
   Canal,
   Check,
   Convite,
@@ -11,6 +12,7 @@ import type {
   Incidente,
   IncidenteDeHeartbeat,
   ItemDoResumo,
+  Manutencao,
   Membro,
   PaginaDeStatus,
   Projeto,
@@ -82,6 +84,7 @@ export const ERROS_DO_SERVIDOR = {
   internal_error: 500,
   unavailable: 503,
   channel_limit_reached: 409,
+  maintenance_limit_reached: 409,
   channel_not_pending: 409,
   delivery_failed: 502,
   status_page_exists: 409,
@@ -151,6 +154,10 @@ const CAMPOS_DO_HEARTBEAT = ['name', 'description', 'tags', 'schedule', 'grace_s
 const CAMPOS_DO_AGENDAMENTO = ['kind', 'period_sec', 'expr', 'timezone']
 const CAMPOS_DA_PAGINA = ['slug', 'title', 'published', 'items']
 const CAMPOS_DO_ITEM_DA_PAGINA = ['target_id', 'display_name']
+const CAMPOS_DA_MANUTENCAO = ['title', 'message', 'starts_at', 'ends_at', 'scope', 'target_ids']
+const CAMPOS_DO_UPDATE = ['status', 'body']
+const STATUS_DO_INCIDENTE = ['investigating', 'identified', 'monitoring', 'resolved']
+const STATUS_DA_MANUTENCAO = ['scheduled', 'in_progress', 'completed']
 // Os campos do PATCH em que null é 400, na ordem de recusouNulo no servidor. Nos
 // outros (tags, description, headers, degraded_threshold_ms), null limpa.
 const OBRIGATORIOS_DO_ALVO = ['name', 'url', 'method', 'interval_sec', 'timeout_ms', 'expected_status', 'enabled', 'tls_warn']
@@ -208,6 +215,7 @@ function novosRecursos() {
     incidentesDeHeartbeat: [] as Entrada<typeof IncidenteDeHeartbeat>[],
     canais: [] as Entrada<typeof Canal>[],
     paginas: [] as Entrada<typeof PaginaDeStatus>[],
+    manutencoes: [] as Entrada<typeof Manutencao>[],
     // Quanto as respostas das rotas deste projeto demoram: a resposta de um
     // projeto que chega depois da troca para outro.
     atrasoMs: 0,
@@ -754,6 +762,86 @@ export function criarApiFalsa() {
         i.acknowledged_at ??= agora().toISOString()
         return HttpResponse.json(i)
       }),
+      criarRecurso('/incidents/:id/updates', estrita(CAMPOS_DO_UPDATE, ({ r, params, corpo }) => {
+        const status = String(corpo.status ?? '')
+        const body = typeof corpo.body === 'string' ? corpo.body.trim() : ''
+        if (!STATUS_DO_INCIDENTE.includes(status)) {
+          return erro(400, 'validation_failed', [{ field: 'status', reason: status ? 'invalid' : 'required' }])
+        }
+        if (!body) return erro(400, 'validation_failed', [{ field: 'body', reason: 'required' }])
+        const inc = r.incidentes.find((x) => x.id === params.id)
+        if (!inc) return erro(404, 'not_found')
+        const u: Entrada<typeof AtualizacaoDeStatus> = {
+          id: `upd-${++st.seq}`,
+          incident_id: inc.id,
+          maintenance_id: null,
+          status: status as Entrada<typeof AtualizacaoDeStatus>['status'],
+          body,
+          created_at: agora().toISOString(),
+        }
+        inc.updates = [u, ...(inc.updates ?? [])]
+        return HttpResponse.json(u, { status: 201 })
+      })),
+
+      rotaR('get', '/maintenances', ({ r }) => HttpResponse.json({ items: r.manutencoes })),
+      criarRecurso('/maintenances', estrita(CAMPOS_DA_MANUTENCAO, ({ r, corpo }) => {
+        const title = typeof corpo.title === 'string' ? corpo.title.trim() : ''
+        const message = typeof corpo.message === 'string' ? corpo.message.trim() : ''
+        const startsAt = typeof corpo.starts_at === 'string' ? corpo.starts_at : ''
+        const endsAt = typeof corpo.ends_at === 'string' ? corpo.ends_at : ''
+        const scope = corpo.scope === 'all' || corpo.scope === 'targets' ? corpo.scope : ''
+        const targetIDs = Array.isArray(corpo.target_ids) ? (corpo.target_ids as string[]) : []
+        if (!title) return erro(400, 'validation_failed', [{ field: 'title', reason: 'required' }])
+        if (!startsAt) return erro(400, 'validation_failed', [{ field: 'starts_at', reason: 'required' }])
+        if (!endsAt) return erro(400, 'validation_failed', [{ field: 'ends_at', reason: 'required' }])
+        if (new Date(endsAt).getTime() <= new Date(startsAt).getTime()) {
+          return erro(400, 'validation_failed', [{ field: 'ends_at', reason: 'out_of_range' }])
+        }
+        if (!scope) return erro(400, 'validation_failed', [{ field: 'scope', reason: 'invalid' }])
+        if (scope === 'targets' && targetIDs.length === 0) {
+          return erro(400, 'validation_failed', [{ field: 'target_ids', reason: 'required' }])
+        }
+        const ativas = r.manutencoes.filter((m) => new Date(m.ends_at).getTime() > agora().getTime()).length
+        if (ativas >= 10) return erro(409, 'maintenance_limit_reached')
+        const m: Entrada<typeof Manutencao> = {
+          id: `mw-${++st.seq}`,
+          title,
+          message,
+          starts_at: startsAt,
+          ends_at: endsAt,
+          scope,
+          target_ids: scope === 'targets' ? targetIDs : [],
+          updates: [],
+          created_at: agora().toISOString(),
+        }
+        r.manutencoes.unshift(m)
+        return HttpResponse.json(m, { status: 201 })
+      })),
+      rotaR('delete', '/maintenances/:id', ({ r, params }) => {
+        if (!r.manutencoes.some((m) => m.id === params.id)) return erro(404, 'not_found')
+        r.manutencoes = r.manutencoes.filter((m) => m.id !== params.id)
+        return new HttpResponse(null, { status: 204 })
+      }),
+      criarRecurso('/maintenances/:id/updates', estrita(CAMPOS_DO_UPDATE, ({ r, params, corpo }) => {
+        const status = String(corpo.status ?? '')
+        const body = typeof corpo.body === 'string' ? corpo.body.trim() : ''
+        if (!STATUS_DA_MANUTENCAO.includes(status)) {
+          return erro(400, 'validation_failed', [{ field: 'status', reason: status ? 'invalid' : 'required' }])
+        }
+        if (!body) return erro(400, 'validation_failed', [{ field: 'body', reason: 'required' }])
+        const mw = r.manutencoes.find((x) => x.id === params.id)
+        if (!mw) return erro(404, 'not_found')
+        const u: Entrada<typeof AtualizacaoDeStatus> = {
+          id: `upd-${++st.seq}`,
+          incident_id: null,
+          maintenance_id: mw.id,
+          status: status as Entrada<typeof AtualizacaoDeStatus>['status'],
+          body,
+          created_at: agora().toISOString(),
+        }
+        mw.updates = [u, ...mw.updates]
+        return HttpResponse.json(u, { status: 201 })
+      })),
 
       rotaR('get', '/heartbeats', ({ r, request }) => paginar(r.heartbeats, request)),
       criarRecurso('/heartbeats', estrita(CAMPOS_DO_HEARTBEAT, ({ r, corpo }) => {

@@ -1,6 +1,7 @@
 import { CircleAlert, CircleCheck } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
+import { useQueryClient } from '@tanstack/react-query'
 import { useApiDoProjeto, useRotaDoProjeto } from '@/app/projeto'
 import { aoApontarPreCarregar, carregarDetalhe } from '@/app/rotas-sob-demanda'
 import { EstadoDaConsulta } from '@/components/EstadoDaConsulta'
@@ -13,18 +14,21 @@ import { SeloDeEstado } from '@/components/SeloDeEstado'
 import { Titulo } from '@/components/Titulo'
 import { useAvisar } from '@/components/ui/avisos'
 import { Botao } from '@/components/ui/botao'
-import { ErroDoFormulario } from '@/components/ui/campo'
+import { AreaDeTexto, Campo, ErroDoFormulario, Selecao } from '@/components/ui/campo'
 import { estiloDeCartao } from '@/components/ui/cartao'
 import { ControleSegmentado, type OpcaoSegmentada } from '@/components/ui/controle-segmentado'
 import { Esqueleto } from '@/components/ui/esqueleto'
 import { EstadoVazio } from '@/components/ui/estado-vazio'
 import { estadoDoHeartbeat, textoDoHeartbeat } from '@/features/heartbeats/estado'
 import { useTarefasQuePedemAtencao } from '@/features/heartbeats/tarefas-que-pedem-atencao'
+import type { StatusAtualizacaoIncidente } from '@/lib/api/cliente'
 import { useChavesDoProjeto, useHeartbeats, useIncidentes, useIncidentesAbertos } from '@/lib/api/consultas'
-import { textoDaCausa } from '@/lib/api/mensagens'
+import { ApiError } from '@/lib/api/http'
+import { mensagemDe, mensagemDoCampo, textoDaAtualizacao, textoDaCausa } from '@/lib/api/mensagens'
 import type { Heartbeat, Incidente } from '@/lib/api/schemas'
 import { dataHora } from '@/lib/format'
 import { usePode } from '@/lib/permissoes'
+import { MENSAGEM_INVISIVEL, temInvisivel } from '@/lib/rotulo'
 import { cn } from '@/lib/utils'
 import { agruparIncidentes, destinoDepoisDeCarregar, resumoDosAbertos } from './agrupamento'
 import { useReconhecer } from './reconhecer'
@@ -40,71 +44,202 @@ const FILTROS: readonly OpcaoSegmentada<Filtro>[] = [
 // é idempotente no servidor e não resolve nada, só marca que você viu.
 const ID_AJUDA_ACK = 'ajuda-reconhecer'
 
+function CompositorDeAtualizacao({
+  incidenteId,
+  aoPublicar,
+  aoFechar,
+}: {
+  incidenteId: string
+  aoPublicar: () => Promise<void>
+  aoFechar: () => void
+}) {
+  const api = useApiDoProjeto()
+  const avisar = useAvisar()
+  const [status, setStatus] = useState<StatusAtualizacaoIncidente>('investigating')
+  const [body, setBody] = useState('')
+  const [erroBody, setErroBody] = useState<string>()
+  const [erroTopo, setErroTopo] = useState<string | null>(null)
+  const [enviando, setEnviando] = useState(false)
+
+  async function enviar(e: FormEvent) {
+    e.preventDefault()
+    setErroTopo(null)
+    setErroBody(undefined)
+    const limpo = body.trim()
+    if (!limpo) {
+      setErroBody('Obrigatório.')
+      return
+    }
+    if ([...limpo].length > 2000) {
+      setErroBody('Até 2000 caracteres.')
+      return
+    }
+    if (temInvisivel(limpo)) {
+      setErroBody(MENSAGEM_INVISIVEL)
+      return
+    }
+    setEnviando(true)
+    try {
+      await api.publicarAtualizacaoDoIncidente(incidenteId, { status, body: limpo })
+      await aoPublicar()
+      avisar('Atualização publicada.')
+      aoFechar()
+    } catch (err) {
+      if (err instanceof ApiError && err.fields.length) {
+        for (const fe of err.fields) {
+          if (fe.field === 'body') setErroBody(mensagemDoCampo(fe.field, fe.reason))
+          else setErroTopo(mensagemDoCampo(fe.field, fe.reason))
+        }
+      } else {
+        setErroTopo(mensagemDe(err))
+      }
+    } finally {
+      setEnviando(false)
+    }
+  }
+
+  return (
+    <form noValidate onSubmit={(e) => void enviar(e)} className="w-full space-y-3 border-t border-borda pt-3">
+      <ErroDoFormulario>{erroTopo}</ErroDoFormulario>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Campo rotulo="Situação">
+          {(a) => (
+            <Selecao
+              {...a}
+              value={status}
+              onChange={(ev) => setStatus(ev.target.value as StatusAtualizacaoIncidente)}
+            >
+              <option value="investigating">Investigando</option>
+              <option value="identified">Identificado</option>
+              <option value="monitoring">Monitorando</option>
+              <option value="resolved">Resolvido</option>
+            </Selecao>
+          )}
+        </Campo>
+        <div className="sm:col-span-2">
+          <Campo rotulo="Mensagem da atualização" erro={erroBody}>
+            {(a) => (
+              <AreaDeTexto
+                {...a}
+                rows={2}
+                value={body}
+                onChange={(ev) => setBody(ev.target.value)}
+                placeholder="Descreva o andamento para quem acompanha a status page."
+              />
+            )}
+          </Campo>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Botao type="submit" tamanho="pequeno" disabled={enviando}>
+          Publicar
+        </Botao>
+        <Botao tipo="terciario" tamanho="pequeno" onClick={aoFechar}>
+          Cancelar
+        </Botao>
+      </div>
+    </form>
+  )
+}
+
 function Cartao({
   i,
   agora,
   reconhecendo,
   aoReconhecer,
+  podeAtualizar,
+  compositorAberto,
+  aoAlternarCompositor,
+  aoAtualizar,
 }: {
   i: Incidente
   agora: Date
   reconhecendo: boolean
   // null: o papel não reconhece (edit_monitors), e o botão não aparece.
   aoReconhecer: ((id: string) => void) | null
+  podeAtualizar: boolean
+  compositorAberto: boolean
+  aoAlternarCompositor: () => void
+  aoAtualizar: () => Promise<void>
 }) {
   const noProjeto = useRotaDoProjeto()
   const situacao = situacaoDoIncidente(i)
+  const updates = i.updates ?? []
   return (
     // Cartão com borda uniforme de 1 px (Cohere Clean); a situação do incidente
     // fica exclusivamente no SeloDoIncidente e no estilo do título resolvido.
     // sm:flex-nowrap: na tela larga, o texto encolhe (min-w-0) e o Reconhecer
     // fica na linha do nome; no celular, o botão desce para baixo do texto.
-    <li
-      className={cn(
-        estiloDeCartao,
-        'flex flex-wrap items-start justify-between gap-4 sm:flex-nowrap',
-      )}
-    >
-      <div className="min-w-0 space-y-2">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          {/* O nome é o título do cartão, como no painel: o leitor de tela
-              navega pelos títulos (h1 da tela, h2 do grupo, h3 do cartão). */}
-          <h3 className="min-w-0 text-lg">
-            <Link
-              // O foco vem para cá depois do "Carregar mais".
-              id={`incidente-${i.id}`}
-              to={noProjeto(`/targets/${i.target_id}`)}
-              {...aoApontarPreCarregar(carregarDetalhe)}
-              className={cn('alvo-de-toque underline-offset-4 hover:underline', situacao === 'resolvido' && 'text-apagado')}
-            >
-              {i.target_name}
-            </Link>
-          </h3>
-          <SeloDoIncidente incidente={i} />
-        </div>
-        <p className="text-sm">
-          {textoDaCausa(i.cause)} · {periodoDoIncidente(i, agora)}
-        </p>
-        {i.acknowledged_at && (
-          // tabIndex -1: o foco vem para cá quando o Reconhecer some.
-          <p id={`ack-${i.id}`} tabIndex={-1} className="text-sm text-suave outline-none">
-            Reconhecido em {dataHora(i.acknowledged_at)}
-            {situacao === 'reconhecido' && ' · lembretes parados'}
+    <li className={cn(estiloDeCartao, 'space-y-3')}>
+      <div className="flex flex-wrap items-start justify-between gap-4 sm:flex-nowrap">
+        <div className="min-w-0 space-y-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            {/* O nome é o título do cartão, como no painel: o leitor de tela
+                navega pelos títulos (h1 da tela, h2 do grupo, h3 do cartão). */}
+            <h3 className="min-w-0 text-lg">
+              <Link
+                // O foco vem para cá depois do "Carregar mais".
+                id={`incidente-${i.id}`}
+                to={noProjeto(`/targets/${i.target_id}`)}
+                {...aoApontarPreCarregar(carregarDetalhe)}
+                className={cn('alvo-de-toque underline-offset-4 hover:underline', situacao === 'resolvido' && 'text-apagado')}
+              >
+                {i.target_name}
+              </Link>
+            </h3>
+            <SeloDoIncidente incidente={i} />
+          </div>
+          <p className="text-sm">
+            {textoDaCausa(i.cause)} · {periodoDoIncidente(i, agora)}
           </p>
-        )}
+          {i.acknowledged_at && (
+            // tabIndex -1: o foco vem para cá quando o Reconhecer some.
+            <p id={`ack-${i.id}`} tabIndex={-1} className="text-sm text-suave outline-none">
+              Reconhecido em {dataHora(i.acknowledged_at)}
+              {situacao === 'reconhecido' && ' · lembretes parados'}
+            </p>
+          )}
+        </div>
+        {(aoReconhecer && situacao === 'em-andamento') || podeAtualizar ? (
+          <div className="flex shrink-0 flex-wrap gap-2">
+            {aoReconhecer && situacao === 'em-andamento' && (
+              <Botao
+                tipo="secundario"
+                // aria-disabled, e não disabled: o botão desabilitado perderia o
+                // foco para o <body> enquanto o POST voa.
+                aria-disabled={reconhecendo || undefined}
+                onClick={() => aoReconhecer(i.id)}
+                aria-label={`Reconhecer o incidente de ${i.target_name}`}
+                aria-describedby={ID_AJUDA_ACK}
+              >
+                Reconhecer
+              </Botao>
+            )}
+            {podeAtualizar && (
+              <Botao
+                tipo="terciario"
+                tamanho="pequeno"
+                onClick={aoAlternarCompositor}
+                aria-label={`Atualizar status do incidente de ${i.target_name}`}
+              >
+                Atualizar status
+              </Botao>
+            )}
+          </div>
+        ) : null}
       </div>
-      {aoReconhecer && situacao === 'em-andamento' && (
-        <Botao
-          tipo="secundario"
-          // aria-disabled, e não disabled: o botão desabilitado perderia o
-          // foco para o <body> enquanto o POST voa.
-          aria-disabled={reconhecendo || undefined}
-          onClick={() => aoReconhecer(i.id)}
-          aria-label={`Reconhecer o incidente de ${i.target_name}`}
-          aria-describedby={ID_AJUDA_ACK}
-        >
-          Reconhecer
-        </Botao>
+      {compositorAberto && (
+        <CompositorDeAtualizacao incidenteId={i.id} aoPublicar={aoAtualizar} aoFechar={aoAlternarCompositor} />
+      )}
+      {updates.length > 0 && (
+        <div className="space-y-2 border-t border-borda pt-3">
+          {updates.map((u) => (
+            <p key={u.id} className="text-sm text-suave">
+              <strong className="text-texto">{textoDaAtualizacao(u.status)}</strong> · {dataHora(u.created_at)}:{' '}
+              {u.body}
+            </p>
+          ))}
+        </div>
       )}
     </li>
   )
@@ -191,9 +326,11 @@ export function PaginaIncidentes() {
   const tarefas = useTarefasQuePedemAtencao()
   const api = useApiDoProjeto()
   const chave = useChavesDoProjeto()
+  const qc = useQueryClient()
   const avisar = useAvisar()
   const podeReconhecer = usePode('edit_monitors')
   const [erro, setErro] = useState<string | null>(null)
+  const [compositorAberto, setCompositorAberto] = useState<string | null>(null)
   // O incidente cujo Reconhecer acabou de ser usado. Se o botão sumiu (o ack
   // valeu), o foco iria ao <body>: vai ao "Reconhecido em" da linha, ou ao
   // título da tela se a linha também saiu da lista.
@@ -248,6 +385,10 @@ export function PaginaIncidentes() {
       agora={agora}
       reconhecendo={reconhecendo.has(i.id)}
       aoReconhecer={podeReconhecer ? (id) => void reconhecer(id) : null}
+      podeAtualizar={podeReconhecer}
+      compositorAberto={compositorAberto === i.id}
+      aoAlternarCompositor={() => setCompositorAberto((atual) => (atual === i.id ? null : i.id))}
+      aoAtualizar={() => qc.invalidateQueries({ queryKey: chave.todosOsIncidentes })}
     />
   )
 

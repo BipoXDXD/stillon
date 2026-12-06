@@ -258,6 +258,22 @@ export const Serie = z.discriminatedUnion('resolution', [
 ])
 export type Serie = z.infer<typeof Serie>
 
+export const StatusDaAtualizacao = z.union([
+  z.enum(['investigating', 'identified', 'monitoring', 'resolved', 'scheduled', 'in_progress', 'completed']),
+  z.string().transform((): 'unknown' => 'unknown'),
+])
+export type StatusDaAtualizacao = z.infer<typeof StatusDaAtualizacao>
+
+export const AtualizacaoDeStatus = z.object({
+  id,
+  incident_id: id.nullable().optional(),
+  maintenance_id: id.nullable().optional(),
+  status: StatusDaAtualizacao,
+  body: z.string(),
+  created_at: instante,
+})
+export type AtualizacaoDeStatus = z.infer<typeof AtualizacaoDeStatus>
+
 export const Incidente = z.object({
   id,
   target_id: id,
@@ -266,11 +282,28 @@ export const Incidente = z.object({
   resolved_at: instante.nullable(),
   cause: z.string(),
   acknowledged_at: instante.nullable(),
+  updates: z.array(AtualizacaoDeStatus).optional().default([]),
 })
 export type Incidente = z.infer<typeof Incidente>
 
 export const ListaDeIncidentes = z.object({ items: z.array(Incidente), next_cursor: z.string().optional() })
 export type ListaDeIncidentes = z.infer<typeof ListaDeIncidentes>
+
+export const Manutencao = z.object({
+  id,
+  title: z.string(),
+  message: z.string(),
+  starts_at: instante,
+  ends_at: instante,
+  scope: z.enum(['all', 'targets']),
+  target_ids: z.array(id),
+  updates: z.array(AtualizacaoDeStatus),
+  created_at: instante,
+})
+export type Manutencao = z.infer<typeof Manutencao>
+
+export const ListaDeManutencoes = z.object({ items: z.array(Manutencao) })
+export type ListaDeManutencoes = z.infer<typeof ListaDeManutencoes>
 
 // Os heartbeats (spec de heartbeats, §7). O incidente de heartbeat tem forma
 // própria: `GET /incidents` não os traz.

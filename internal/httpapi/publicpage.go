@@ -162,7 +162,28 @@ type paginaModelo struct {
 	Nonce, Title, Generated string
 	Band                    bandModelo
 	Items                   []itemModelo
-	Incidents               []string
+	Maintenances            []manutencaoModelo
+	ActiveIncidents         []incidenteAtivoModelo
+	Incidents               []incidenteModelo
+}
+
+type updateModelo struct {
+	Status, Body, At string
+}
+
+type manutencaoModelo struct {
+	Title, Message, Window, Scope, StateClass, StateLabel string
+	Updates                                               []updateModelo
+}
+
+type incidenteAtivoModelo struct {
+	Name, Started string
+	Updates       []updateModelo
+}
+
+type incidenteModelo struct {
+	Summary string
+	Updates []updateModelo
 }
 
 // bandModelo é a faixa de estado do topo (spec do redesign, Telas 6): a
@@ -183,9 +204,11 @@ type itemModelo struct {
 func apresentar(v statuspage.View, nonce string) paginaModelo {
 	m := paginaModelo{
 		Nonce: nonce, Title: v.Title, Band: faixa(v.Items),
-		Generated: v.GeneratedAt.UTC().Format("02/01/2006 15:04"),
-		Items:     make([]itemModelo, 0, len(v.Items)),
-		Incidents: make([]string, 0, len(v.Incidents)),
+		Generated:       v.GeneratedAt.UTC().Format("02/01/2006 15:04"),
+		Items:           make([]itemModelo, 0, len(v.Items)),
+		Maintenances:    make([]manutencaoModelo, 0, len(v.Maintenances)),
+		ActiveIncidents: make([]incidenteAtivoModelo, 0, len(v.ActiveIncidents)),
+		Incidents:       make([]incidenteModelo, 0, len(v.Incidents)),
 	}
 	for _, it := range v.Items {
 		im := itemModelo{Name: it.Name, State: string(it.State), Label: rotulo(it.State), Uptime: "Sem dados nos últimos 90 dias"}
@@ -198,11 +221,73 @@ func apresentar(v statuspage.View, nonce string) paginaModelo {
 		im.Bar, im.Days = barra(it.Days)
 		m.Items = append(m.Items, im)
 	}
+	for _, mw := range v.Maintenances {
+		sc, sl := "sched", "Agendada"
+		if mw.InProgress {
+			sc, sl = "prog", "Em andamento"
+		}
+		escopo := "Todos os serviços"
+		if !mw.AllServices {
+			escopo = "Serviços afetados: " + strings.Join(mw.Services, ", ")
+		}
+		m.Maintenances = append(m.Maintenances, manutencaoModelo{
+			Title:      mw.Title,
+			Message:    mw.Message,
+			Window:     fmt.Sprintf("%s a %s (UTC)", mw.StartsAt.Format("02/01/2006 15:04"), mw.EndsAt.Format("02/01 15:04")),
+			Scope:      escopo,
+			StateClass: sc,
+			StateLabel: sl,
+			Updates:    apresentarUpdates(mw.Updates),
+		})
+	}
+	for _, ai := range v.ActiveIncidents {
+		m.ActiveIncidents = append(m.ActiveIncidents, incidenteAtivoModelo{
+			Name:    ai.Name,
+			Started: ai.StartedAt.Format("02/01/2006 15:04"),
+			Updates: apresentarUpdates(ai.Updates),
+		})
+	}
 	for _, x := range v.Incidents {
-		m.Incidents = append(m.Incidents, fmt.Sprintf("%s: %s a %s (%s)", x.Name,
-			x.StartedAt.Format("02/01/2006 15:04"), x.ResolvedAt.Format("02/01 15:04"), duracao(x.Duration())))
+		m.Incidents = append(m.Incidents, incidenteModelo{
+			Summary: fmt.Sprintf("%s: %s a %s (%s)", x.Name,
+				x.StartedAt.Format("02/01/2006 15:04"), x.ResolvedAt.Format("02/01 15:04"), duracao(x.Duration())),
+			Updates: apresentarUpdates(x.Updates),
+		})
 	}
 	return m
+}
+
+func apresentarUpdates(ups []statuspage.PublicStatusUpdate) []updateModelo {
+	out := make([]updateModelo, 0, len(ups))
+	for _, u := range ups {
+		out = append(out, updateModelo{
+			Status: rotuloDoUpdate(u.Status),
+			Body:   u.Body,
+			At:     u.CreatedAt.Format("02/01/2006 15:04"),
+		})
+	}
+	return out
+}
+
+func rotuloDoUpdate(s string) string {
+	switch s {
+	case "investigating":
+		return "Investigando"
+	case "identified":
+		return "Identificado"
+	case "monitoring":
+		return "Monitorando"
+	case "resolved":
+		return "Resolvido"
+	case "scheduled":
+		return "Agendada"
+	case "in_progress":
+		return "Em andamento"
+	case "completed":
+		return "Concluída"
+	default:
+		return s
+	}
 }
 
 // gravidade é a ordem da faixa: o primeiro estado presente dá a frase.

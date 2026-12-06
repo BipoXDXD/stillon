@@ -27,6 +27,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/heartbeat"
 	"github.com/BipoXDXD/stillon/internal/httpapi"
 	"github.com/BipoXDXD/stillon/internal/incident/history"
+	"github.com/BipoXDXD/stillon/internal/maintenance"
 	"github.com/BipoXDXD/stillon/internal/notify"
 	"github.com/BipoXDXD/stillon/internal/observability"
 	"github.com/BipoXDXD/stillon/internal/prober"
@@ -258,8 +259,9 @@ func run(ctx context.Context, cfg *config.Config) error {
 			Targets: targets.NewService(pool, box, clk,
 				targets.ComTetoDeRegrasPorHost(cfg.ContentRulesPerHost),
 				targets.ComAoInvalidarPaginaPublica(sp.InvalidateSlugs)),
-			Incidents:   history.NewService(pool, clk),
-			Channels:    notify.NewChannelService(pool, box, clk, notify.NewDiscord(), verificador(cfg, enviador), cfg.PublicBaseURL),
+			Incidents:    history.NewService(pool, clk),
+			Maintenances: maintenance.NewService(pool, clk, maintenance.ComAoInvalidarPaginaPublica(sp.InvalidateSlugs)),
+			Channels:     notify.NewChannelService(pool, box, clk, notify.NewDiscord(), verificador(cfg, enviador), cfg.PublicBaseURL),
 			StatusPages: sp,
 			Pings:           heartbeat.NewPingService(pool, clk),
 			Heartbeats:      heartbeat.NewService(pool, clk),

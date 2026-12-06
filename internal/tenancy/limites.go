@@ -4,12 +4,13 @@ package tenancy
 // para o titular, nunca para quem age: o membro que cria um alvo usa os
 // limites de quem é dono do projeto.
 type Limites struct {
-	Projetos           int
-	MembrosPorProjeto  int   // além do titular
-	Alvos              int64 // somando os projetos do titular
-	Heartbeats         int64 // idem
-	CanaisPorProjeto   int64
-	IntervaloMinimoSec int32
+	Projetos                   int
+	MembrosPorProjeto          int   // além do titular
+	Alvos                      int64 // somando os projetos do titular
+	Heartbeats                 int64 // idem
+	CanaisPorProjeto           int64
+	ManutencoesAtivasPorProjeto int64
+	IntervaloMinimoSec         int32
 }
 
 // LimitesDe devolve as cotas do plano grátis ou as do operador, que fica sem
@@ -20,12 +21,12 @@ func LimitesDe(isOperator bool) Limites {
 	case isOperator:
 		return Limites{
 			Projetos: 100, MembrosPorProjeto: 100, Alvos: 100, Heartbeats: 100,
-			CanaisPorProjeto: 10, IntervaloMinimoSec: 30,
+			CanaisPorProjeto: 10, ManutencoesAtivasPorProjeto: 100, IntervaloMinimoSec: 30,
 		}
 	default:
 		return Limites{
 			Projetos: 3, MembrosPorProjeto: 3, Alvos: 20, Heartbeats: 20,
-			CanaisPorProjeto: 5, IntervaloMinimoSec: 300,
+			CanaisPorProjeto: 5, ManutencoesAtivasPorProjeto: 10, IntervaloMinimoSec: 300,
 		}
 	}
 }

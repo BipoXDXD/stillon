@@ -36,6 +36,7 @@ func corposEstritos() map[string]corpoEstrito {
 	alvos, batidas, canais := &TargetHandlers{}, &HeartbeatHandlers{}, &ChannelHandlers{}
 	paginas, conta, sessao := &StatusPageHandlers{}, &AccountHandlers{}, &AuthHandlers{}
 	projetos, membros, convites := &ProjectHandlers{}, &MemberHandlers{}, &InvitationHandlers{}
+	manutencoes := &MaintenanceHandlers{}
 	// Ligado, para que o signup e o forgot passem do 404 e cheguem ao
 	// decoder; sem serviço nem Turnstile, chegar a eles é panic.
 	cadastro := &CadastroHandlers{config: ConfigCadastro{Habilitado: true}}
@@ -78,6 +79,12 @@ func corposEstritos() map[string]corpoEstrito {
 		"CadastroHandlers.EsqueciASenha":  {handler: cadastro.EsqueciASenha, valido: `{"email":"a@exemplo.com","turnstile_token":"x"}`},
 		"CadastroHandlers.RedefinirSenha": {handler: cadastro.RedefinirSenha,
 			valido: `{"token":"x","new_password":"uma-senha-bem-comprida"}`},
+		"MaintenanceHandlers.Create": {handler: noProjetoCaminho(manutencoes.Create),
+			valido: `{"title":"Janela","starts_at":"2026-11-09T12:00:00Z","ends_at":"2026-11-09T13:00:00Z","scope":"all"}`},
+		"MaintenanceHandlers.AddMaintenanceUpdate": {handler: noProjetoCaminho(manutencoes.AddMaintenanceUpdate),
+			valido: `{"status":"in_progress","body":"Em manutenção"}`},
+		"MaintenanceHandlers.AddIncidentUpdate": {handler: noProjetoCaminho(manutencoes.AddIncidentUpdate),
+			valido: `{"status":"investigating","body":"Investigando"}`},
 	}
 }
 

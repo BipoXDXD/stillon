@@ -33,6 +33,7 @@ func TestTodaFKParaUsersTemDestinoDecidido(t *testing.T) {
 		{"discord_links", "user_id", "r"},
 		{"discord_oauth_attempts", "user_id", "c"},
 		{"heartbeats", "user_id", "n"},
+		{"maintenance_windows", "created_by", "n"},
 		{"notif_channels", "user_id", "n"},
 		{"project_invitations", "accepted_by", "c"},
 		{"project_invitations", "invited_by", "c"},
@@ -42,6 +43,7 @@ func TestTodaFKParaUsersTemDestinoDecidido(t *testing.T) {
 		{"session_family_proofs", "user_id", "c"},
 		{"sessions", "user_id", "c"},
 		{"status_pages", "user_id", "n"},
+		{"status_updates", "created_by", "n"},
 		{"targets", "user_id", "n"},
 		{"totp_recovery_codes", "user_id", "c"},
 	}

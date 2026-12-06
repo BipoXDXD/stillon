@@ -27,6 +27,7 @@ const porCodigo: Record<string, string> = {
   content_rule_host_limit_reached: 'Limite de regras de conteúdo para este host atingido.',
   heartbeat_limit_reached: 'Limite de heartbeats da conta atingido.',
   channel_limit_reached: 'Limite de canais deste projeto atingido.',
+  maintenance_limit_reached: 'Limite de manutenções ativas ou agendadas deste projeto atingido.',
   project_limit_reached: 'Limite de projetos atingido.',
   // A exclusão de conta (PR 6.3).
   account_deletion_blocked: 'Transfira a titularidade ou remova os membros dos projetos compartilhados antes de excluir a conta.',
@@ -138,6 +139,12 @@ const porCampo: Record<string, Record<string, string>> = {
     too_long: LIMITE_DA_REGRA,
     invalid: 'Comece com /, como /status, sem tab ou quebra de linha. No ponteiro, escreva ~1 para uma barra e ~0 para um til.',
   },
+  starts_at: { required: 'Informe o início da manutenção.' },
+  ends_at: { required: 'Informe o fim da manutenção.', out_of_range: 'O fim precisa ser depois do início.' },
+  scope: { invalid: 'Escolha um escopo válido.' },
+  target_ids: { required: 'Escolha ao menos um alvo.', invalid: 'Há um alvo inválido para este projeto.' },
+  message: { too_long: 'Até 2000 caracteres.', invalid: `${CARACTERE_INVISIVEL}.` },
+  body: { required: 'Obrigatório.', too_long: 'Até 2000 caracteres.', invalid: `${CARACTERE_INVISIVEL}.` },
 }
 
 export function mensagemDoCampo(campo: string, motivo: string): string {
@@ -190,4 +197,18 @@ const errosDeCanal: Record<string, string> = {
 
 export function textoDoErroDeCanal(motivo: string): string {
   return errosDeCanal[motivo] ?? 'Erro desconhecido'
+}
+
+const statusAtualizacao: Record<string, string> = {
+  investigating: 'Investigando',
+  identified: 'Identificado',
+  monitoring: 'Monitorando',
+  resolved: 'Resolvido',
+  scheduled: 'Agendada',
+  in_progress: 'Em andamento',
+  completed: 'Concluída',
+}
+
+export function textoDaAtualizacao(status: string): string {
+  return statusAtualizacao[status] ?? 'Atualização'
 }

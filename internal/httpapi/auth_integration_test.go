@@ -28,6 +28,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/heartbeat"
 	"github.com/BipoXDXD/stillon/internal/httpapi"
 	"github.com/BipoXDXD/stillon/internal/incident/history"
+	"github.com/BipoXDXD/stillon/internal/maintenance"
 	"github.com/BipoXDXD/stillon/internal/notify"
 	"github.com/BipoXDXD/stillon/internal/statuspage"
 	"github.com/BipoXDXD/stillon/internal/storage"
@@ -192,6 +193,7 @@ func montarAPI(t *testing.T, ajustar func(*config.Config), ajustarDeps func(*htt
 		Proofs:          auth.NewFamilyProofs(pool, clk),
 		Targets:         targets.NewService(pool, box, clk, targets.ComAoInvalidarPaginaPublica(sp.InvalidateSlugs)),
 		Incidents:       history.NewService(pool, clk),
+		Maintenances:    maintenance.NewService(pool, clk, maintenance.ComAoInvalidarPaginaPublica(sp.InvalidateSlugs)),
 		Channels:        notify.NewChannelService(pool, box, clk, discord, email, cfg.PublicBaseURL),
 		StatusPages:     sp,
 		Pings:           heartbeat.NewPingService(pool, clk),
