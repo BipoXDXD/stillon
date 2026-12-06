@@ -327,7 +327,7 @@ test('a barreira da CSP pega a violação que ainda não chegou', async ({ page 
   await page.route('**/api/v1/auth/refresh', (route) =>
     route.fulfill({ status: 401, json: { error: { code: 'invalid_session', message: '' }, trace_id: 't' } }),
   )
-  await page.goto('/')
+  await page.goto('/login')
   await expect(page.getByRole('heading', { name: 'Entrar no StillOn' })).toBeVisible()
   await page.evaluate(() => {
     const s = document.createElement('style')
@@ -345,7 +345,7 @@ test('a barreira da CSP falha com o coletor quebrado', async ({ context }) => {
   await semColetor.route('**/api/v1/auth/refresh', (route) =>
     route.fulfill({ status: 401, json: { error: { code: 'invalid_session', message: '' }, trace_id: 't' } }),
   )
-  await semColetor.goto('/')
+  await semColetor.goto('/login')
   await expect(semColetor.getByRole('heading', { name: 'Entrar no StillOn' })).toBeVisible()
   await expect(controlePositivo(semColetor, 'sem coletor')).rejects.toThrow(/sem coletor: a violação do controle positivo/)
 })
@@ -354,6 +354,7 @@ test('a barreira da CSP falha com o coletor quebrado', async ({ context }) => {
 // dois temas: o widget do Turnstile vem do api.js imitado, carregado de
 // challenges.cloudflare.com sob a CSP de produção (script-src).
 const ROTAS_PUBLICAS: [string, string][] = [
+  ['/', 'Saiba antes quando um serviço sair do ar.'],
   ['/signup', 'Criar conta no StillOn'],
   ['/confirm-email#token=token-da-caixa', 'Confirme seu e-mail'],
   ['/forgot-password', 'Redefinir a senha'],
@@ -444,7 +445,7 @@ test('a tela de login, sem sessão', async ({ page }) => {
   await page.route('**/api/v1/auth/refresh', (route) =>
     route.fulfill({ status: 401, json: { error: { code: 'invalid_session', message: '' }, trace_id: 't' } }),
   )
-  await page.goto('/')
+  await page.goto('/login')
   await expect(page.getByRole('heading', { name: 'Entrar no StillOn' })).toBeVisible()
   const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
   expect(r.violations.map((v) => v.id)).toEqual([])
@@ -494,6 +495,27 @@ for (const tema of ['claro', 'escuro'] as const) {
     await page.getByRole('button', { name: 'Novo canal' }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
     await conferir('diálogo no celular')
+  })
+}
+
+for (const tema of ['claro', 'escuro'] as const) {
+  test(`celular de 360 px: página inicial sem sessão sem overflow, tema ${tema}`, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 })
+    await page.emulateMedia({ colorScheme: tema === 'escuro' ? 'dark' : 'light' })
+    await imitarApi(page)
+    await page.route('**/api/v1/auth/refresh', (route) =>
+      route.fulfill({ status: 401, json: { error: { code: 'invalid_session', message: '' }, trace_id: 't' } }),
+    )
+    await page.goto('/')
+    await expect(page.getByRole('heading', { name: 'Saiba antes quando um serviço sair do ar.', level: 1 })).toBeVisible()
+    await expect(page.locator('html')).toHaveClass(tema === 'escuro' ? /dark/ : /^(?!.*dark)/)
+    await expect.poll(() => page.evaluate(() => ({
+      conteudo: document.documentElement.scrollWidth,
+      tela: document.documentElement.clientWidth,
+    })), 'página inicial em 360 px').toEqual({ conteudo: 360, tela: 360 })
+    const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
+    expect(axe.violations.map((v) => `inicio 360px: ${v.id}`)).toEqual([])
+    await controlePositivo(page, `inicio 360px (${tema})`)
   })
 }
 

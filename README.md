@@ -1,8 +1,9 @@
 # StillOn (até 2026-09-25, Vigilume)
 
-Monitor de disponibilidade de serviços HTTP: sonda cada alvo no intervalo que você define, abre e
-fecha incidentes sozinho, avisa pelo Discord e por e-mail, e publica uma página de status. Um
-binário Go com o painel React embutido e um Postgres. Ao vivo em <https://stillon.tech>.
+Monitor de disponibilidade de serviços HTTP e heartbeats de tarefas agendadas: sonda cada alvo no
+intervalo que você define, recebe pings periódicos, abre e fecha incidentes sozinho, avisa pelo
+Discord e por e-mail, e publica uma página de status sem JavaScript. Um binário Go com o painel
+React embutido e um Postgres. Ao vivo e com cadastro gratuito em <https://stillon.tech>.
 
 [![ci](https://github.com/BipoXDXD/stillon/actions/workflows/ci.yml/badge.svg)](https://github.com/BipoXDXD/stillon/actions/workflows/ci.yml)
 ![Go 1.26](https://img.shields.io/badge/Go-1.26-00ADD8)
