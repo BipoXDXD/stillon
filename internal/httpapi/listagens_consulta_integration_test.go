@@ -14,6 +14,7 @@ func TestListingsAcceptTheirOwnParameters(t *testing.T) {
 	a := newAPI(t)
 	dono := tokenDe(t, a, a.userID)
 	id, _ := criarHB(t, a, a.userID, dono, corpoDePeriodo)
+	canalID := criarCanalDiscord(t, a, dono)
 	pagina := "limit=5&cursor=" + uuid.NewString()
 	for _, rota := range []struct{ caminho, filtros string }{
 		{rotaNoPadrao(t, a.userID, "/targets"), ""},
@@ -21,6 +22,7 @@ func TestListingsAcceptTheirOwnParameters(t *testing.T) {
 		{rotaNoPadrao(t, a.userID, "/heartbeats"), ""},
 		{rotaNoPadrao(t, a.userID, "/heartbeats/") + id + "/events", ""},
 		{rotaNoPadrao(t, a.userID, "/heartbeats/") + id + "/incidents", "status=resolved&"},
+		{rotaNoPadrao(t, a.userID, "/channels/") + canalID + "/deliveries", "status=sent&event=opened&"},
 	} {
 		for _, consulta := range []string{rota.filtros + pagina, "limit=5&limit=6"} {
 			status, corpo := lerCru(t, a, http.MethodGet, rota.caminho+"?"+consulta, dono, nil)

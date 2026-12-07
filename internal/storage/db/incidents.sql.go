@@ -161,19 +161,58 @@ SELECT c.id
   LEFT JOIN heartbeats h ON h.id = i.heartbeat_id
   JOIN notif_channels c
     ON c.project_id = COALESCE(t.project_id, h.project_id)
- WHERE i.id = $1 AND c.enabled AND c.verified_at IS NOT NULL
+ WHERE i.id = $1
+   AND c.enabled
+   AND c.verified_at IS NOT NULL
+   AND $2::text = ANY(c.route_events)
+   AND (
+       c.route_scope = 'all'
+       OR (
+           c.route_scope = 'filtered'
+           AND (
+               (i.target_id IS NOT NULL AND (
+                   EXISTS (
+                       SELECT 1 FROM notif_channel_targets nct
+                        WHERE nct.channel_id = c.id AND nct.target_id = i.target_id
+                   )
+                   OR EXISTS (
+                       SELECT 1 FROM notif_channel_tags nctag
+                         JOIN target_tags tt ON tt.tag = nctag.tag
+                        WHERE nctag.channel_id = c.id AND tt.target_id = i.target_id
+                   )
+               ))
+               OR (i.heartbeat_id IS NOT NULL AND (
+                   EXISTS (
+                       SELECT 1 FROM notif_channel_heartbeats nch
+                        WHERE nch.channel_id = c.id AND nch.heartbeat_id = i.heartbeat_id
+                   )
+                   OR EXISTS (
+                       SELECT 1 FROM notif_channel_tags nctag
+                         JOIN heartbeat_tags ht ON ht.tag = nctag.tag
+                        WHERE nctag.channel_id = c.id AND ht.heartbeat_id = i.heartbeat_id
+                   )
+               ))
+           )
+       )
+   )
  ORDER BY c.id
 `
 
-// Fan-out (spec §8): canais habilitados E verificados do PROJETO do recurso
-// do incidente.
+type ListDeliverableChannelsForIncidentParams struct {
+	IncidentID uuid.UUID
+	Event      string
+}
+
+// Fan-out (spec §8): canais habilitados, verificados, inscritos no evento e
+// cuja regra de roteamento (todos os monitores ou filtro OR por tags, alvos e
+// heartbeats) casa com o recurso do incidente.
 //
 // Sem filtro de suspensão, de propósito: a marca de abertura/fechamento
 // avisado já foi gravada antes daqui, e uma suspensão que comitasse entre as
 // duas apagaria o aviso para sempre. A notificação do titular suspenso é
 // gravada e espera pending em ClaimDueNotifications até a reativação.
-func (q *Queries) ListDeliverableChannelsForIncident(ctx context.Context, incidentID uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listDeliverableChannelsForIncident, incidentID)
+func (q *Queries) ListDeliverableChannelsForIncident(ctx context.Context, arg ListDeliverableChannelsForIncidentParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listDeliverableChannelsForIncident, arg.IncidentID, arg.Event)
 	if err != nil {
 		return nil, err
 	}

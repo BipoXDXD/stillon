@@ -18,7 +18,10 @@ import (
 // canal é barato. O UNIQUE (incident, channel, event, seq), com seq 0 na
 // abertura e no fechamento, torna a repetição inofensiva.
 func enfileirar(ctx context.Context, q *db.Queries, incidente uuid.UUID, evento string, em time.Time) error {
-	canais, err := q.ListDeliverableChannelsForIncident(ctx, incidente)
+	canais, err := q.ListDeliverableChannelsForIncident(ctx, db.ListDeliverableChannelsForIncidentParams{
+		IncidentID: incidente,
+		Event:      evento,
+	})
 	if err != nil {
 		return fmt.Errorf("listar canais do projeto do incidente: %w", err)
 	}

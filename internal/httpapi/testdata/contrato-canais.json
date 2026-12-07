@@ -9,7 +9,18 @@
       "enabled": true,
       "created_at": "2026-10-24T12:00:00Z",
       "last_error": null,
-      "last_failure_at": null
+      "last_failure_at": null,
+      "routing": {
+        "scope": "all",
+        "events": [
+          "opened",
+          "resolved",
+          "tls_expiring"
+        ],
+        "tags": [],
+        "target_ids": [],
+        "heartbeat_ids": []
+      }
     }
   },
   {
@@ -22,7 +33,18 @@
       "enabled": true,
       "created_at": "2026-10-24T12:00:00Z",
       "last_error": null,
-      "last_failure_at": null
+      "last_failure_at": null,
+      "routing": {
+        "scope": "all",
+        "events": [
+          "opened",
+          "resolved",
+          "tls_expiring"
+        ],
+        "tags": [],
+        "target_ids": [],
+        "heartbeat_ids": []
+      }
     }
   },
   {
@@ -35,7 +57,18 @@
       "enabled": true,
       "created_at": "2026-10-24T12:00:00Z",
       "last_error": "rejected",
-      "last_failure_at": "2026-10-25T03:04:05.678Z"
+      "last_failure_at": "2026-10-25T03:04:05.678Z",
+      "routing": {
+        "scope": "all",
+        "events": [
+          "opened",
+          "resolved",
+          "tls_expiring"
+        ],
+        "tags": [],
+        "target_ids": [],
+        "heartbeat_ids": []
+      }
     }
   },
   {
@@ -48,7 +81,18 @@
       "enabled": false,
       "created_at": "2026-10-24T12:00:00Z",
       "last_error": "rejected",
-      "last_failure_at": "2026-10-25T03:04:05.678Z"
+      "last_failure_at": "2026-10-25T03:04:05.678Z",
+      "routing": {
+        "scope": "all",
+        "events": [
+          "opened",
+          "resolved",
+          "tls_expiring"
+        ],
+        "tags": [],
+        "target_ids": [],
+        "heartbeat_ids": []
+      }
     }
   },
   {
@@ -61,7 +105,18 @@
       "enabled": true,
       "created_at": "2026-10-24T12:00:00Z",
       "last_error": null,
-      "last_failure_at": null
+      "last_failure_at": null,
+      "routing": {
+        "scope": "all",
+        "events": [
+          "opened",
+          "resolved",
+          "tls_expiring"
+        ],
+        "tags": [],
+        "target_ids": [],
+        "heartbeat_ids": []
+      }
     }
   },
   {
@@ -74,7 +129,18 @@
       "enabled": true,
       "created_at": "2026-10-24T12:00:00Z",
       "last_error": "",
-      "last_failure_at": "2026-10-25T03:04:05.678Z"
+      "last_failure_at": "2026-10-25T03:04:05.678Z",
+      "routing": {
+        "scope": "all",
+        "events": [
+          "opened",
+          "resolved",
+          "tls_expiring"
+        ],
+        "tags": [],
+        "target_ids": [],
+        "heartbeat_ids": []
+      }
     }
   },
   {
@@ -87,7 +153,18 @@
       "enabled": true,
       "created_at": "2026-10-24T12:00:00Z",
       "last_error": null,
-      "last_failure_at": null
+      "last_failure_at": null,
+      "routing": {
+        "scope": "all",
+        "events": [
+          "opened",
+          "resolved",
+          "tls_expiring"
+        ],
+        "tags": [],
+        "target_ids": [],
+        "heartbeat_ids": []
+      }
     }
   },
   {
@@ -100,7 +177,18 @@
       "enabled": true,
       "created_at": "2026-10-24T12:00:00Z",
       "last_error": null,
-      "last_failure_at": null
+      "last_failure_at": null,
+      "routing": {
+        "scope": "all",
+        "events": [
+          "opened",
+          "resolved",
+          "tls_expiring"
+        ],
+        "tags": [],
+        "target_ids": [],
+        "heartbeat_ids": []
+      }
     }
   },
   {
@@ -113,7 +201,18 @@
       "enabled": true,
       "created_at": "2026-10-24T12:00:00Z",
       "last_error": null,
-      "last_failure_at": null
+      "last_failure_at": null,
+      "routing": {
+        "scope": "all",
+        "events": [
+          "opened",
+          "resolved",
+          "tls_expiring"
+        ],
+        "tags": [],
+        "target_ids": [],
+        "heartbeat_ids": []
+      }
     }
   },
   {
@@ -126,7 +225,18 @@
       "enabled": true,
       "created_at": "2026-10-24T12:00:00Z",
       "last_error": "rejected",
-      "last_failure_at": "2026-10-25T03:04:05.678Z"
+      "last_failure_at": "2026-10-25T03:04:05.678Z",
+      "routing": {
+        "scope": "all",
+        "events": [
+          "opened",
+          "resolved",
+          "tls_expiring"
+        ],
+        "tags": [],
+        "target_ids": [],
+        "heartbeat_ids": []
+      }
     }
   },
   {
@@ -139,7 +249,18 @@
       "enabled": true,
       "created_at": "2026-10-24T12:00:00Z",
       "last_error": "timeout",
-      "last_failure_at": "2026-10-25T03:04:05.678Z"
+      "last_failure_at": "2026-10-25T03:04:05.678Z",
+      "routing": {
+        "scope": "all",
+        "events": [
+          "opened",
+          "resolved",
+          "tls_expiring"
+        ],
+        "tags": [],
+        "target_ids": [],
+        "heartbeat_ids": []
+      }
     }
   },
   {
@@ -152,7 +273,18 @@
       "enabled": true,
       "created_at": "2026-10-24T12:00:00Z",
       "last_error": "network",
-      "last_failure_at": "2026-10-25T03:04:05.678Z"
+      "last_failure_at": "2026-10-25T03:04:05.678Z",
+      "routing": {
+        "scope": "all",
+        "events": [
+          "opened",
+          "resolved",
+          "tls_expiring"
+        ],
+        "tags": [],
+        "target_ids": [],
+        "heartbeat_ids": []
+      }
     }
   },
   {
@@ -165,7 +297,18 @@
       "enabled": true,
       "created_at": "2026-10-24T12:00:00Z",
       "last_error": "rate_limited",
-      "last_failure_at": "2026-10-25T03:04:05.678Z"
+      "last_failure_at": "2026-10-25T03:04:05.678Z",
+      "routing": {
+        "scope": "all",
+        "events": [
+          "opened",
+          "resolved",
+          "tls_expiring"
+        ],
+        "tags": [],
+        "target_ids": [],
+        "heartbeat_ids": []
+      }
     }
   },
   {
@@ -178,7 +321,18 @@
       "enabled": true,
       "created_at": "2026-10-24T12:00:00Z",
       "last_error": "rejected",
-      "last_failure_at": "2026-10-25T03:04:05.678Z"
+      "last_failure_at": "2026-10-25T03:04:05.678Z",
+      "routing": {
+        "scope": "all",
+        "events": [
+          "opened",
+          "resolved",
+          "tls_expiring"
+        ],
+        "tags": [],
+        "target_ids": [],
+        "heartbeat_ids": []
+      }
     }
   },
   {
@@ -191,7 +345,18 @@
       "enabled": true,
       "created_at": "2026-10-24T12:00:00Z",
       "last_error": "server_error",
-      "last_failure_at": "2026-10-25T03:04:05.678Z"
+      "last_failure_at": "2026-10-25T03:04:05.678Z",
+      "routing": {
+        "scope": "all",
+        "events": [
+          "opened",
+          "resolved",
+          "tls_expiring"
+        ],
+        "tags": [],
+        "target_ids": [],
+        "heartbeat_ids": []
+      }
     }
   },
   {
@@ -204,7 +369,18 @@
       "enabled": true,
       "created_at": "2026-10-24T12:00:00Z",
       "last_error": "invalid_channel",
-      "last_failure_at": "2026-10-25T03:04:05.678Z"
+      "last_failure_at": "2026-10-25T03:04:05.678Z",
+      "routing": {
+        "scope": "all",
+        "events": [
+          "opened",
+          "resolved",
+          "tls_expiring"
+        ],
+        "tags": [],
+        "target_ids": [],
+        "heartbeat_ids": []
+      }
     }
   },
   {
@@ -217,7 +393,18 @@
       "enabled": true,
       "created_at": "2026-10-24T12:00:00Z",
       "last_error": "unknown",
-      "last_failure_at": "2026-10-25T03:04:05.678Z"
+      "last_failure_at": "2026-10-25T03:04:05.678Z",
+      "routing": {
+        "scope": "all",
+        "events": [
+          "opened",
+          "resolved",
+          "tls_expiring"
+        ],
+        "tags": [],
+        "target_ids": [],
+        "heartbeat_ids": []
+      }
     }
   }
 ]

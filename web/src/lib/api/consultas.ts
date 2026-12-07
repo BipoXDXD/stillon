@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react'
 import { useApi, useSessao } from '@/app/contexto'
 import { useApiDoProjeto, useProjeto } from '@/app/projeto'
 import { usePode } from '@/lib/permissoes'
-import type { FiltroDoResumo } from './cliente'
+import type { FiltroDoResumo, FiltroEntregasCanal } from './cliente'
 import type { Incidente, ItemDoResumo, ListaDeIncidentes } from './schemas'
 
 const MS_DA_PREVIA = 60_000
@@ -42,6 +42,8 @@ export const chaves = {
       eventosDoHeartbeat: (hb: string) => [...p, 'heartbeats', hb, 'events'] as const,
       incidentesDoHeartbeat: (hb: string) => [...p, 'heartbeats', hb, 'incidents'] as const,
       canais: [...p, 'channels'] as const,
+      entregasDoCanal: (canal: string, status?: string, evento?: string) =>
+        [...p, 'channels', canal, 'deliveries', status ?? '', evento ?? ''] as const,
       paginas: [...p, 'status-pages'] as const,
       manutencoes: [...p, 'maintenances'] as const,
       membros: [...p, 'members'] as const,
@@ -334,6 +336,22 @@ export function useCanais() {
     queryKey: chave.canais,
     queryFn: ({ signal }) => api.canais(signal),
     refetchInterval: INTERVALO_DOS_CANAIS_MS,
+  })
+}
+
+export function useEntregasDoCanal(
+  canalId: string | null,
+  status?: FiltroEntregasCanal['status'],
+  event?: FiltroEntregasCanal['event'],
+) {
+  const { api, chave } = useDoProjeto()
+  return useInfiniteQuery({
+    queryKey: chave.entregasDoCanal(canalId ?? '', status, event),
+    queryFn: ({ pageParam, signal }) => api.entregasDoCanal(canalId!, { status, event, cursor: pageParam }, signal),
+    enabled: canalId !== null,
+    initialPageParam: PRIMEIRA_PAGINA,
+    getNextPageParam: (ultima) => ultima.next_cursor,
+    refetchInterval: pollSoComUmaPagina,
   })
 }
 

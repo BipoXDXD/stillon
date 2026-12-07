@@ -25,6 +25,7 @@ var tabelasDoProjeto = []string{
 	"target_tags", "target_tls",
 	"heartbeats", "heartbeat_events", "heartbeat_tags",
 	"notif_channels", "notifications", "channel_health",
+	"notif_channel_tags", "notif_channel_targets", "notif_channel_heartbeats",
 	"status_pages", "status_page_items",
 	"maintenance_windows", "maintenance_window_targets", "status_updates",
 	"project_invitations", "project_api_keys",
@@ -116,6 +117,9 @@ func semearProjeto(t *testing.T, dono, projeto uuid.UUID, nome, slug string) rec
 		{`INSERT INTO notifications (id, incident_id, channel_id, event, next_attempt_at, created_at)
 		  VALUES ($1, $2, $3, 'opened', $4, $4)`, []any{novoID(), r.incAlvo, r.canal, agora}},
 		{`INSERT INTO channel_health (channel_id) VALUES ($1)`, []any{r.canal}},
+		{`INSERT INTO notif_channel_tags (channel_id, tag) VALUES ($1, 'prod')`, []any{r.canal}},
+		{`INSERT INTO notif_channel_targets (channel_id, target_id) VALUES ($1, $2)`, []any{r.canal, r.alvo}},
+		{`INSERT INTO notif_channel_heartbeats (channel_id, heartbeat_id) VALUES ($1, $2)`, []any{r.canal, r.heartbeat}},
 		{`INSERT INTO project_invitations (id, project_id, email, role, token_hash, created_at, expires_at)
 		  VALUES ($1, $2, $3, 'viewer', $4, $5, $5::timestamptz + interval '7 days')`,
 			[]any{novoID(), projeto, "convite-" + nome + "@exemplo.com", hashDe("convite-" + nome), agora}},
@@ -301,6 +305,37 @@ func TestProjectScopeRefusesWritingIntoAnotherProject(t *testing.T) {
 		}
 		if afetadas != 0 {
 			t.Errorf("UPDATE do alvo de B no escopo de A afetou %d linhas; queria 0", afetadas)
+		}
+	})
+}
+
+// Review Focus #1 (F1): mesmo dentro do escopo do projeto A, o WITH CHECK de
+// notif_channel_targets e notif_channel_heartbeats recusa vincular um alvo ou
+// heartbeat do projeto B no canal de A.
+func TestChannelRoutingRefusesCrossProjectResources(t *testing.T) {
+	pool := testdb.New(t)
+	u, a, _, ra, rb := doisProjetos(t, pool)
+	ctx := context.Background()
+
+	t.Run("target_id de outro projeto", func(t *testing.T) {
+		err := emEscopoDeProjeto(t, pool, u, a, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `INSERT INTO notif_channel_targets (channel_id, target_id) VALUES ($1, $2)`, ra.canal, rb.alvo)
+			return err
+		})
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+			t.Errorf("INSERT cross-project em notif_channel_targets deu %v; queria 42501", err)
+		}
+	})
+
+	t.Run("heartbeat_id de outro projeto", func(t *testing.T) {
+		err := emEscopoDeProjeto(t, pool, u, a, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `INSERT INTO notif_channel_heartbeats (channel_id, heartbeat_id) VALUES ($1, $2)`, ra.canal, rb.heartbeat)
+			return err
+		})
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+			t.Errorf("INSERT cross-project em notif_channel_heartbeats deu %v; queria 42501", err)
 		}
 	})
 }

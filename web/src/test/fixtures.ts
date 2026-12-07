@@ -5,6 +5,7 @@ import type {
   Canal,
   Convite,
   DiscordStatus,
+  EntregaDeCanal,
   EventoDeHeartbeat,
   Heartbeat,
   Incidente,
@@ -125,6 +126,28 @@ export function canal(p: Partial<z.input<typeof Canal>> = {}): z.input<typeof Ca
     created_at: '2026-09-20T10:00:00Z',
     last_error: null,
     last_failure_at: null,
+    routing: {
+      scope: 'all',
+      events: ['opened', 'resolved', 'tls_expiring'],
+      tags: [],
+      target_ids: [],
+      heartbeat_ids: [],
+    },
+    ...p,
+  }
+}
+
+export function entregaDeCanal(p: Partial<z.input<typeof EntregaDeCanal>> = {}): z.input<typeof EntregaDeCanal> {
+  return {
+    id: 'ent-1',
+    incident_id: 'inc-1',
+    target_name: 'API',
+    event: 'opened',
+    status: 'sent',
+    attempts: 1,
+    last_error: null,
+    created_at: '2026-09-24T11:55:00Z',
+    sent_at: '2026-09-24T11:55:02Z',
     ...p,
   }
 }

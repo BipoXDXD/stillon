@@ -437,6 +437,18 @@ export const TiposConhecidosDeCanal = z.enum(['discord', 'email', 'webhook'])
 export const TipoDeCanal = TiposConhecidosDeCanal.or(z.string().transform(() => 'desconhecido' as const))
 export type TipoDeCanal = z.infer<typeof TipoDeCanal>
 
+export const EventoDeRoteamento = z.enum(['opened', 'resolved', 'tls_expiring'])
+export type EventoDeRoteamento = z.infer<typeof EventoDeRoteamento>
+
+export const RoteamentoDeCanal = z.object({
+  scope: z.enum(['all', 'filtered']),
+  events: z.array(EventoDeRoteamento),
+  tags: z.array(z.string()),
+  target_ids: z.array(id),
+  heartbeat_ids: z.array(id),
+})
+export type RoteamentoDeCanal = z.infer<typeof RoteamentoDeCanal>
+
 export const Canal = z.object({
   id,
   kind: TipoDeCanal,
@@ -446,6 +458,7 @@ export const Canal = z.object({
   created_at: instante,
   last_error: z.string().nullable(),
   last_failure_at: instante.nullable(),
+  routing: RoteamentoDeCanal,
 })
 export type Canal = z.infer<typeof Canal>
 
@@ -454,6 +467,31 @@ export const CanalCriado = Canal.extend({ signing_secret: z.string().min(1).opti
 export type CanalCriado = z.infer<typeof CanalCriado>
 
 export const ListaDeCanais = z.object({ items: z.array(Canal) })
+
+export const StatusDaEntrega = z.union([z.enum(['pending', 'sent', 'failed', 'cancelled']), desconhecido])
+export type StatusDaEntrega = z.infer<typeof StatusDaEntrega>
+
+export const EventoDaEntrega = z.union([z.enum(['opened', 'resolved', 'reminder', 'tls_expiring']), desconhecido])
+export type EventoDaEntrega = z.infer<typeof EventoDaEntrega>
+
+export const EntregaDeCanal = z.object({
+  id,
+  incident_id: id.nullable(),
+  target_name: z.string(),
+  event: EventoDaEntrega,
+  status: StatusDaEntrega,
+  attempts: z.number().int(),
+  last_error: z.string().nullable(),
+  created_at: instante,
+  sent_at: instante.nullable(),
+})
+export type EntregaDeCanal = z.infer<typeof EntregaDeCanal>
+
+export const ListaDeEntregasDeCanal = z.object({
+  items: z.array(EntregaDeCanal),
+  next_cursor: z.string().optional(),
+})
+export type ListaDeEntregasDeCanal = z.infer<typeof ListaDeEntregasDeCanal>
 
 export const ItemDaPagina = z.object({ target_id: id, display_name: z.string() })
 export type ItemDaPagina = z.infer<typeof ItemDaPagina>

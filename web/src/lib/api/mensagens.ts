@@ -114,6 +114,11 @@ const porCampo: Record<string, Record<string, string>> = {
     too_long: 'Cada tag tem até 24 caracteres.',
     out_of_range: 'Até 8 tags.',
   },
+  routing_tags: {
+    invalid: 'Use letras, números, hífen e sublinhado, separados por vírgula.',
+    too_long: 'Cada tag tem até 24 caracteres.',
+    out_of_range: 'Até 50 tags.',
+  },
   description: { invalid: `${CARACTERE_INVISIVEL}.`, out_of_range: 'No máximo 10000 caracteres.' },
   period_sec: { out_of_range: 'Entre 1 minuto e 365 dias.' },
   grace_sec: { out_of_range: 'Entre 30 segundos e 365 dias.' },
@@ -144,7 +149,9 @@ const porCampo: Record<string, Record<string, string>> = {
   starts_at: { required: 'Informe o início da manutenção.' },
   ends_at: { required: 'Informe o fim da manutenção.', out_of_range: 'O fim precisa ser depois do início.' },
   scope: { invalid: 'Escolha um escopo válido.' },
+  events: { required: 'Escolha ao menos um evento.', invalid: 'Há um evento inválido.' },
   target_ids: { required: 'Escolha ao menos um alvo.', invalid: 'Há um alvo inválido para este projeto.' },
+  heartbeat_ids: { invalid: 'Há um heartbeat inválido para este projeto.' },
   message: { too_long: 'Até 2000 caracteres.', invalid: `${CARACTERE_INVISIVEL}.` },
   body: { required: 'Obrigatório.', too_long: 'Até 2000 caracteres.', invalid: `${CARACTERE_INVISIVEL}.` },
 }

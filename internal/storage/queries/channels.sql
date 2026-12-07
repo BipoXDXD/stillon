@@ -29,6 +29,7 @@ VALUES (sqlc.arg(id), NULLIF(sqlc.arg(user_id)::uuid, '00000000-0000-0000-0000-0
 -- limite pequeno por projeto (tenancy.Limites.CanaisPorProjeto).
 -- name: ListChannels :many
 SELECT c.id, c.kind, c.config_enc, c.verified_at, c.verify_expires_at, c.enabled, c.created_at,
+       c.route_scope, c.route_events,
        h.last_success_at, h.last_failure_at, h.last_error
   FROM notif_channels c
   LEFT JOIN channel_health h ON h.channel_id = c.id
@@ -39,6 +40,7 @@ SELECT c.id, c.kind, c.config_enc, c.verified_at, c.verify_expires_at, c.enabled
 -- /channels/{id}.
 -- name: GetChannelView :one
 SELECT c.id, c.kind, c.config_enc, c.verified_at, c.verify_expires_at, c.enabled, c.created_at,
+       c.route_scope, c.route_events,
        h.last_success_at, h.last_failure_at, h.last_error
   FROM notif_channels c
   LEFT JOIN channel_health h ON h.channel_id = c.id
@@ -53,7 +55,8 @@ UPDATE notif_channels SET enabled = sqlc.arg(enabled)
 
 -- name: GetChannel :one
 SELECT id, user_id, kind, config_enc, verified_at, verify_token_hash,
-       verify_expires_at, enabled, created_at, project_id, signing_secret_enc
+       verify_expires_at, enabled, created_at, project_id, signing_secret_enc,
+       route_scope, route_events
   FROM notif_channels WHERE project_id = sqlc.arg(project_id)::uuid AND id = sqlc.arg(id);
 
 -- name: DeleteChannel :execrows
@@ -92,3 +95,92 @@ SELECT id, config_enc FROM notif_channels ORDER BY created_at DESC, id DESC LIMI
 UPDATE notif_channels SET enabled = false
  WHERE project_id = sqlc.arg(project_id) AND user_id = sqlc.arg(user_id)::uuid
    AND kind = 'email' AND enabled;
+
+-- Roteamento de canais (PATCH /channels/{id}/routing e leitura em lote na
+-- listagem). Todas rodam sob InProjectScopeTx e filtram por project_id.
+-- name: ListProjectChannelTags :many
+SELECT t.channel_id, t.tag
+  FROM notif_channel_tags t
+  JOIN notif_channels c ON c.id = t.channel_id
+ WHERE c.project_id = sqlc.arg(project_id)::uuid
+ ORDER BY t.channel_id, t.tag;
+
+-- name: ListProjectChannelTargets :many
+SELECT t.channel_id, t.target_id
+  FROM notif_channel_targets t
+  JOIN notif_channels c ON c.id = t.channel_id
+ WHERE c.project_id = sqlc.arg(project_id)::uuid
+ ORDER BY t.channel_id, t.target_id;
+
+-- name: ListProjectChannelHeartbeats :many
+SELECT h.channel_id, h.heartbeat_id
+  FROM notif_channel_heartbeats h
+  JOIN notif_channels c ON c.id = h.channel_id
+ WHERE c.project_id = sqlc.arg(project_id)::uuid
+ ORDER BY h.channel_id, h.heartbeat_id;
+
+-- name: ListChannelTags :many
+SELECT t.tag
+  FROM notif_channel_tags t
+  JOIN notif_channels c ON c.id = t.channel_id
+ WHERE c.project_id = sqlc.arg(project_id)::uuid AND t.channel_id = sqlc.arg(channel_id)
+ ORDER BY t.tag;
+
+-- name: ListChannelTargets :many
+SELECT t.target_id
+  FROM notif_channel_targets t
+  JOIN notif_channels c ON c.id = t.channel_id
+ WHERE c.project_id = sqlc.arg(project_id)::uuid AND t.channel_id = sqlc.arg(channel_id)
+ ORDER BY t.target_id;
+
+-- name: ListChannelHeartbeats :many
+SELECT h.heartbeat_id
+  FROM notif_channel_heartbeats h
+  JOIN notif_channels c ON c.id = h.channel_id
+ WHERE c.project_id = sqlc.arg(project_id)::uuid AND h.channel_id = sqlc.arg(channel_id)
+ ORDER BY h.heartbeat_id;
+
+-- name: UpdateChannelRouting :execrows
+UPDATE notif_channels
+   SET route_scope = sqlc.arg(route_scope),
+       route_events = sqlc.arg(route_events)::text[]
+ WHERE project_id = sqlc.arg(project_id)::uuid AND id = sqlc.arg(id);
+
+-- name: DeleteChannelTags :exec
+DELETE FROM notif_channel_tags t
+ USING notif_channels c
+ WHERE c.id = t.channel_id AND c.project_id = sqlc.arg(project_id)::uuid AND t.channel_id = sqlc.arg(channel_id);
+
+-- name: InsertChannelTags :exec
+INSERT INTO notif_channel_tags (channel_id, tag)
+SELECT c.id, unnest(sqlc.arg(tags)::text[])
+  FROM notif_channels c
+ WHERE c.project_id = sqlc.arg(project_id)::uuid AND c.id = sqlc.arg(channel_id);
+
+-- name: DeleteChannelTargets :exec
+DELETE FROM notif_channel_targets t
+ USING notif_channels c
+ WHERE c.id = t.channel_id AND c.project_id = sqlc.arg(project_id)::uuid AND t.channel_id = sqlc.arg(channel_id);
+
+-- name: InsertChannelTargets :exec
+INSERT INTO notif_channel_targets (channel_id, target_id)
+SELECT c.id, t.id
+  FROM notif_channels c
+  JOIN targets t ON t.project_id = c.project_id AND t.id = ANY(sqlc.arg(target_ids)::uuid[])
+ WHERE c.project_id = sqlc.arg(project_id)::uuid AND c.id = sqlc.arg(channel_id);
+
+-- name: DeleteChannelHeartbeats :exec
+DELETE FROM notif_channel_heartbeats h
+ USING notif_channels c
+ WHERE c.id = h.channel_id AND c.project_id = sqlc.arg(project_id)::uuid AND h.channel_id = sqlc.arg(channel_id);
+
+-- name: InsertChannelHeartbeats :exec
+INSERT INTO notif_channel_heartbeats (channel_id, heartbeat_id)
+SELECT c.id, hb.id
+  FROM notif_channels c
+  JOIN heartbeats hb ON hb.project_id = c.project_id AND hb.id = ANY(sqlc.arg(heartbeat_ids)::uuid[])
+ WHERE c.project_id = sqlc.arg(project_id)::uuid AND c.id = sqlc.arg(channel_id);
+
+-- name: OwnHeartbeatIDs :many
+SELECT id FROM heartbeats
+ WHERE project_id = sqlc.arg(project_id)::uuid AND id = ANY(sqlc.arg(ids)::uuid[]);

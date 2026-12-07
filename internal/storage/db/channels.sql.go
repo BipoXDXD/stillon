@@ -65,6 +65,54 @@ func (q *Queries) DeleteChannel(ctx context.Context, arg DeleteChannelParams) (i
 	return result.RowsAffected(), nil
 }
 
+const deleteChannelHeartbeats = `-- name: DeleteChannelHeartbeats :exec
+DELETE FROM notif_channel_heartbeats h
+ USING notif_channels c
+ WHERE c.id = h.channel_id AND c.project_id = $1::uuid AND h.channel_id = $2
+`
+
+type DeleteChannelHeartbeatsParams struct {
+	ProjectID uuid.UUID
+	ChannelID uuid.UUID
+}
+
+func (q *Queries) DeleteChannelHeartbeats(ctx context.Context, arg DeleteChannelHeartbeatsParams) error {
+	_, err := q.db.Exec(ctx, deleteChannelHeartbeats, arg.ProjectID, arg.ChannelID)
+	return err
+}
+
+const deleteChannelTags = `-- name: DeleteChannelTags :exec
+DELETE FROM notif_channel_tags t
+ USING notif_channels c
+ WHERE c.id = t.channel_id AND c.project_id = $1::uuid AND t.channel_id = $2
+`
+
+type DeleteChannelTagsParams struct {
+	ProjectID uuid.UUID
+	ChannelID uuid.UUID
+}
+
+func (q *Queries) DeleteChannelTags(ctx context.Context, arg DeleteChannelTagsParams) error {
+	_, err := q.db.Exec(ctx, deleteChannelTags, arg.ProjectID, arg.ChannelID)
+	return err
+}
+
+const deleteChannelTargets = `-- name: DeleteChannelTargets :exec
+DELETE FROM notif_channel_targets t
+ USING notif_channels c
+ WHERE c.id = t.channel_id AND c.project_id = $1::uuid AND t.channel_id = $2
+`
+
+type DeleteChannelTargetsParams struct {
+	ProjectID uuid.UUID
+	ChannelID uuid.UUID
+}
+
+func (q *Queries) DeleteChannelTargets(ctx context.Context, arg DeleteChannelTargetsParams) error {
+	_, err := q.db.Exec(ctx, deleteChannelTargets, arg.ProjectID, arg.ChannelID)
+	return err
+}
+
 const disableEmailChannelsCreatedBy = `-- name: DisableEmailChannelsCreatedBy :execrows
 UPDATE notif_channels SET enabled = false
  WHERE project_id = $1 AND user_id = $2::uuid
@@ -108,7 +156,8 @@ func (q *Queries) FindChannelByVerification(ctx context.Context, tokenHash []byt
 
 const getChannel = `-- name: GetChannel :one
 SELECT id, user_id, kind, config_enc, verified_at, verify_token_hash,
-       verify_expires_at, enabled, created_at, project_id, signing_secret_enc
+       verify_expires_at, enabled, created_at, project_id, signing_secret_enc,
+       route_scope, route_events
   FROM notif_channels WHERE project_id = $1::uuid AND id = $2
 `
 
@@ -132,12 +181,15 @@ func (q *Queries) GetChannel(ctx context.Context, arg GetChannelParams) (NotifCh
 		&i.CreatedAt,
 		&i.ProjectID,
 		&i.SigningSecretEnc,
+		&i.RouteScope,
+		&i.RouteEvents,
 	)
 	return i, err
 }
 
 const getChannelView = `-- name: GetChannelView :one
 SELECT c.id, c.kind, c.config_enc, c.verified_at, c.verify_expires_at, c.enabled, c.created_at,
+       c.route_scope, c.route_events,
        h.last_success_at, h.last_failure_at, h.last_error
   FROM notif_channels c
   LEFT JOIN channel_health h ON h.channel_id = c.id
@@ -157,6 +209,8 @@ type GetChannelViewRow struct {
 	VerifyExpiresAt *time.Time
 	Enabled         bool
 	CreatedAt       time.Time
+	RouteScope      string
+	RouteEvents     []string
 	LastSuccessAt   *time.Time
 	LastFailureAt   *time.Time
 	LastError       *string
@@ -175,6 +229,8 @@ func (q *Queries) GetChannelView(ctx context.Context, arg GetChannelViewParams) 
 		&i.VerifyExpiresAt,
 		&i.Enabled,
 		&i.CreatedAt,
+		&i.RouteScope,
+		&i.RouteEvents,
 		&i.LastSuccessAt,
 		&i.LastFailureAt,
 		&i.LastError,
@@ -223,6 +279,62 @@ func (q *Queries) InsertChannel(ctx context.Context, arg InsertChannelParams) er
 	return err
 }
 
+const insertChannelHeartbeats = `-- name: InsertChannelHeartbeats :exec
+INSERT INTO notif_channel_heartbeats (channel_id, heartbeat_id)
+SELECT c.id, hb.id
+  FROM notif_channels c
+  JOIN heartbeats hb ON hb.project_id = c.project_id AND hb.id = ANY($1::uuid[])
+ WHERE c.project_id = $2::uuid AND c.id = $3
+`
+
+type InsertChannelHeartbeatsParams struct {
+	HeartbeatIds []uuid.UUID
+	ProjectID    uuid.UUID
+	ChannelID    uuid.UUID
+}
+
+func (q *Queries) InsertChannelHeartbeats(ctx context.Context, arg InsertChannelHeartbeatsParams) error {
+	_, err := q.db.Exec(ctx, insertChannelHeartbeats, arg.HeartbeatIds, arg.ProjectID, arg.ChannelID)
+	return err
+}
+
+const insertChannelTags = `-- name: InsertChannelTags :exec
+INSERT INTO notif_channel_tags (channel_id, tag)
+SELECT c.id, unnest($1::text[])
+  FROM notif_channels c
+ WHERE c.project_id = $2::uuid AND c.id = $3
+`
+
+type InsertChannelTagsParams struct {
+	Tags      []string
+	ProjectID uuid.UUID
+	ChannelID uuid.UUID
+}
+
+func (q *Queries) InsertChannelTags(ctx context.Context, arg InsertChannelTagsParams) error {
+	_, err := q.db.Exec(ctx, insertChannelTags, arg.Tags, arg.ProjectID, arg.ChannelID)
+	return err
+}
+
+const insertChannelTargets = `-- name: InsertChannelTargets :exec
+INSERT INTO notif_channel_targets (channel_id, target_id)
+SELECT c.id, t.id
+  FROM notif_channels c
+  JOIN targets t ON t.project_id = c.project_id AND t.id = ANY($1::uuid[])
+ WHERE c.project_id = $2::uuid AND c.id = $3
+`
+
+type InsertChannelTargetsParams struct {
+	TargetIds []uuid.UUID
+	ProjectID uuid.UUID
+	ChannelID uuid.UUID
+}
+
+func (q *Queries) InsertChannelTargets(ctx context.Context, arg InsertChannelTargetsParams) error {
+	_, err := q.db.Exec(ctx, insertChannelTargets, arg.TargetIds, arg.ProjectID, arg.ChannelID)
+	return err
+}
+
 const latestChannelSeals = `-- name: LatestChannelSeals :many
 SELECT id, config_enc FROM notif_channels ORDER BY created_at DESC, id DESC LIMIT $1
 `
@@ -254,8 +366,108 @@ func (q *Queries) LatestChannelSeals(ctx context.Context, limit int32) ([]Latest
 	return items, nil
 }
 
+const listChannelHeartbeats = `-- name: ListChannelHeartbeats :many
+SELECT h.heartbeat_id
+  FROM notif_channel_heartbeats h
+  JOIN notif_channels c ON c.id = h.channel_id
+ WHERE c.project_id = $1::uuid AND h.channel_id = $2
+ ORDER BY h.heartbeat_id
+`
+
+type ListChannelHeartbeatsParams struct {
+	ProjectID uuid.UUID
+	ChannelID uuid.UUID
+}
+
+func (q *Queries) ListChannelHeartbeats(ctx context.Context, arg ListChannelHeartbeatsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listChannelHeartbeats, arg.ProjectID, arg.ChannelID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var heartbeat_id uuid.UUID
+		if err := rows.Scan(&heartbeat_id); err != nil {
+			return nil, err
+		}
+		items = append(items, heartbeat_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChannelTags = `-- name: ListChannelTags :many
+SELECT t.tag
+  FROM notif_channel_tags t
+  JOIN notif_channels c ON c.id = t.channel_id
+ WHERE c.project_id = $1::uuid AND t.channel_id = $2
+ ORDER BY t.tag
+`
+
+type ListChannelTagsParams struct {
+	ProjectID uuid.UUID
+	ChannelID uuid.UUID
+}
+
+func (q *Queries) ListChannelTags(ctx context.Context, arg ListChannelTagsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listChannelTags, arg.ProjectID, arg.ChannelID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var tag string
+		if err := rows.Scan(&tag); err != nil {
+			return nil, err
+		}
+		items = append(items, tag)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChannelTargets = `-- name: ListChannelTargets :many
+SELECT t.target_id
+  FROM notif_channel_targets t
+  JOIN notif_channels c ON c.id = t.channel_id
+ WHERE c.project_id = $1::uuid AND t.channel_id = $2
+ ORDER BY t.target_id
+`
+
+type ListChannelTargetsParams struct {
+	ProjectID uuid.UUID
+	ChannelID uuid.UUID
+}
+
+func (q *Queries) ListChannelTargets(ctx context.Context, arg ListChannelTargetsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listChannelTargets, arg.ProjectID, arg.ChannelID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var target_id uuid.UUID
+		if err := rows.Scan(&target_id); err != nil {
+			return nil, err
+		}
+		items = append(items, target_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listChannels = `-- name: ListChannels :many
 SELECT c.id, c.kind, c.config_enc, c.verified_at, c.verify_expires_at, c.enabled, c.created_at,
+       c.route_scope, c.route_events,
        h.last_success_at, h.last_failure_at, h.last_error
   FROM notif_channels c
   LEFT JOIN channel_health h ON h.channel_id = c.id
@@ -271,6 +483,8 @@ type ListChannelsRow struct {
 	VerifyExpiresAt *time.Time
 	Enabled         bool
 	CreatedAt       time.Time
+	RouteScope      string
+	RouteEvents     []string
 	LastSuccessAt   *time.Time
 	LastFailureAt   *time.Time
 	LastError       *string
@@ -295,10 +509,98 @@ func (q *Queries) ListChannels(ctx context.Context, projectID uuid.UUID) ([]List
 			&i.VerifyExpiresAt,
 			&i.Enabled,
 			&i.CreatedAt,
+			&i.RouteScope,
+			&i.RouteEvents,
 			&i.LastSuccessAt,
 			&i.LastFailureAt,
 			&i.LastError,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectChannelHeartbeats = `-- name: ListProjectChannelHeartbeats :many
+SELECT h.channel_id, h.heartbeat_id
+  FROM notif_channel_heartbeats h
+  JOIN notif_channels c ON c.id = h.channel_id
+ WHERE c.project_id = $1::uuid
+ ORDER BY h.channel_id, h.heartbeat_id
+`
+
+func (q *Queries) ListProjectChannelHeartbeats(ctx context.Context, projectID uuid.UUID) ([]NotifChannelHeartbeat, error) {
+	rows, err := q.db.Query(ctx, listProjectChannelHeartbeats, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NotifChannelHeartbeat
+	for rows.Next() {
+		var i NotifChannelHeartbeat
+		if err := rows.Scan(&i.ChannelID, &i.HeartbeatID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectChannelTags = `-- name: ListProjectChannelTags :many
+SELECT t.channel_id, t.tag
+  FROM notif_channel_tags t
+  JOIN notif_channels c ON c.id = t.channel_id
+ WHERE c.project_id = $1::uuid
+ ORDER BY t.channel_id, t.tag
+`
+
+// Roteamento de canais (PATCH /channels/{id}/routing e leitura em lote na
+// listagem). Todas rodam sob InProjectScopeTx e filtram por project_id.
+func (q *Queries) ListProjectChannelTags(ctx context.Context, projectID uuid.UUID) ([]NotifChannelTag, error) {
+	rows, err := q.db.Query(ctx, listProjectChannelTags, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NotifChannelTag
+	for rows.Next() {
+		var i NotifChannelTag
+		if err := rows.Scan(&i.ChannelID, &i.Tag); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectChannelTargets = `-- name: ListProjectChannelTargets :many
+SELECT t.channel_id, t.target_id
+  FROM notif_channel_targets t
+  JOIN notif_channels c ON c.id = t.channel_id
+ WHERE c.project_id = $1::uuid
+ ORDER BY t.channel_id, t.target_id
+`
+
+func (q *Queries) ListProjectChannelTargets(ctx context.Context, projectID uuid.UUID) ([]NotifChannelTarget, error) {
+	rows, err := q.db.Query(ctx, listProjectChannelTargets, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NotifChannelTarget
+	for rows.Next() {
+		var i NotifChannelTarget
+		if err := rows.Scan(&i.ChannelID, &i.TargetID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -324,6 +626,36 @@ SELECT pg_advisory_xact_lock(hashtextextended('stillon.channels:' || $1::uuid::t
 func (q *Queries) LockTitularChannels(ctx context.Context, titularID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, lockTitularChannels, titularID)
 	return err
+}
+
+const ownHeartbeatIDs = `-- name: OwnHeartbeatIDs :many
+SELECT id FROM heartbeats
+ WHERE project_id = $1::uuid AND id = ANY($2::uuid[])
+`
+
+type OwnHeartbeatIDsParams struct {
+	ProjectID uuid.UUID
+	Ids       []uuid.UUID
+}
+
+func (q *Queries) OwnHeartbeatIDs(ctx context.Context, arg OwnHeartbeatIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, ownHeartbeatIDs, arg.ProjectID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const renewVerification = `-- name: RenewVerification :execrows
@@ -370,6 +702,33 @@ type SetChannelEnabledParams struct {
 // valor que já está afeta a linha do mesmo jeito: a rota é idempotente.
 func (q *Queries) SetChannelEnabled(ctx context.Context, arg SetChannelEnabledParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setChannelEnabled, arg.Enabled, arg.ProjectID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateChannelRouting = `-- name: UpdateChannelRouting :execrows
+UPDATE notif_channels
+   SET route_scope = $1,
+       route_events = $2::text[]
+ WHERE project_id = $3::uuid AND id = $4
+`
+
+type UpdateChannelRoutingParams struct {
+	RouteScope  string
+	RouteEvents []string
+	ProjectID   uuid.UUID
+	ID          uuid.UUID
+}
+
+func (q *Queries) UpdateChannelRouting(ctx context.Context, arg UpdateChannelRoutingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateChannelRouting,
+		arg.RouteScope,
+		arg.RouteEvents,
+		arg.ProjectID,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}

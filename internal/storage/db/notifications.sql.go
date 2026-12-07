@@ -205,6 +205,30 @@ func (q *Queries) EnqueueReminder(ctx context.Context, arg EnqueueReminderParams
 	return result.RowsAffected(), nil
 }
 
+const getChannelDeliveryCursor = `-- name: GetChannelDeliveryCursor :one
+SELECT n.created_at
+  FROM notifications n
+  JOIN notif_channels c ON c.id = n.channel_id
+ WHERE c.project_id = $1::uuid
+   AND n.channel_id = $2::uuid
+   AND n.id = $3::uuid
+`
+
+type GetChannelDeliveryCursorParams struct {
+	ProjectID uuid.UUID
+	ChannelID uuid.UUID
+	ID        uuid.UUID
+}
+
+// Histórico de entregas do canal (GET /projects/{projectID}/channels/{id}/deliveries).
+// Roda sob InProjectScopeTx e filtra por project_id além da RLS.
+func (q *Queries) GetChannelDeliveryCursor(ctx context.Context, arg GetChannelDeliveryCursorParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, getChannelDeliveryCursor, arg.ProjectID, arg.ChannelID, arg.ID)
+	var created_at time.Time
+	err := row.Scan(&created_at)
+	return created_at, err
+}
+
 const insertAudit = `-- name: InsertAudit :exec
 INSERT INTO audit_log (id, user_id, action, entity, entity_id, at) VALUES ($1, $2, $3, $4, $5, $6)
 `
@@ -230,6 +254,138 @@ func (q *Queries) InsertAudit(ctx context.Context, arg InsertAuditParams) error 
 		arg.At,
 	)
 	return err
+}
+
+const listChannelDeliveries = `-- name: ListChannelDeliveries :many
+SELECT n.id, n.incident_id,
+       COALESCE(n.target_name, t.name, h.name, '')::text AS target_name,
+       n.event, n.status, n.attempts, n.last_error, n.created_at, n.sent_at
+  FROM notifications n
+  JOIN notif_channels c ON c.id = n.channel_id
+  LEFT JOIN incidents i ON i.id = n.incident_id
+  LEFT JOIN targets t ON t.id = i.target_id
+  LEFT JOIN heartbeats h ON h.id = i.heartbeat_id
+ WHERE c.project_id = $1::uuid
+   AND n.channel_id = $2::uuid
+   AND ($3::text IS NULL OR n.status = $3::text)
+   AND ($4::text IS NULL OR n.event = $4::text)
+   AND (
+       $5::timestamptz IS NULL
+       OR (n.created_at, n.id) < ($5::timestamptz, $6::uuid)
+   )
+ ORDER BY n.created_at DESC, n.id DESC
+ LIMIT $7::int
+`
+
+type ListChannelDeliveriesParams struct {
+	ProjectID       uuid.UUID
+	ChannelID       uuid.UUID
+	Status          *string
+	Event           *string
+	BeforeCreatedAt *time.Time
+	BeforeID        *uuid.UUID
+	MaxRows         int32
+}
+
+type ListChannelDeliveriesRow struct {
+	ID         uuid.UUID
+	IncidentID uuid.UUID
+	TargetName string
+	Event      string
+	Status     string
+	Attempts   int32
+	LastError  *string
+	CreatedAt  time.Time
+	SentAt     *time.Time
+}
+
+func (q *Queries) ListChannelDeliveries(ctx context.Context, arg ListChannelDeliveriesParams) ([]ListChannelDeliveriesRow, error) {
+	rows, err := q.db.Query(ctx, listChannelDeliveries,
+		arg.ProjectID,
+		arg.ChannelID,
+		arg.Status,
+		arg.Event,
+		arg.BeforeCreatedAt,
+		arg.BeforeID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListChannelDeliveriesRow
+	for rows.Next() {
+		var i ListChannelDeliveriesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.IncidentID,
+			&i.TargetName,
+			&i.Event,
+			&i.Status,
+			&i.Attempts,
+			&i.LastError,
+			&i.CreatedAt,
+			&i.SentAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDeliverableChannelsForTLS = `-- name: ListDeliverableChannelsForTLS :many
+SELECT c.id
+  FROM targets t
+  JOIN notif_channels c ON c.project_id = t.project_id
+ WHERE t.id = $1::uuid
+   AND c.enabled
+   AND c.verified_at IS NOT NULL
+   AND 'tls_expiring' = ANY(c.route_events)
+   AND (
+       c.route_scope = 'all'
+       OR (
+           c.route_scope = 'filtered'
+           AND (
+               EXISTS (
+                   SELECT 1 FROM notif_channel_targets nct
+                    WHERE nct.channel_id = c.id AND nct.target_id = t.id
+               )
+               OR EXISTS (
+                   SELECT 1 FROM notif_channel_tags nctag
+                     JOIN target_tags tt ON tt.tag = nctag.tag
+                    WHERE nctag.channel_id = c.id AND tt.target_id = t.id
+               )
+           )
+       )
+   )
+ ORDER BY c.id
+`
+
+// Canais entregáveis para avisos de certificado TLS prestes a vencer: roda sob
+// InProberTx e respeita route_events ('tls_expiring') e route_scope (lógica
+// OR entre alvos e tags).
+func (q *Queries) ListDeliverableChannelsForTLS(ctx context.Context, targetID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listDeliverableChannelsForTLS, targetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listReminderCandidates = `-- name: ListReminderCandidates :many
