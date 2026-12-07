@@ -32,6 +32,8 @@ function rotuloDoTipo(kind: Canal['kind']): string {
   switch (kind) {
     case 'discord':
       return 'Discord'
+    case 'slack':
+      return 'Slack'
     case 'email':
       return 'E-mail'
     case 'webhook':
@@ -109,6 +111,7 @@ function EstadoDoCanal({ canal }: { canal: Canal }) {
 
 const esquema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('discord'), url: z.string().trim().pipe(z.url('Cole a URL do webhook.')) }),
+  z.object({ kind: z.literal('slack'), url: z.string().trim().pipe(z.url('Cole a URL do webhook do Slack.')) }),
   z.object({ kind: z.literal('webhook'), url: z.string().trim().pipe(z.url('Informe a URL do webhook.')) }),
   // Só o mínimo: quem decide se o e-mail vale é o servidor (net/mail com um
   // ponto no domínio), que aceita o que z.email() recusa: acentos, IDN,
@@ -127,9 +130,13 @@ function textoDoErro(e: unknown, acao: 'criar' | 'reenviar', kind?: Valores['kin
     const { field, reason } = e.fields[0]
     // Aqui a URL é a de um webhook, não a de um alvo.
     if (field === 'url' && reason === 'invalid') {
-      return kind === 'webhook'
-        ? 'Use uma URL https:// pública e válida (sem credenciais ou fragmento).'
-        : 'Use a URL do webhook do Discord (https://discord.com/api/webhooks/…).'
+      if (kind === 'webhook') {
+        return 'Use uma URL https:// pública e válida (sem credenciais ou fragmento).'
+      }
+      if (kind === 'slack') {
+        return 'Use a URL do webhook do Slack (https://hooks.slack.com/services/…).'
+      }
+      return 'Use a URL do webhook do Discord (https://discord.com/api/webhooks/…).'
     }
     return mensagemDoCampo(field, reason)
   }
@@ -161,9 +168,11 @@ function NovoCanal({ aoCriar }: { aoCriar: (c: CanalCriado) => void }) {
       const c = await api.criarCanal(
         v.kind === 'discord'
           ? { kind: 'discord', url: v.url }
-          : v.kind === 'webhook'
-            ? { kind: 'webhook', url: v.url }
-            : { kind: 'email', email: v.email },
+          : v.kind === 'slack'
+            ? { kind: 'slack', url: v.url }
+            : v.kind === 'webhook'
+              ? { kind: 'webhook', url: v.url }
+              : { kind: 'email', email: v.email },
       )
       aoCriar(c)
     } catch (e) {
@@ -179,6 +188,9 @@ function NovoCanal({ aoCriar }: { aoCriar: (c: CanalCriado) => void }) {
         <div className="flex flex-wrap gap-x-6">
           <Opcao value="discord" {...registroTipo}>
             Discord
+          </Opcao>
+          <Opcao value="slack" {...registroTipo}>
+            Slack
           </Opcao>
           <Opcao value="webhook" {...registroTipo}>
             Webhook (HMAC)
@@ -198,6 +210,22 @@ function NovoCanal({ aoCriar }: { aoCriar: (c: CanalCriado) => void }) {
           ajuda="Mandamos uma mensagem de teste agora. Webhook de canal de fórum não é aceito."
         >
           {(a) => <Entrada {...a} type="url" {...f.register('url')} />}
+        </Campo>
+      ) : tipo === 'slack' ? (
+        <Campo
+          key="slack"
+          rotulo="URL do webhook"
+          erro={erroDe('url')}
+          ajuda="Mandamos uma mensagem de teste agora (hooks.slack.com/services/…)."
+        >
+          {(a) => (
+            <Entrada
+              {...a}
+              type="url"
+              placeholder="https://hooks.slack.com/services/T.../B.../..."
+              {...f.register('url')}
+            />
+          )}
         </Campo>
       ) : tipo === 'webhook' ? (
         <Campo

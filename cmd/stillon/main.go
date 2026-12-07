@@ -337,6 +337,7 @@ var (
 func notificadores(cfg *config.Config) []notify.Notifier {
 	ns := []notify.Notifier{
 		notify.NewDiscord(),
+		notify.NewSlack(),
 		notify.NewWebhook(notify.WithWebhookHTTPS(config.EhHTTPS(cfg.PublicBaseURL))),
 	}
 	if cfg.EmailEnabled() {

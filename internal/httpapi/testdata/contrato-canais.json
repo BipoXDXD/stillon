@@ -48,6 +48,30 @@
     }
   },
   {
+    "caso": "slack verificado, nunca falhou",
+    "resposta": {
+      "id": "01900000-0000-7000-8000-000000000004",
+      "kind": "slack",
+      "hint": "slack …CDEF",
+      "status": "verified",
+      "enabled": true,
+      "created_at": "2026-10-24T12:00:00Z",
+      "last_error": null,
+      "last_failure_at": null,
+      "routing": {
+        "scope": "all",
+        "events": [
+          "opened",
+          "resolved",
+          "tls_expiring"
+        ],
+        "tags": [],
+        "target_ids": [],
+        "heartbeat_ids": []
+      }
+    }
+  },
+  {
     "caso": "discord falhando, com motivo e hora",
     "resposta": {
       "id": "01900000-0000-7000-8000-000000000001",

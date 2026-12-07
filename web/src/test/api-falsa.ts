@@ -1010,8 +1010,13 @@ export function criarApiFalsa() {
       criarRecurso('/channels', estrita(['kind', 'url', 'email'], ({ r, corpo }) => {
         const email = corpo.kind === 'email'
         const webhook = corpo.kind === 'webhook'
+        const slack = corpo.kind === 'slack'
         let hint = email ? 'd***@exemplo.com' : 'discord.com/…/abcd'
-        if (webhook) {
+        if (slack) {
+          const partes = String(corpo.url ?? '').replace(/\/+$/, '').split('/')
+          const id = partes.length >= 5 ? (partes[partes.length - 2] ?? '') : ''
+          hint = id && !id.includes('.') ? `slack …${id.slice(-4)}` : 'webhook Slack'
+        } else if (webhook) {
           try {
             const u = new URL(String(corpo.url))
             const host = u.host.toLowerCase()
@@ -1022,7 +1027,7 @@ export function criarApiFalsa() {
         }
         const c = {
           id: `canal-${r.canais.length + 1}`,
-          kind: email ? ('email' as const) : webhook ? ('webhook' as const) : ('discord' as const),
+          kind: email ? ('email' as const) : webhook ? ('webhook' as const) : slack ? ('slack' as const) : ('discord' as const),
           hint,
           status: email ? ('pending' as const) : ('verified' as const),
           enabled: true,

@@ -73,12 +73,16 @@ type bancadaCanais struct {
 	svc     *ChannelService
 	clk     *clock.Fake
 	discord *testadorFalso
+	slack   *testadorFalso
 	email   *carteiroFalso
 	dono    uuid.UUID
 	outro   uuid.UUID
 }
 
-const webhookValido = "https://discord.com/api/webhooks/123456789/token-do-webhook"
+const (
+	webhookValido      = "https://discord.com/api/webhooks/123456789/token-do-webhook"
+	slackWebhookValido = "https://hooks.slack.com/services/T01234567/B89ABCDEF/secretToken1234567890"
+)
 
 func novaBancadaCanais(t *testing.T, comEmail bool) *bancadaCanais {
 	t.Helper()
@@ -89,7 +93,7 @@ func novaBancadaCanais(t *testing.T, comEmail bool) *bancadaCanais {
 	}
 	b := &bancadaCanais{
 		clk:     clock.NewFake(time.Date(2026, 9, 24, 12, 0, 0, 0, time.UTC)),
-		discord: &testadorFalso{}, email: &carteiroFalso{},
+		discord: &testadorFalso{}, slack: &testadorFalso{}, email: &carteiroFalso{},
 		dono: uuid.Must(uuid.NewV7()), outro: uuid.Must(uuid.NewV7()),
 	}
 	for _, id := range []uuid.UUID{b.dono, b.outro} {
@@ -102,7 +106,7 @@ func novaBancadaCanais(t *testing.T, comEmail bool) *bancadaCanais {
 	if comEmail {
 		mailer = b.email
 	}
-	b.svc = NewChannelService(pool, box, b.clk, b.discord, mailer, "https://stillon.example/")
+	b.svc = NewChannelService(pool, box, b.clk, b.discord, mailer, "https://stillon.example/").WithSlack(b.slack)
 	return b
 }
 
@@ -133,14 +137,34 @@ func TestCreateDiscordSendsTheTestAndSavesVerified(t *testing.T) {
 	}
 }
 
+func TestCreateSlackSendsTheTestAndSavesVerified(t *testing.T) {
+	b := novaBancadaCanais(t, true)
+	c, err := b.svc.Create(context.Background(), b.escopo(t, b.dono), ChannelInput{Kind: KindSlack, URL: " " + slackWebhookValido + " "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.slack.quantos() != 1 || b.slack.urls[0] != slackWebhookValido {
+		t.Errorf("mensagens de teste = %v", b.slack.urls)
+	}
+	if c.Status != StatusVerified || c.Hint != "slack …CDEF" {
+		t.Errorf("canal = %+v", c)
+	}
+	cs := b.listar(t, b.dono)
+	if len(cs) != 1 || cs[0].ID != c.ID || cs[0].Status != StatusVerified || cs[0].Hint != "slack …CDEF" {
+		t.Errorf("listagem = %+v", cs)
+	}
+}
+
 // Envia ANTES de gravar: falhou o envio, nada fica no banco.
 func TestFailedDeliverySavesNothing(t *testing.T) {
 	b := novaBancadaCanais(t, true)
 	b.discord.err = &SendError{Reason: ReasonRejected, Permanent: true}
+	b.slack.err = &SendError{Reason: ReasonRejected, Permanent: true}
 	b.email.err = &SendError{Reason: ReasonServerError}
 
 	for _, in := range []ChannelInput{
 		{Kind: KindDiscord, URL: webhookValido},
+		{Kind: KindSlack, URL: slackWebhookValido},
 		{Kind: KindEmail, Email: "pessoa@exemplo.com"},
 	} {
 		if _, err := b.svc.Create(context.Background(), b.escopo(t, b.dono), in); !errors.Is(err, ErrDeliveryFailed) {
@@ -159,9 +183,11 @@ func TestInvalidInputIsRejectedBeforeAnySend(t *testing.T) {
 		campo, motivo string
 	}{
 		{ChannelInput{}, "kind", ReasonRequired},
-		{ChannelInput{Kind: "slack"}, "kind", ReasonInvalid},
+		{ChannelInput{Kind: "pagerduty"}, "kind", ReasonInvalid},
 		{ChannelInput{Kind: KindDiscord}, "url", ReasonRequired},
 		{ChannelInput{Kind: KindDiscord, URL: "https://evil.io/api/webhooks/1/t"}, "url", ReasonInvalid},
+		{ChannelInput{Kind: KindSlack}, "url", ReasonRequired},
+		{ChannelInput{Kind: KindSlack, URL: "https://evil.io/services/T1/B1/abcdefghijklmnop"}, "url", ReasonInvalid},
 		{ChannelInput{Kind: KindEmail}, "email", ReasonRequired},
 		{ChannelInput{Kind: KindEmail, Email: "Fulano <p@x.com>"}, "email", ReasonInvalid},
 	} {
@@ -171,7 +197,7 @@ func TestInvalidInputIsRejectedBeforeAnySend(t *testing.T) {
 			t.Errorf("Create(%+v) = %v, queria %s/%s", c.in, err, c.campo, c.motivo)
 		}
 	}
-	if b.discord.quantos() != 0 || len(b.email.links) != 0 {
+	if b.discord.quantos() != 0 || b.slack.quantos() != 0 || len(b.email.links) != 0 {
 		t.Error("entrada inválida chegou a disparar envio")
 	}
 }

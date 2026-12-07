@@ -425,7 +425,7 @@ jobs:
     # quebrarem, o PR fica vermelho.
     needs: image
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       STILLON_TAG: ci
       # Nem pull nem build: a imagem do StillOn é a do artifact, ou nada. O

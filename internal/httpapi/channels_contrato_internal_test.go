@@ -123,6 +123,10 @@ func canaisDoContrato(t *testing.T) []canalDoContrato {
 	webhook.ID = uuid.MustParse("01900000-0000-7000-8000-000000000003")
 	webhook.Kind = notify.KindWebhook
 	webhook.Hint = "hooks.exemplo.com/…"
+	slack := discord
+	slack.ID = uuid.MustParse("01900000-0000-7000-8000-000000000004")
+	slack.Kind = notify.KindSlack
+	slack.Hint = "slack …CDEF"
 	falhouEm := time.Date(2026, 10, 25, 3, 4, 5, 678000000, time.UTC)
 
 	variar := func(nome string, base notify.Channel, muda func(*notify.Channel)) canalDoContrato {
@@ -133,6 +137,7 @@ func canaisDoContrato(t *testing.T) []canalDoContrato {
 	casos := []canalDoContrato{
 		variar("discord verificado, nunca falhou", discord, func(*notify.Channel) {}),
 		variar("webhook verificado, nunca falhou", webhook, func(*notify.Channel) {}),
+		variar("slack verificado, nunca falhou", slack, func(*notify.Channel) {}),
 		variar("discord falhando, com motivo e hora", discord, func(c *notify.Channel) {
 			c.Status = notify.StatusFailing
 			falhou(c)

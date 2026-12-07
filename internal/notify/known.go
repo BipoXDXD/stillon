@@ -12,7 +12,7 @@ import "github.com/BipoXDXD/stillon/internal/incident"
 // filtro de incident_id sair da reivindicação, "tls_expiring" entra em
 // eventosConhecidos.
 var (
-	kindsConhecidos   = []Kind{KindDiscord, KindEmail, KindWebhook}
+	kindsConhecidos   = []Kind{KindDiscord, KindEmail, KindWebhook, KindSlack}
 	eventosConhecidos = []string{incident.EventOpened, incident.EventResolved, incident.EventReminder}
 )
 

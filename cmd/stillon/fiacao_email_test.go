@@ -31,8 +31,8 @@ func TestNotificadoresFollowTheResendKey(t *testing.T) {
 		chave string
 		quer  []string
 	}{
-		{"sem chave", "", []string{"discord", "webhook"}},
-		{"com chave", chaveResendDeTeste, []string{"discord", "email", "webhook"}},
+		{"sem chave", "", []string{"discord", "slack", "webhook"}},
+		{"com chave", chaveResendDeTeste, []string{"discord", "email", "slack", "webhook"}},
 	}
 	for _, c := range casos {
 		t.Run(c.nome, func(t *testing.T) {

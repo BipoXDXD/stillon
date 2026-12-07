@@ -31,6 +31,7 @@ const (
 	KindDiscord Kind = "discord"
 	KindEmail   Kind = "email"
 	KindWebhook Kind = "webhook"
+	KindSlack   Kind = "slack"
 )
 
 // Event é o que uma notificação diz. Tudo nele sai do banco, e nada do

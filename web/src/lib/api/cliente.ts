@@ -105,6 +105,7 @@ export type AlteracaoHeartbeat = Partial<EntradaHeartbeat> & { enabled?: boolean
 
 export type EntradaCanal =
   | { kind: 'discord'; url: string }
+  | { kind: 'slack'; url: string }
   | { kind: 'email'; email: string }
   | { kind: 'webhook'; url: string }
 
