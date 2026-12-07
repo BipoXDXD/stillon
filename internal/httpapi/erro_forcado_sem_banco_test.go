@@ -169,8 +169,14 @@ func TestBancoForaNaoVazaNadaEmNenhumaRota(t *testing.T) {
 		"GET /readyz":                    {status: http.StatusServiceUnavailable, codigo: "unavailable"},
 		"GET /badge/{slug}":              {status: http.StatusServiceUnavailable, pagina: true},
 		"GET /p/{slug}":                  {status: http.StatusServiceUnavailable, pagina: true},
-		"GET /verify/{token}":            {status: http.StatusInternalServerError, pagina: true},
-		"POST /verify/{token}":           {status: http.StatusInternalServerError, pagina: true},
+		"GET /p/{slug}/summary.json":     {status: http.StatusServiceUnavailable, codigo: "unavailable"},
+		"POST /p/{slug}/subscribe":       {status: http.StatusInternalServerError, codigo: "internal_error"},
+		"GET /p/{slug}/confirm/{token}":  {status: http.StatusInternalServerError, pagina: true},
+		"POST /p/{slug}/confirm/{token}": {status: http.StatusInternalServerError, pagina: true},
+		"GET /p/{slug}/unsubscribe/{token}":  {status: http.StatusInternalServerError, pagina: true},
+		"POST /p/{slug}/unsubscribe/{token}": {status: http.StatusInternalServerError, pagina: true},
+		"GET /verify/{token}":                {status: http.StatusInternalServerError, pagina: true},
+		"POST /verify/{token}":               {status: http.StatusInternalServerError, pagina: true},
 	}
 	padrao := respostaSemBanco{status: http.StatusInternalServerError, codigo: "internal_error"}
 

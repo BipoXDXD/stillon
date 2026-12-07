@@ -221,6 +221,12 @@ func run(ctx context.Context, cfg *config.Config) error {
 		// deixa --role=api e --role=prober separados sem perder nada.
 		disp := notify.NewDispatcher(pool, box, clk, reg, notificadores(cfg)...)
 		g.Go(func() error { return disp.Run(gctx) })
+		var subMailer notify.SubscriberMailer
+		if cfg.EmailEnabled() {
+			subMailer = novoResend(crypto.Secret(cfg.ResendAPIKey), cfg.EmailFrom)
+		}
+		subDisp := notify.NewSubscriberDispatcher(pool, box, clk, subMailer, cfg.PublicBaseURL)
+		g.Go(func() error { return subDisp.Run(gctx) })
 		// Os lembretes de incidente aberto entram na mesma outbox, e o
 		// dispatcher os entrega como qualquer outro aviso.
 		lembretes := notify.NewReminders(pool, clk, notify.DefaultPolicy())
@@ -248,7 +254,14 @@ func run(ctx context.Context, cfg *config.Config) error {
 		teto := storage.NewTetoDeEmailsDeConta(pool, clk, contaemail.TetoDiario, contaemail.TetoDiarioPorConta)
 		enviador := enviadorDeConta(cfg, teto, limitesIP)
 		links := account.Links{Base: cfg.PublicBaseURL}
-		sp := statuspage.NewService(pool, clk)
+		spOpts := []statuspage.Opcao{statuspage.ComCriptografia(box, cfg.MasterKey)}
+		if cfg.EmailEnabled() {
+			spOpts = append(spOpts, statuspage.ComEnvioAssinatura(
+				novoResend(crypto.Secret(cfg.ResendAPIKey), cfg.RemetenteDeConta()),
+				cfg.PublicBaseURL,
+			))
+		}
+		sp := statuspage.NewService(pool, clk, spOpts...)
 		deps := httpapi.Deps{
 			Store:    store,
 			Sessions: auth.NewManager(store, clk, cfg.IPHashKey),

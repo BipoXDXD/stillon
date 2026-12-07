@@ -37,11 +37,12 @@ const (
 	ReasonTooLong    = "too_long"
 )
 
-// Limites. Os de texto têm par num CHECK da migration 00006.
+// Limites. Os de texto têm par num CHECK da migration 00006 e 00065.
 const (
 	MaxItems        = 20
 	maxTitleRunes   = 100
 	maxDisplayRunes = 100
+	maxGroupRunes   = 60
 )
 
 // slugRE é o CHECK de status_pages.slug: 3 a 40 caracteres, minúsculas,
@@ -51,31 +52,36 @@ var slugRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$`)
 type Item struct {
 	TargetID    uuid.UUID
 	DisplayName string
+	GroupName   string
 }
 
 type Page struct {
-	ID        uuid.UUID
-	Slug      string
-	Title     string
-	Published bool
-	Items     []Item // na ordem de exibição
-	CreatedAt time.Time
+	ID                    uuid.UUID
+	Slug                  string
+	Title                 string
+	Published             bool
+	AllowSubscriptions    bool
+	ActiveSubscriberCount int64
+	Items                 []Item // na ordem de exibição
+	CreatedAt             time.Time
 }
 
 type Input struct {
-	Slug      string
-	Title     string
-	Published bool
-	Items     []Item
+	Slug               string
+	Title              string
+	Published          bool
+	AllowSubscriptions bool
+	Items              []Item
 }
 
 // Patch muda só o que vier preenchido. Items, quando vem, troca a lista
 // inteira: a ordem é a posição na lista, e um PATCH por item exigiria
 // reordenar os outros.
 type Patch struct {
-	Slug, Title *string
-	Published   *bool
-	Items       *[]Item
+	Slug, Title        *string
+	Published          *bool
+	AllowSubscriptions *bool
+	Items              *[]Item
 }
 
 type FieldError struct {
@@ -119,6 +125,12 @@ func validate(in *Input) *ValidationError {
 		it.DisplayName = strings.TrimSpace(it.DisplayName)
 		if motivo := texto(it.DisplayName, maxDisplayRunes); motivo != "" {
 			v.add(fmt.Sprintf("items[%d].display_name", i), motivo)
+		}
+		it.GroupName = strings.TrimSpace(it.GroupName)
+		if it.GroupName != "" {
+			if motivo := texto(it.GroupName, maxGroupRunes); motivo != "" {
+				v.add(fmt.Sprintf("items[%d].group_name", i), motivo)
+			}
 		}
 		if it.TargetID == uuid.Nil || vistos[it.TargetID] {
 			v.add(fmt.Sprintf("items[%d].target_id", i), ReasonInvalid)

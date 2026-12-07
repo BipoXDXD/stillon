@@ -279,6 +279,14 @@ func (s *Service) AddMaintenanceUpdate(ctx context.Context, scope tenancy.Projec
 		if err != nil {
 			return fmt.Errorf("gravar atualização da manutenção: %w", err)
 		}
+		if err := q.EnqueueSubscriberMaintenanceUpdateDeliveries(ctx, db.EnqueueSubscriberMaintenanceUpdateDeliveriesParams{
+			StatusLabel:    rotuloDoStatus(in.Status),
+			Now:            now,
+			StatusUpdateID: row.ID,
+			ProjectID:      atual.ProjectID,
+		}); err != nil {
+			return fmt.Errorf("enfileirar atualização da manutenção para assinantes: %w", err)
+		}
 		if s.aoInvalidarPagina != nil {
 			slug, err = slugPublicadaDoProjeto(ctx, q, atual.ProjectID)
 			if err != nil {
@@ -331,6 +339,14 @@ func (s *Service) AddIncidentUpdate(ctx context.Context, scope tenancy.ProjectSc
 		})
 		if err != nil {
 			return fmt.Errorf("gravar atualização do incidente: %w", err)
+		}
+		if err := q.EnqueueSubscriberIncidentUpdateDeliveries(ctx, db.EnqueueSubscriberIncidentUpdateDeliveriesParams{
+			StatusLabel:    rotuloDoStatus(in.Status),
+			Now:            now,
+			StatusUpdateID: row.ID,
+			ProjectID:      atual.ProjectID,
+		}); err != nil {
+			return fmt.Errorf("enfileirar atualização do incidente para assinantes: %w", err)
 		}
 		if s.aoInvalidarPagina != nil {
 			slug, err = slugPublicadaDoProjeto(ctx, q, atual.ProjectID)
@@ -401,5 +417,26 @@ func toStatusUpdate(r db.StatusUpdate) StatusUpdate {
 		Status:        r.Status,
 		Body:          r.Body,
 		CreatedAt:     r.CreatedAt,
+	}
+}
+
+func rotuloDoStatus(s string) string {
+	switch s {
+	case StatusInvestigating:
+		return "Investigando"
+	case StatusIdentified:
+		return "Identificado"
+	case StatusMonitoring:
+		return "Monitorando"
+	case StatusResolved:
+		return "Resolvido"
+	case StatusScheduled:
+		return "Agendada"
+	case StatusInProgress:
+		return "Em andamento"
+	case StatusCompleted:
+		return "Concluída"
+	default:
+		return s
 	}
 }

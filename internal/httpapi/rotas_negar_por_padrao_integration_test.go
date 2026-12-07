@@ -34,6 +34,12 @@ var rotasPublicas = map[string]string{
 	"GET /verify/{token}":                "a credencial é o token no caminho, aberto pelo e-mail",
 	"POST /verify/{token}":               "a credencial é o token no caminho, aberto pelo e-mail",
 	"GET /p/{slug}":                      "a página de status é pública por definição",
+	"GET /p/{slug}/summary.json":         "projeção JSON pública da status page publicada",
+	"POST /p/{slug}/subscribe":           "formulário HTML público sem JS para assinatura por e-mail",
+	"GET /p/{slug}/confirm/{token}":      "a credencial é o token no caminho, aberto pelo e-mail",
+	"POST /p/{slug}/confirm/{token}":     "a credencial é o token no caminho, enviado pelo formulário sem JS",
+	"GET /p/{slug}/unsubscribe/{token}":  "a credencial é o token no caminho, aberto pelo e-mail",
+	"POST /p/{slug}/unsubscribe/{token}": "a credencial é o token no caminho (One-Click RFC 8058 ou formulário)",
 	"GET /badge/{slug}":                  "badge SVG público da status page publicada",
 	"POST /ping/{token}":                 "a credencial é o token no caminho, enviado por uma tarefa agendada",
 	"POST /ping/{token}/start":           "a credencial é o token no caminho, enviado por uma tarefa agendada",
@@ -116,7 +122,7 @@ func TestEveryMutationRequiresTheAntiCSRFHeader(t *testing.T) {
 	a := newAPI(t)
 	for _, rota := range rotasRegistradas(t) {
 		metodo, caminho, _ := strings.Cut(rota, " ")
-		if metodo == http.MethodGet || rota == "POST /verify/{token}" || strings.HasPrefix(rota, "POST /ping/") {
+		if metodo == http.MethodGet || rota == "POST /verify/{token}" || strings.HasPrefix(rota, "POST /ping/") || strings.HasPrefix(rota, "POST /p/") {
 			continue
 		}
 		esperarVagaNoLimite(a)

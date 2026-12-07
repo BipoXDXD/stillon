@@ -123,7 +123,8 @@ export type EntradaPagina = {
   slug: string
   title: string
   published: boolean
-  items: { target_id: string; display_name: string }[]
+  allow_subscriptions: boolean
+  items: { target_id: string; display_name: string; group_name: string }[]
 }
 
 export type EntradaManutencao = {

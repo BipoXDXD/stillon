@@ -156,8 +156,8 @@ const CAMPOS_DO_ALVO = [
 const CAMPOS_DA_REGRA = { content_rule: ['mode', 'value', 'json_pointer'] }
 const CAMPOS_DO_HEARTBEAT = ['name', 'description', 'tags', 'schedule', 'grace_sec', 'enabled', 'ping_resumes']
 const CAMPOS_DO_AGENDAMENTO = ['kind', 'period_sec', 'expr', 'timezone']
-const CAMPOS_DA_PAGINA = ['slug', 'title', 'published', 'items']
-const CAMPOS_DO_ITEM_DA_PAGINA = ['target_id', 'display_name']
+const CAMPOS_DA_PAGINA = ['slug', 'title', 'published', 'allow_subscriptions', 'items']
+const CAMPOS_DO_ITEM_DA_PAGINA = ['target_id', 'display_name', 'group_name']
 const CAMPOS_DA_MANUTENCAO = ['title', 'message', 'starts_at', 'ends_at', 'scope', 'target_ids']
 const CAMPOS_DO_UPDATE = ['status', 'body']
 const STATUS_DO_INCIDENTE = ['investigating', 'identified', 'monitoring', 'resolved']
@@ -166,7 +166,7 @@ const STATUS_DA_MANUTENCAO = ['scheduled', 'in_progress', 'completed']
 // outros (tags, description, headers, degraded_threshold_ms), null limpa.
 const OBRIGATORIOS_DO_ALVO = ['name', 'url', 'method', 'interval_sec', 'timeout_ms', 'expected_status', 'enabled', 'tls_warn', 'tls_warn_days']
 const OBRIGATORIOS_DO_HEARTBEAT = ['name', 'schedule', 'grace_sec', 'enabled', 'ping_resumes']
-const OBRIGATORIOS_DA_PAGINA = ['slug', 'title', 'published', 'items']
+const OBRIGATORIOS_DA_PAGINA = ['slug', 'title', 'published', 'allow_subscriptions', 'items']
 const PROVAS_DO_2FA = ['password', 'code', 'recovery_code']
 // auth.MinPasswordLen e MaxPasswordLen: em code points.
 const MIN_SENHA = 15
@@ -329,6 +329,7 @@ export function criarApiFalsa() {
     sessoes: [] as Entrada<typeof Sessao>[],
     // O e-mail da conta logada (o email_verified do /me); o confirm o marca.
     emailConfirmado: true,
+    emailHabilitado: true,
     // O cadastro público. Habilitado, ao contrário do padrão do servidor:
     // as telas do cadastro são o caso comum dos testes. contas são os e-mails
     // com conta; tokens, os de uso único que os e-mails levariam. O confirm
@@ -1090,15 +1091,23 @@ export function criarApiFalsa() {
         return paginar(todas, request)
       }),
 
-      rotaR('get', '/status-pages', ({ r }) => HttpResponse.json({ items: r.paginas })),
+      rotaR('get', '/status-pages', ({ r }) => HttpResponse.json({ items: r.paginas, email_enabled: st.emailHabilitado })),
       criarRecurso('/status-pages', estrita(CAMPOS_DA_PAGINA, ({ r, corpo }) => {
         if (r.paginas.length > 0) return erro(409, 'status_page_exists')
+        const itens = ((corpo.items as { target_id: string; display_name: string; group_name?: string }[]) ?? []).map((it) => ({
+          target_id: it.target_id,
+          display_name: it.display_name,
+          group_name: it.group_name ?? '',
+        }))
         const p = {
           id: 'pagina-1',
           slug: String(corpo.slug),
           title: String(corpo.title),
           published: Boolean(corpo.published),
-          items: (corpo.items as { target_id: string; display_name: string }[]) ?? [],
+          allow_subscriptions: Boolean(corpo.allow_subscriptions),
+          active_subscriber_count: 0,
+          email_enabled: st.emailHabilitado,
+          items: itens,
           public_url: `http://localhost:5173/p/${String(corpo.slug)}`,
           created_at: agora().toISOString(),
         }
@@ -1110,6 +1119,16 @@ export function criarApiFalsa() {
         if (recusa) return recusa
         const p = r.paginas.find((x) => x.id === params.id)
         if (!p) return erro(404, 'not_found')
+        if (Array.isArray(corpo.items)) {
+          corpo = {
+            ...corpo,
+            items: (corpo.items as { target_id: string; display_name: string; group_name?: string }[]).map((it) => ({
+              target_id: it.target_id,
+              display_name: it.display_name,
+              group_name: it.group_name ?? '',
+            })),
+          }
+        }
         Object.assign(p, corpo)
         p.public_url = `http://localhost:5173/p/${p.slug}`
         return HttpResponse.json(p)

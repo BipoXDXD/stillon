@@ -34,7 +34,7 @@ func itensDaPagina(t *testing.T, q *db.Queries, projeto, pagina uuid.UUID) []uui
 // time desaconselha == entre instantes, que também compara Location e relógio
 // monotônico. UserID é ponteiro (aceita nulo após exclusão do criador):
 // compara o valor, não o endereço.
-func mesmaPagina(x, y db.StatusPage) bool {
+func mesmaPagina(x, y db.GetStatusPageRow) bool {
 	criadasJuntas := x.CreatedAt.Equal(y.CreatedAt)
 	mesmoProjeto := x.ProjectID == y.ProjectID
 	mesmoCriador := (x.UserID == nil) == (y.UserID == nil) &&
@@ -62,7 +62,7 @@ func TestUpdateStatusPageFiltersProjectWithoutRLS(t *testing.T) {
 		}
 		return n
 	}
-	paginaDeA := func() db.StatusPage {
+	paginaDeA := func() db.GetStatusPageRow {
 		t.Helper()
 		p, err := q.GetStatusPage(ctx, pa)
 		if err != nil {

@@ -56,6 +56,8 @@ const (
 	corpoUpdateAlheio      = "Update-Alheio-Sigiloso"
 	nomeChaveAlheia        = "Chave-Alheia"
 	segredoWebhookAlheio   = "whsec_alheio_segredo_9999"
+	emailAssinanteAtivo    = "assinante.ativo@terceiro.com"
+	emailAssinantePendente = "assinante.pendente@terceiro.com"
 
 	// O vínculo Discord da dona e o de outra conta. Saem o DiscordID e o nome
 	// dela; o servidor, o cargo, a falha e o vínculo alheio, nunca.
@@ -190,6 +192,7 @@ func montar(t *testing.T) cenario {
 	hashChaveRevogada := sha256.Sum256([]byte(tokenChaveRevogada))
 	manutID := novoID(t)
 	revogadaID := novoID(t)
+	paginaID := novoID(t)
 	verificado := agora.Add(-time.Hour)
 	err = storage.InProjectTx(ctx, pool, dona, c.padrao, func(q *db.Queries, _ tenancy.ProjectScope) error {
 		if err := q.InsertTarget(ctx, db.InsertTargetParams{
@@ -200,6 +203,17 @@ func montar(t *testing.T) cenario {
 			return err
 		}
 		hbID := novoID(t)
+		if err := q.InsertStatusPage(ctx, db.InsertStatusPageParams{
+			ID: paginaID, UserID: dona, ProjectID: c.padrao, Slug: "status-dona", Title: "Status Dona",
+			Published: true, AllowSubscriptions: true, CreatedAt: agora.Add(-time.Hour),
+		}); err != nil {
+			return err
+		}
+		if err := q.InsertStatusPageItem(ctx, db.InsertStatusPageItemParams{
+			StatusPageID: paginaID, TargetID: alvo, DisplayName: "API Principal", GroupName: "Core", Position: 0,
+		}); err != nil {
+			return err
+		}
 		periodo := int32(300)
 		if err := q.InsertHeartbeat(ctx, db.InsertHeartbeatParams{
 			ID: hbID, UserID: dona, Name: "Backup", PingTokenHash: pingHash, PeriodSec: &periodo,
@@ -286,6 +300,28 @@ func montar(t *testing.T) cenario {
 		t.Fatalf("semear o Projeto padrão: %v", err)
 	}
 
+	subAtivoID := novoID(t)
+	subPendID := novoID(t)
+	subAtivoEnc, err := box.Seal([]byte(emailAssinanteAtivo), crypto.AAD("status_page_subscribers", "email_enc", subAtivoID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	subPendEnc, err := box.Seal([]byte(emailAssinantePendente), crypto.AAD("status_page_subscribers", "email_enc", subPendID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	subAtivoHash := sha256.Sum256([]byte(emailAssinanteAtivo))
+	subPendHash := sha256.Sum256([]byte(emailAssinantePendente))
+	if _, err := admin.Exec(ctx, `
+		INSERT INTO status_page_subscribers (id, status_page_id, email_enc, email_hash, confirmed_at, confirm_token_hash, confirm_expires_at, unsub_token_hash, unsub_token_enc, created_at)
+		VALUES ($1, $2, $3, $4, $5, NULL, NULL, $6, '\x01', $5),
+		       ($7, $2, $8, $9, NULL, $10, $11, $12, '\x02', $5)`,
+		subAtivoID, paginaID, subAtivoEnc, subAtivoHash[:], agora.Add(-time.Minute),
+		crypto.HashToken("unsub-ativo"), subPendID, subPendEnc, subPendHash[:],
+		crypto.HashToken("confirm-pend"), agora.Add(time.Hour), crypto.HashToken("unsub-pend")); err != nil {
+		t.Fatalf("semear assinantes: %v", err)
+	}
+
 	// Recursos em projeto alheio: nunca podem vazar para a exportação da dona.
 	webhookAlheioID := novoID(t)
 	webhookAlheioEnc, err := box.Seal([]byte("https://alheio.exemplo.com/hook"), crypto.AAD("notif_channels", "config_enc", webhookAlheioID))
@@ -346,6 +382,8 @@ func montar(t *testing.T) cenario {
 		"URL do webhook cifrada": discordEnc, "headers cifrados": headersEnc,
 		"URL do webhook genérico cifrada": webhookEnc, "segredo do webhook cifrado": webhookSecEnc,
 		"hash da chave ativa": hashChaveAtiva[:], "hash da chave revogada": hashChaveRevogada[:],
+		"email assinante ativo cifrado": subAtivoEnc, "email assinante pendente cifrado": subPendEnc,
+		"email_hash assinante ativo": subAtivoHash[:], "email_hash assinante pendente": subPendHash[:],
 	} {
 		c.proibidos[nome+" (hex)"] = hex.EncodeToString(b)
 		c.proibidos[nome+" (base64)"] = base64.StdEncoding.EncodeToString(b)
@@ -356,6 +394,7 @@ func montar(t *testing.T) cenario {
 		"segredo HMAC do webhook": segredoWebhook, "token da chave ativa": tokenChaveAtiva, "token da chave revogada": tokenChaveRevogada,
 		"manutenção alheia": tituloManutencaoAlheia, "update alheio": corpoUpdateAlheio, "chave alheia": nomeChaveAlheia,
 		"segredo webhook alheio": segredoWebhookAlheio,
+		"email assinante ativo": emailAssinanteAtivo, "email assinante pendente": emailAssinantePendente,
 		"token de ping": tokenDePing, "segredo TOTP": segredoTOTP, "código de recuperação": codigoDeRecuperacao,
 		"hash da senha": hashDaSenha, "projeto alheio": nomeAlheio,
 		"servidor do Discord": servidorDaDona, "cargo do Discord": cargoDaDona, "falha do vínculo": falhaDoVinculo,
@@ -619,6 +658,41 @@ func TestExportacaoIncluiManutencoesUpdatesEChavesAPI(t *testing.T) {
 		}
 		if !discordVisto {
 			t.Error("canal discord não encontrado em projects[0].channels")
+		}
+	}
+}
+
+func TestExportacaoIncluiStatusPageV3SemEmailDeAssinante(t *testing.T) {
+	c := montar(t)
+	topo := decodificar(t, exportar(t, c))
+	var projetos []struct {
+		ID          uuid.UUID `json:"id"`
+		StatusPages []struct {
+			Slug                  string `json:"slug"`
+			AllowSubscriptions    bool   `json:"allow_subscriptions"`
+			ActiveSubscriberCount int64  `json:"active_subscriber_count"`
+			Items                 []struct {
+				DisplayName string `json:"display_name"`
+				GroupName   string `json:"group_name"`
+			} `json:"items"`
+		} `json:"status_pages"`
+	}
+	if err := json.Unmarshal(topo["projects"], &projetos); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range projetos {
+		if p.ID != c.padrao {
+			continue
+		}
+		if len(p.StatusPages) != 1 {
+			t.Fatalf("status_pages = %d, queria 1", len(p.StatusPages))
+		}
+		sp := p.StatusPages[0]
+		if sp.Slug != "status-dona" || !sp.AllowSubscriptions || sp.ActiveSubscriberCount != 1 {
+			t.Errorf("status_page inesperada: %+v", sp)
+		}
+		if len(sp.Items) != 1 || sp.Items[0].DisplayName != "API Principal" || sp.Items[0].GroupName != "Core" {
+			t.Errorf("items inesperados: %+v", sp.Items)
 		}
 	}
 }

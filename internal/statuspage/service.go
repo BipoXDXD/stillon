@@ -2,6 +2,8 @@ package statuspage
 
 import (
 	"context"
+	"crypto/hkdf"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BipoXDXD/stillon/internal/clock"
+	"github.com/BipoXDXD/stillon/internal/crypto"
 	"github.com/BipoXDXD/stillon/internal/storage"
 	"github.com/BipoXDXD/stillon/internal/storage/db"
 	"github.com/BipoXDXD/stillon/internal/tenancy"
@@ -31,6 +34,13 @@ const (
 type Service struct {
 	pool *pgxpool.Pool
 	clk  clock.Clock
+	box  *crypto.Box
+	// emailHashKey é a chave HMAC derivada de MASTER_KEY para indexar e-mails
+	// de assinantes sem expô-los em claro.
+	emailHashKey      []byte
+	mailer            SubscriptionMailer
+	baseURL           string
+	dailyConfirmLimit int32
 	// A página pública (public.go): cache da projeção por slug, e voo para
 	// que N visitantes com o cache vencido façam uma consulta só.
 	cache cachePublico
@@ -40,8 +50,50 @@ type Service struct {
 	depoisDeProjetar func(slug string)
 }
 
-func NewService(pool *pgxpool.Pool, clk clock.Clock) *Service {
-	return &Service{pool: pool, clk: clk}
+// Opcao ajusta o Service na criação.
+type Opcao func(*Service)
+
+// ComCriptografia configura a caixa AEAD e a chave HMAC de assinantes.
+func ComCriptografia(box *crypto.Box, masterKey []byte) Opcao {
+	return func(s *Service) {
+		s.box = box
+		if len(masterKey) >= crypto.KeySize {
+			chave, err := hkdf.Key(sha256.New, masterKey, nil, "stillon-statuspage-subscriber-email", sha256.Size)
+			if err == nil {
+				s.emailHashKey = chave
+			}
+		}
+	}
+}
+
+// ComEnvioAssinatura configura o envio de confirmação de assinatura e a baseURL
+// pública para montar os links.
+func ComEnvioAssinatura(mailer SubscriptionMailer, publicBaseURL string) Opcao {
+	return func(s *Service) {
+		s.mailer = mailer
+		s.baseURL = publicBaseURL
+	}
+}
+
+// ComTetoDiarioAssinatura ajusta o teto diário de solicitações de assinatura por página.
+func ComTetoDiarioAssinatura(teto int32) Opcao {
+	return func(s *Service) {
+		if teto > 0 {
+			s.dailyConfirmLimit = teto
+		}
+	}
+}
+
+func NewService(pool *pgxpool.Pool, clk clock.Clock, opcoes ...Opcao) *Service {
+	s := &Service{
+		pool:              pool,
+		clk:               clk,
+		dailyConfirmLimit: defaultDailyConfirmEmails,
+	}
+	for _, o := range opcoes {
+		o(s)
+	}
+	return s
 }
 
 // Get (PermRead) devolve a página do projeto, ou ErrNotFound se ainda não
@@ -86,7 +138,8 @@ func (s *Service) Create(ctx context.Context, scope tenancy.ProjectScope, in Inp
 		}
 		if err := q.InsertStatusPage(ctx, db.InsertStatusPageParams{
 			ID: id, UserID: atual.UserID, ProjectID: atual.ProjectID,
-			Slug: in.Slug, Title: in.Title, Published: in.Published, CreatedAt: s.clk.Now(),
+			Slug: in.Slug, Title: in.Title, Published: in.Published,
+			AllowSubscriptions: in.AllowSubscriptions, CreatedAt: s.clk.Now(),
 		}); err != nil {
 			return traduzir(err)
 		}
@@ -163,7 +216,10 @@ func lerTravada(ctx context.Context, q *db.Queries, projectID, id uuid.UUID) (Pa
 // aplicarPatch devolve o cadastro que resulta de pôr por cima da página atual
 // só os campos que vieram no patch.
 func aplicarPatch(atual Page, patch Patch) Input {
-	in := Input{Slug: atual.Slug, Title: atual.Title, Published: atual.Published, Items: atual.Items}
+	in := Input{
+		Slug: atual.Slug, Title: atual.Title, Published: atual.Published,
+		AllowSubscriptions: atual.AllowSubscriptions, Items: atual.Items,
+	}
 	if patch.Slug != nil {
 		in.Slug = *patch.Slug
 	}
@@ -172,6 +228,9 @@ func aplicarPatch(atual Page, patch Patch) Input {
 	}
 	if patch.Published != nil {
 		in.Published = *patch.Published
+	}
+	if patch.AllowSubscriptions != nil {
+		in.AllowSubscriptions = *patch.AllowSubscriptions
 	}
 	if patch.Items != nil {
 		in.Items = *patch.Items
@@ -184,7 +243,8 @@ func aplicarPatch(atual Page, patch Patch) Input {
 // ficam como estão. novosItens é o mesmo slice já validado em in.Items.
 func regravar(ctx context.Context, q *db.Queries, projectID, id uuid.UUID, in Input, novosItens *[]Item) error {
 	if _, err := q.UpdateStatusPage(ctx, db.UpdateStatusPageParams{
-		ProjectID: projectID, ID: id, Slug: in.Slug, Title: in.Title, Published: in.Published,
+		ProjectID: projectID, ID: id, Slug: in.Slug, Title: in.Title,
+		Published: in.Published, AllowSubscriptions: in.AllowSubscriptions,
 	}); err != nil {
 		return traduzir(err)
 	}
@@ -247,7 +307,8 @@ func conferirPosse(ctx context.Context, q *db.Queries, projectID uuid.UUID, item
 func inserirItens(ctx context.Context, q *db.Queries, pageID uuid.UUID, items []Item) error {
 	for i, it := range items {
 		if err := q.InsertStatusPageItem(ctx, db.InsertStatusPageItemParams{
-			StatusPageID: pageID, TargetID: it.TargetID, DisplayName: it.DisplayName, Position: int32(i),
+			StatusPageID: pageID, TargetID: it.TargetID, DisplayName: it.DisplayName,
+			GroupName: it.GroupName, Position: int32(i),
 		}); err != nil {
 			return fmt.Errorf("gravar item: %w", err)
 		}
@@ -267,12 +328,19 @@ func ler(ctx context.Context, q *db.Queries, projectID uuid.UUID) (Page, error) 
 	if err != nil {
 		return Page{}, fmt.Errorf("listar itens: %w", err)
 	}
+	ativos, err := q.CountActiveStatusPageSubscribersByProject(ctx, db.CountActiveStatusPageSubscribersByProjectParams{
+		ProjectID: projectID, PageID: row.ID,
+	})
+	if err != nil {
+		return Page{}, fmt.Errorf("contar assinantes ativos: %w", err)
+	}
 	p := Page{
 		ID: row.ID, Slug: row.Slug, Title: row.Title, Published: row.Published,
+		AllowSubscriptions: row.AllowSubscriptions, ActiveSubscriberCount: ativos,
 		Items: make([]Item, 0, len(itens)), CreatedAt: row.CreatedAt,
 	}
 	for _, it := range itens {
-		p.Items = append(p.Items, Item{TargetID: it.TargetID, DisplayName: it.DisplayName})
+		p.Items = append(p.Items, Item{TargetID: it.TargetID, DisplayName: it.DisplayName, GroupName: it.GroupName})
 	}
 	return p, nil
 }

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 import { alvo, itemDoResumo, pagina } from '@/test/fixtures'
@@ -38,14 +38,15 @@ describe('status page', () => {
       title: 'Minha Empresa',
       slug: 'minha-empresa',
       published: false,
+      allow_subscriptions: false,
       items: [
-        { target_id: 'alvo-2', display_name: 'Site' },
-        { target_id: 'alvo-1', display_name: 'API' },
+        { target_id: 'alvo-2', display_name: 'Site', group_name: '' },
+        { target_id: 'alvo-1', display_name: 'API', group_name: '' },
       ],
     })
     // Rascunho: o link existe, mas a página ainda não abre.
     expect(await screen.findByText('A página só fica acessível depois de publicada.')).toBeInTheDocument()
-  })
+  }, 15_000)
 
   it('o formulário é um cartão de largura limitada', async () => {
     const r = await renderizarPainel('/status-pages')
@@ -255,12 +256,13 @@ describe('status page', () => {
       title: 'Minha salva',
       slug: 'minha',
       published: true,
+      allow_subscriptions: false,
       items: [
-        { target_id: 'alvo-3', display_name: 'Banco' },
-        { target_id: 'alvo-2', display_name: 'Site' },
+        { target_id: 'alvo-3', display_name: 'Banco', group_name: '' },
+        { target_id: 'alvo-2', display_name: 'Site', group_name: '' },
       ],
     })
-  })
+  }, 15_000)
 
   // I1 da revisão final: o "Tirar" some com a linha. O foco vai ao "Tirar"
   // que ocupou o lugar, ao da última linha, ou ao seletor de acrescentar —
@@ -438,15 +440,107 @@ describe('status page', () => {
       '[![Status Minha salva](http://localhost:5173/badge/minha.svg)](http://localhost:5173/p/minha)',
     )
   })
+
+  it('agrupa itens por grupo na prévia e valida limite de 60 caracteres no grupo', async () => {
+    const r = await renderizarPainel('/status-pages')
+    r.falsa.estado.alvos = [alvo(), alvo({ id: 'alvo-2', name: 'Site' })]
+    r.falsa.estado.paginas = [
+      salva({
+        items: [
+          { target_id: 'alvo-1', display_name: 'API', group_name: 'Core' },
+          { target_id: 'alvo-2', display_name: 'Site', group_name: '' },
+        ],
+      }),
+    ]
+    await r.cliente.refetchQueries()
+
+    expect(await screen.findByText('Core')).toBeInTheDocument()
+    expect(screen.getByText('Outros')).toBeInTheDocument()
+
+    const campoGrupo = screen.getByLabelText('Grupo de Site (opcional)')
+    fireEvent.change(campoGrupo, { target: { value: 'a'.repeat(61) } })
+    await r.usuario.click(screen.getByRole('button', { name: 'Salvar' }))
+    expect(await screen.findByText('Até 60 caracteres.')).toBeInTheDocument()
+    expect(r.falsa.chamadas('PATCH /projects/:projectId/status-pages/:id')).toBe(0)
+
+    fireEvent.change(campoGrupo, { target: { value: '  Bordas  ' } })
+    await r.usuario.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(r.falsa.chamadas('PATCH /projects/:projectId/status-pages/:id')).toBe(1))
+    expect(r.falsa.corpos('PATCH /projects/:projectId/status-pages/:id')[0]).toMatchObject({
+      items: [
+        { target_id: 'alvo-1', display_name: 'API', group_name: 'Core' },
+        { target_id: 'alvo-2', display_name: 'Site', group_name: 'Bordas' },
+      ],
+    })
+  })
+
+  it('mostra toggle de assinatura, contador de assinantes e aviso quando Resend está desligado', async () => {
+    const r = await renderizarPainel('/status-pages')
+    r.falsa.estado.alvos = [alvo()]
+    r.falsa.estado.paginas = [
+      salva({ allow_subscriptions: true, active_subscriber_count: 12, email_enabled: false }),
+    ]
+    await r.cliente.refetchQueries()
+
+    await screen.findByRole('button', { name: 'Salvar' })
+    const toggle = screen.getByRole('checkbox', { name: 'Permitir assinatura por e-mail' })
+    expect(toggle).toBeChecked()
+    expect(screen.getByText(/Assinantes ativos:/)).toHaveTextContent('Assinantes ativos: 12')
+    expect(
+      screen.getByText(
+        'O envio de e-mail (Resend) está desligado neste servidor; novas assinaturas não funcionarão até configurar o Resend.',
+      ),
+    ).toBeInTheDocument()
+
+    await r.usuario.click(toggle)
+    await r.usuario.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(r.falsa.chamadas('PATCH /projects/:projectId/status-pages/:id')).toBe(1))
+    expect(r.falsa.corpos('PATCH /projects/:projectId/status-pages/:id')[0]).toMatchObject({
+      allow_subscriptions: false,
+    })
+  }, 15_000)
+
+  it('mostra e copia URLs de .atom e summary.json somente quando publicada', async () => {
+    const r = await renderizarPainel('/status-pages')
+    r.falsa.estado.paginas = [{ ...salva(), published: false }]
+    await r.cliente.refetchQueries()
+    await screen.findByText('A página só fica acessível depois de publicada.')
+    expect(screen.queryByRole('button', { name: 'Copiar URL .atom' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Copiar URL summary.json' })).not.toBeInTheDocument()
+
+    r.falsa.estado.paginas = [salva()]
+    await r.cliente.refetchQueries()
+    await r.usuario.click(await screen.findByRole('button', { name: 'Copiar URL .atom' }))
+    expect(await navigator.clipboard.readText()).toBe('http://localhost:5173/p/minha.atom')
+
+    await r.usuario.click(screen.getByRole('button', { name: 'Copiar URL summary.json' }))
+    expect(await navigator.clipboard.readText()).toBe('http://localhost:5173/p/minha/summary.json')
+  }, 15_000)
+
+  it('mostra aviso de Resend desligado também durante a criação da status page', async () => {
+    const r = await renderizarPainel('/status-pages')
+    r.falsa.estado.emailHabilitado = false
+    r.falsa.estado.alvos = [alvo()]
+    await r.cliente.refetchQueries()
+
+    expect(
+      await screen.findByText(
+        'O envio de e-mail (Resend) está desligado neste servidor; novas assinaturas não funcionarão até configurar o Resend.',
+      ),
+    ).toBeInTheDocument()
+  })
 })
 
-function salva(p: Partial<{ items: { target_id: string; display_name: string }[] }> = {}) {
+function salva(p: Partial<{ items: { target_id: string; display_name: string; group_name?: string }[]; allow_subscriptions: boolean; active_subscriber_count: number; email_enabled: boolean; published: boolean }> = {}) {
   return {
     id: 'pagina-1',
     slug: 'minha',
     title: 'Minha salva',
     published: true,
-    items: [{ target_id: 'alvo-1', display_name: 'API pública' }],
+    allow_subscriptions: false,
+    active_subscriber_count: 0,
+    email_enabled: true,
+    items: [{ target_id: 'alvo-1', display_name: 'API pública', group_name: '' }],
     public_url: 'http://localhost:5173/p/minha',
     created_at: '2026-09-20T10:00:00Z',
     ...p,

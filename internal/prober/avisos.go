@@ -36,6 +36,36 @@ func enfileirar(ctx context.Context, q *db.Queries, incidente uuid.UUID, evento 
 			return fmt.Errorf("enfileirar notificação: %w", err)
 		}
 	}
+	return enfileirarAssinantes(ctx, q, incidente, evento, em)
+}
+
+func enfileirarAssinantes(ctx context.Context, q *db.Queries, incidente uuid.UUID, evento string, em time.Time) error {
+	var evKind, subPrefix, subMid, bodyPrefix, bodySuffix string
+	switch evento {
+	case incident.EventOpened:
+		evKind = "incident_opened"
+		subPrefix, subMid = "[", "] Incidente aberto: "
+		bodyPrefix = "Serviço: "
+		bodySuffix = fmt.Sprintf("\nEstado: Incidente aberto em %s UTC", em.UTC().Format("02/01/2006 15:04"))
+	case incident.EventResolved:
+		evKind = "incident_resolved"
+		subPrefix, subMid = "[", "] Incidente resolvido: "
+		bodyPrefix = "Serviço: "
+		bodySuffix = fmt.Sprintf("\nEstado: Incidente resolvido em %s UTC", em.UTC().Format("02/01/2006 15:04"))
+	default:
+		return nil
+	}
+	if err := q.EnqueueSubscriberIncidentDeliveries(ctx, db.EnqueueSubscriberIncidentDeliveriesParams{
+		EventKind:     evKind,
+		SubjectPrefix: subPrefix,
+		SubjectMid:    subMid,
+		BodyPrefix:    bodyPrefix,
+		BodySuffix:    bodySuffix,
+		Now:           em,
+		IncidentID:    incidente,
+	}); err != nil {
+		return fmt.Errorf("enfileirar avisos de assinantes: %w", err)
+	}
 	return nil
 }
 

@@ -493,7 +493,11 @@ export const ListaDeEntregasDeCanal = z.object({
 })
 export type ListaDeEntregasDeCanal = z.infer<typeof ListaDeEntregasDeCanal>
 
-export const ItemDaPagina = z.object({ target_id: id, display_name: z.string() })
+export const ItemDaPagina = z.object({
+  target_id: id,
+  display_name: z.string(),
+  group_name: z.string().default(''),
+})
 export type ItemDaPagina = z.infer<typeof ItemDaPagina>
 
 export const PaginaDeStatus = z.object({
@@ -501,13 +505,16 @@ export const PaginaDeStatus = z.object({
   slug: z.string(),
   title: z.string(),
   published: z.boolean(),
+  allow_subscriptions: z.boolean().default(false),
+  active_subscriber_count: z.number().int().nonnegative().default(0),
+  email_enabled: z.boolean().default(true),
   items: z.array(ItemDaPagina),
   public_url: urlPublica,
   created_at: instante,
 })
 export type PaginaDeStatus = z.infer<typeof PaginaDeStatus>
 
-export const ListaDePaginas = z.object({ items: z.array(PaginaDeStatus) })
+export const ListaDePaginas = z.object({ items: z.array(PaginaDeStatus), email_enabled: z.boolean().default(true) })
 
 export const Sessao = z.object({
   id,

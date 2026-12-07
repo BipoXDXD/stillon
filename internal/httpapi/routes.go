@@ -222,7 +222,7 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	mwh := NewMaintenanceHandlers(maintSvc)
 	hb := NewHeartbeatHandlers(d.Heartbeats, cfg.PublicBaseURL)
 	ch := NewChannelHandlers(d.Channels)
-	sp := NewStatusPageHandlers(d.StatusPages, cfg.PublicBaseURL)
+	sp := NewStatusPageHandlers(d.StatusPages, cfg.PublicBaseURL, cfg.EmailEnabled())
 	ah := NewAccountHandlers(d.Accounts, proxiesDe(cfg), secureCookie, provas)
 	ph := NewProjectHandlers(d.Projects)
 	mh := NewMemberHandlers(d.Projects)
@@ -522,7 +522,7 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	raiz.Handle("/readyz", handler)
 	raiz.Handle("/verify/", verificacao(ctx, cfg, d.Clock, d.Channels))
 	raiz.Handle("/badge/", badgePublico(ctx, cfg, d.Clock, (&BadgeHandlers{svc: d.StatusPages}).Badge))
-	raiz.Handle("/p/", paginaPublica(ctx, cfg, d.Clock, (&PublicPageHandlers{svc: d.StatusPages}).Page))
+	raiz.Handle("/p/", paginaPublica(ctx, cfg, d.Clock, d.LimitesIP, NewPublicPageHandlers(d.StatusPages, cfg.PublicBaseURL)))
 	raiz.Handle("/ping/", pingPublico(ctx, cfg, d.Clock, d.Pings))
 	raiz.Handle("/", painel(d.Painel))
 	return raiz
