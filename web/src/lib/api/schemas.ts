@@ -189,8 +189,15 @@ export const RegraDeConteudo = z.object({
 })
 export type RegraDeConteudo = z.infer<typeof RegraDeConteudo>
 
+export const TipoDeAlvo = z.enum(['http', 'tcp', 'dns'])
+export type TipoDeAlvo = z.infer<typeof TipoDeAlvo>
+
+export const TipoRegistroDNS = z.enum(['A', 'AAAA', 'CNAME', 'TXT', 'MX'])
+export type TipoRegistroDNS = z.infer<typeof TipoRegistroDNS>
+
 export const Alvo = z.object({
   id,
+  kind: TipoDeAlvo.default('http'),
   name: z.string(),
   url: z.string(),
   method: z.enum(['GET', 'HEAD', 'POST']),
@@ -207,6 +214,8 @@ export const Alvo = z.object({
   tls_warn_days: z.number().int().default(14),
   tls: z.object({ not_after: instante, observed_at: instante }).nullable(),
   content_rule: RegraDeConteudo.nullable(),
+  dns_record_type: TipoRegistroDNS.nullable().default(null),
+  dns_expected: z.string().nullable().default(null),
   created_at: instante,
 })
 export type Alvo = z.infer<typeof Alvo>
@@ -226,6 +235,7 @@ export type HoraDoSpark = z.infer<typeof HoraDoSpark>
 
 export const ItemDoResumo = z.object({
   id,
+  kind: TipoDeAlvo.default('http'),
   name: z.string(),
   enabled: z.boolean(),
   state: EstadoAlvo,
@@ -258,6 +268,10 @@ export const Check = z.object({
   latency_ms: z.number(),
   status_code: z.number().nullable(),
   error_kind: z.string().nullable(),
+  dns_ms: z.number().nullable().optional(),
+  tcp_ms: z.number().nullable().optional(),
+  tls_ms: z.number().nullable().optional(),
+  ttfb_ms: z.number().nullable().optional(),
 })
 export type Check = z.infer<typeof Check>
 

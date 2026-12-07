@@ -65,12 +65,13 @@ function podeRenovar(rota: string, code: string) {
 }
 
 export type EntradaAlvo = {
+  kind?: 'http' | 'tcp' | 'dns'
   name: string
   url: string
-  method: 'GET' | 'HEAD' | 'POST'
+  method?: 'GET' | 'HEAD' | 'POST'
   interval_sec: number
   timeout_ms: number
-  expected_status: number
+  expected_status?: number
   // Ausente = padrão do servidor (2000 ms); null = desativado (spec §11.5).
   degraded_threshold_ms?: number | null
   enabled: boolean
@@ -79,6 +80,8 @@ export type EntradaAlvo = {
   tags?: string[]
   // Ausente mantém (no PATCH) ou cria sem regra; null limpa.
   content_rule?: EntradaRegra | null
+  dns_record_type?: 'A' | 'AAAA' | 'CNAME' | 'TXT' | 'MX' | null
+  dns_expected?: string | null
 }
 
 // json_pointer só vai com json_equals: nos outros modos o servidor o recusa.

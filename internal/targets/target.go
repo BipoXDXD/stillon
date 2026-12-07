@@ -23,11 +23,30 @@ var ErrLimitReached = errors.New("limite de alvos atingido")
 // nem a contagem.
 var ErrContentHostLimit = errors.New("limite de regras de conteúdo no host atingido")
 
+type TargetKind string
+
+const (
+	KindHTTP TargetKind = "http"
+	KindTCP  TargetKind = "tcp"
+	KindDNS  TargetKind = "dns"
+)
+
+type DNSRecordType string
+
+const (
+	DNSA     DNSRecordType = "A"
+	DNSAAAA  DNSRecordType = "AAAA"
+	DNSCNAME DNSRecordType = "CNAME"
+	DNSTXT   DNSRecordType = "TXT"
+	DNSMX    DNSRecordType = "MX"
+)
+
 // Target é o que sai do domínio. Os VALORES dos headers não saem nunca:
 // o dono os escreve, o sondador os usa, e ninguém os lê de volta.
 type Target struct {
 	ID                  uuid.UUID
 	Name                string
+	Kind                TargetKind
 	URL                 string
 	Method              string
 	IntervalSec         int32
@@ -41,6 +60,8 @@ type Target struct {
 	TLSWarnDays         int32
 	TLS                 *CertificateReading // nil: o sondador ainda não leu um certificado do host
 	ContentRule         *ContentRule        // nil: sonda só pelo status
+	DNSRecordType       *string             // nil fora de KindDNS
+	DNSExpected         *string             // nil fora de KindDNS ou quando omitido
 	CreatedAt           time.Time
 }
 
@@ -57,6 +78,7 @@ type CertificateReading struct {
 // a camada HTTP, a única que distingue ausente de null.
 type Input struct {
 	Name                string
+	Kind                TargetKind
 	URL                 string
 	Method              string
 	IntervalSec         int32
@@ -70,12 +92,15 @@ type Input struct {
 	Headers             map[string]string
 	Tags                []string
 	ContentRule         *ContentRule
+	DNSRecordType       *string
+	DNSExpected         *string
 }
 
 // Patch muda só o que vier preenchido. Nos campos com Set*, "limpar" é
 // uma mudança legítima e diferente de "não mexer", e um ponteiro nil não
 // separaria as duas coisas.
 type Patch struct {
+	Kind                                   *TargetKind
 	Name, URL, Method                      *string
 	IntervalSec, TimeoutMS, ExpectedStatus *int32
 	TLSWarnDays                            *int32
@@ -88,6 +113,10 @@ type Patch struct {
 	Tags                                   []string
 	SetContentRule                         bool
 	ContentRule                            *ContentRule // nil com SetContentRule: limpa
+	SetDNSRecordType                       bool
+	DNSRecordType                          *string
+	SetDNSExpected                         bool
+	DNSExpected                            *string
 }
 
 type Check struct {
@@ -96,6 +125,10 @@ type Check struct {
 	LatencyMS  int32
 	StatusCode *int32
 	ErrorKind  *string
+	DNSMS      *int32
+	TCPMS      *int32
+	TLSMS      *int32
+	TTFBMS     *int32
 }
 
 // Rollup é uma hora cheia (UTC) de checks de um alvo. OK conta os que não

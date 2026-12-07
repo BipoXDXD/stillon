@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -118,6 +119,7 @@ func camposDoCadastro(in Input) fields {
 		tlsWarnDays = DefaultTLSWarnDays
 	}
 	return fields{
+		Kind:                cmp.Or(in.Kind, KindHTTP),
 		Name:                in.Name,
 		URL:                 in.URL,
 		Method:              cmp.Or(in.Method, DefaultMethod),
@@ -130,6 +132,8 @@ func camposDoCadastro(in Input) fields {
 		Headers:             in.Headers,
 		Tags:                in.Tags,
 		ContentRule:         in.ContentRule,
+		DNSRecordType:       in.DNSRecordType,
+		DNSExpected:         in.DNSExpected,
 	}
 }
 
@@ -407,7 +411,7 @@ func (s *Service) recusarRegraAcimaDoTeto(ctx context.Context, q *db.Queries, pr
 // e outra regra é outro critério de saúde. As falhas do anterior não somam com
 // as do novo; o incidente aberto fica e fecha pelos sucessos do novo.
 func zerarHistereseSeMudouOCriterio(ctx context.Context, q *db.Queries, projectID uuid.UUID, e edicao) error {
-	if !mudouOCriterioDeSaude(e.row.URL, e.row.Method, e.regraGravada, e.f) {
+	if !mudouOCriterioDeSaudeAlvo(e.row, e.regraGravada, e.f) {
 		return nil
 	}
 	if err := q.ResetTargetHealth(ctx, db.ResetTargetHealthParams{ProjectID: projectID, TargetID: e.row.ID}); err != nil {
@@ -438,7 +442,7 @@ func (s *Service) gravarAlvo(ctx context.Context, q *db.Queries, projectID uuid.
 // (esquema, host ou porta) é outro certificado, e a leitura anterior sai junto
 // com a troca; devolve a validade que ficou e, se o PATCH mandou tags, troca-as.
 func acompanharDestinoETags(ctx context.Context, q *db.Queries, projectID uuid.UUID, e edicao, p Patch) (*CertificateReading, error) {
-	if mudouDeDestino(e.row.URL, e.f.URL) {
+	if TargetKind(e.row.Kind) != e.f.Kind || mudouDeDestino(e.row.URL, e.f.URL) {
 		err := q.DeleteTargetTLSOfProject(ctx, db.DeleteTargetTLSOfProjectParams{ProjectID: projectID, TargetID: e.row.ID})
 		if err != nil {
 			return nil, fmt.Errorf("apagar validade do certificado: %w", err)
@@ -461,12 +465,15 @@ func acompanharDestinoETags(ctx context.Context, q *db.Queries, projectID uuid.U
 // para a validação reconhecer o que o PATCH não mexeu.
 func fieldsDaLinha(row db.Target, headers map[string]string, tags []string) fields {
 	return fields{
+		Kind: TargetKind(row.Kind),
 		Name: row.Name, URL: row.URL, Method: row.Method,
 		IntervalSec: row.IntervalSec, TimeoutMS: row.TimeoutMS, ExpectedStatus: row.ExpectedStatus,
 		DegradedThresholdMS: row.DegradedThresholdMS, TLSWarnDays: int32(row.TlsWarnDays),
 		Headers: headers, Tags: tags,
-		ContentRule: RuleFromColumns(row.ContentMode, row.ContentValue, row.ContentJsonPointer),
-		urlGravada:  row.URL,
+		ContentRule:   RuleFromColumns(row.ContentMode, row.ContentValue, row.ContentJsonPointer),
+		DNSRecordType: row.DnsRecordType,
+		DNSExpected:   row.DnsExpected,
+		urlGravada:    row.URL,
 	}
 }
 
@@ -474,11 +481,16 @@ func fieldsDaLinha(row db.Target, headers map[string]string, tags []string) fiel
 // valores; a leitura do certificado (TLS) quem chama acrescenta.
 func (f fields) comoTarget(id uuid.UUID, enabled, tlsWarn bool, criadoEm time.Time) Target {
 	return Target{
-		ID: id, Name: f.Name, URL: f.URL, Method: f.Method,
+		ID: id, Kind: f.Kind, Name: f.Name, URL: f.URL, Method: f.Method,
 		IntervalSec: f.IntervalSec, TimeoutMS: f.TimeoutMS, ExpectedStatus: f.ExpectedStatus,
 		DegradedThresholdMS: f.DegradedThresholdMS, Enabled: enabled, TLSWarn: tlsWarn,
-		TLSWarnDays: f.TLSWarnDays,
-		HeaderNames: headerNames(f.Headers), Tags: f.Tags, ContentRule: f.ContentRule, CreatedAt: criadoEm,
+		TLSWarnDays:   f.TLSWarnDays,
+		HeaderNames:   headerNames(f.Headers),
+		Tags:          f.Tags,
+		ContentRule:   f.ContentRule,
+		DNSRecordType: f.DNSRecordType,
+		DNSExpected:   f.DNSExpected,
+		CreatedAt:     criadoEm,
 	}
 }
 
@@ -508,6 +520,7 @@ func (f fields) insertTargetParams(sc tenancy.ProjectScope, id uuid.UUID, sealed
 		HeadersEnc: sealed, DegradedThresholdMS: f.DegradedThresholdMS,
 		Enabled: enabled, NextRunAt: now, CreatedAt: now, TlsWarn: tlsWarn, TlsWarnDays: tlsWarnDaysInt16(f.TLSWarnDays),
 		ContentMode: modo, ContentValue: valor, ContentJsonPointer: ponteiro,
+		Kind: string(f.Kind), DnsRecordType: f.DNSRecordType, DnsExpected: f.DNSExpected,
 	}
 }
 
@@ -521,6 +534,7 @@ func (f fields) updateTargetParams(projectID, id uuid.UUID, sealed []byte, enabl
 		HeadersEnc: sealed, DegradedThresholdMS: f.DegradedThresholdMS,
 		Enabled: enabled, NextRunAt: proximo, TlsWarn: tlsWarn, TlsWarnDays: tlsWarnDaysInt16(f.TLSWarnDays),
 		ContentMode: modo, ContentValue: valor, ContentJsonPointer: ponteiro,
+		Kind: string(f.Kind), DnsRecordType: f.DNSRecordType, DnsExpected: f.DNSExpected,
 	}
 }
 
@@ -539,6 +553,20 @@ func (p Patch) tlsWarnDepois(atual bool) bool {
 // do novo.
 func mudouOCriterioDeSaude(urlAntes, metodoAntes string, regraAntes *ContentRule, depois fields) bool {
 	return depois.URL != urlAntes || depois.Method != metodoAntes || !depois.ContentRule.Equal(regraAntes)
+}
+
+func mudouOCriterioDeSaudeAlvo(antes db.Target, regraAntes *ContentRule, depois fields) bool {
+	return depois.Kind != TargetKind(cmp.Or(antes.Kind, string(KindHTTP))) ||
+		mudouOCriterioDeSaude(antes.URL, antes.Method, regraAntes, depois) ||
+		!ptrStringEqual(depois.DNSRecordType, antes.DnsRecordType) ||
+		!ptrStringEqual(depois.DNSExpected, antes.DnsExpected)
+}
+
+func ptrStringEqual(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // contarRegrasNoHost conta os alvos com regra do titular de projectID, em
@@ -587,6 +615,10 @@ func (p Patch) apply(f *fields, enabled *bool) bool {
 // ausente e não altera; nos campos que aceitam limpar, a flag Set* manda e o
 // valor nil limpa.
 func (p Patch) aplicarCampos(f *fields) {
+	sobrescrever(&f.Kind, p.Kind)
+	if p.Kind != nil && strings.TrimSpace(string(*p.Kind)) == "" {
+		f.kindExplicitamenteVazio = true
+	}
 	sobrescrever(&f.Name, p.Name)
 	sobrescrever(&f.URL, p.URL)
 	sobrescrever(&f.Method, p.Method)
@@ -605,6 +637,18 @@ func (p Patch) aplicarCampos(f *fields) {
 	}
 	if p.SetContentRule {
 		f.ContentRule = p.ContentRule
+	} else if p.Kind != nil && *p.Kind != KindHTTP {
+		f.ContentRule = nil
+	}
+	if p.SetDNSRecordType {
+		f.DNSRecordType = p.DNSRecordType
+	} else if p.Kind != nil && *p.Kind != KindDNS {
+		f.DNSRecordType = nil
+	}
+	if p.SetDNSExpected {
+		f.DNSExpected = p.DNSExpected
+	} else if p.Kind != nil && *p.Kind != KindDNS {
+		f.DNSExpected = nil
 	}
 }
 
@@ -613,7 +657,7 @@ func (p Patch) aplicarCampos(f *fields) {
 func (p Patch) aplicarHeaders(f *fields, urlAntes string) {
 	if p.SetHeaders {
 		f.Headers = p.Headers
-	} else if mudouDeDestino(urlAntes, f.URL) {
+	} else if (f.Kind != "" && f.Kind != KindHTTP) || mudouDeDestino(urlAntes, f.URL) {
 		f.Headers = nil
 	}
 }
@@ -622,10 +666,13 @@ func (p Patch) aplicarHeaders(f *fields, urlAntes string) {
 // cadência, prazo, status esperado, headers ou regra. Nome, tags, limiar,
 // enabled e aviso de certificado não contam.
 func (p Patch) mudouASonda(antes, depois fields) bool {
-	return depois.URL != antes.URL || depois.Method != antes.Method ||
+	return cmp.Or(depois.Kind, KindHTTP) != cmp.Or(antes.Kind, KindHTTP) ||
+		depois.URL != antes.URL || depois.Method != antes.Method ||
 		depois.IntervalSec != antes.IntervalSec || depois.TimeoutMS != antes.TimeoutMS ||
 		depois.ExpectedStatus != antes.ExpectedStatus || p.SetHeaders ||
-		!depois.ContentRule.Equal(antes.ContentRule)
+		!depois.ContentRule.Equal(antes.ContentRule) ||
+		!ptrStringEqual(depois.DNSRecordType, antes.DNSRecordType) ||
+		!ptrStringEqual(depois.DNSExpected, antes.DNSExpected)
 }
 
 // sobrescrever copia *novo para *destino quando o PATCH mandou o campo.
@@ -721,6 +768,7 @@ func (s *Service) Checks(ctx context.Context, scope tenancy.ProjectScope, id uui
 			out.Checks = append(out.Checks, Check{
 				CheckedAt: r.CheckedAt, Status: r.Status, LatencyMS: r.LatencyMS,
 				StatusCode: r.StatusCode, ErrorKind: r.ErrorKind,
+				DNSMS: r.DnsMS, TCPMS: r.TcpMS, TLSMS: r.TlsMS, TTFBMS: r.TtfbMS,
 			})
 		}
 		return nil

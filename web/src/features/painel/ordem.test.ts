@@ -15,7 +15,7 @@ const comum = (nome: string, estado: LinhaDeMonitor['estado'], uptime24h: number
 })
 
 function http(nome: string, estado: LinhaDeMonitor['estado'], uptime24h: number | null, latenciaMs: number | null): LinhaDeMonitor {
-  return { ...comum(nome, estado, uptime24h), tipo: 'http', chave: `http:${nome}`, latenciaMs }
+  return { ...comum(nome, estado, uptime24h), tipo: 'http', protocolo: 'http', chave: `http:${nome}`, latenciaMs }
 }
 
 function tarefa(nome: string, estado: LinhaDeMonitor['estado']): LinhaDeMonitor {

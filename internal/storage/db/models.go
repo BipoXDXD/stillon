@@ -56,6 +56,10 @@ type Check struct {
 	LatencyMS  int32
 	StatusCode *int32
 	ErrorKind  *string
+	DnsMS      *int32
+	TcpMS      *int32
+	TlsMS      *int32
+	TtfbMS     *int32
 }
 
 type CheckRollup1h struct {
@@ -380,6 +384,9 @@ type Target struct {
 	ContentJsonPointer  *string
 	ProjectID           uuid.UUID
 	TlsWarnDays         int16
+	Kind                string
+	DnsRecordType       *string
+	DnsExpected         *string
 }
 
 type TargetHealth struct {

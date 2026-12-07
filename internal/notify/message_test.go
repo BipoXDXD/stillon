@@ -108,6 +108,7 @@ func TestMessageForContentRuleCauses(t *testing.T) {
 		"content_mismatch": "Causa: conteúdo da resposta diferente do esperado.\n",
 		"body_limit":       "Causa: resposta grande demais para conferir o conteúdo.\n",
 		"content_encoding": "Causa: a resposta veio comprimida num formato que o StillOn não lê.\n",
+		"dns_mismatch":     "Causa: registro DNS diferente do esperado.\n",
 	} {
 		t.Run(causa, func(t *testing.T) {
 			ev := evAberto

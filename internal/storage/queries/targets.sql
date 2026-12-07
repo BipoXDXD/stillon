@@ -12,19 +12,20 @@
 INSERT INTO targets (id, user_id, name, url, method, interval_sec, timeout_ms,
                      expected_status, headers_enc, degraded_threshold_ms, enabled,
                      next_run_at, created_at, tls_warn, tls_warn_days, content_mode, content_value,
-                     content_json_pointer, project_id)
+                     content_json_pointer, project_id, kind, dns_record_type, dns_expected)
 VALUES (sqlc.arg(id), NULLIF(sqlc.arg(user_id)::uuid, '00000000-0000-0000-0000-000000000000'::uuid), sqlc.arg(name), sqlc.arg(url), sqlc.arg(method),
         sqlc.arg(interval_sec), sqlc.arg(timeout_ms), sqlc.arg(expected_status),
         sqlc.arg(headers_enc), sqlc.arg(degraded_threshold_ms), sqlc.arg(enabled),
         sqlc.arg(next_run_at), sqlc.arg(created_at), sqlc.arg(tls_warn),
         COALESCE(NULLIF(sqlc.arg(tls_warn_days)::smallint, 0), 14), sqlc.arg(content_mode),
-        sqlc.arg(content_value), sqlc.arg(content_json_pointer), sqlc.arg(project_id)::uuid);
+        sqlc.arg(content_value), sqlc.arg(content_json_pointer), sqlc.arg(project_id)::uuid,
+        COALESCE(NULLIF(sqlc.arg(kind)::text, ''), 'http'), sqlc.arg(dns_record_type), sqlc.arg(dns_expected));
 
 -- name: GetTarget :one
 SELECT id, user_id, name, url, method, interval_sec, timeout_ms,
        expected_status, headers_enc, degraded_threshold_ms, enabled, next_run_at,
        created_at, tls_warn, content_mode, content_value, content_json_pointer,
-       project_id, tls_warn_days
+       project_id, tls_warn_days, kind, dns_record_type, dns_expected
   FROM targets WHERE project_id = sqlc.arg(project_id)::uuid AND id = sqlc.arg(id);
 
 -- FOR UPDATE, e não FOR NO KEY UPDATE: a gravação do sondador
@@ -34,7 +35,7 @@ SELECT id, user_id, name, url, method, interval_sec, timeout_ms,
 SELECT id, user_id, name, url, method, interval_sec, timeout_ms,
        expected_status, headers_enc, degraded_threshold_ms, enabled, next_run_at,
        created_at, tls_warn, content_mode, content_value, content_json_pointer,
-       project_id, tls_warn_days
+       project_id, tls_warn_days, kind, dns_record_type, dns_expected
   FROM targets WHERE project_id = sqlc.arg(project_id)::uuid AND id = sqlc.arg(id) FOR UPDATE;
 
 -- Paginação por cursor (spec §9.1): o id é UUIDv7, ordenável por tempo, e o
@@ -43,7 +44,7 @@ SELECT id, user_id, name, url, method, interval_sec, timeout_ms,
 SELECT id, user_id, name, url, method, interval_sec, timeout_ms,
        expected_status, headers_enc, degraded_threshold_ms, enabled, next_run_at,
        created_at, tls_warn, content_mode, content_value, content_json_pointer,
-       project_id, tls_warn_days
+       project_id, tls_warn_days, kind, dns_record_type, dns_expected
   FROM targets
  WHERE project_id = sqlc.arg(project_id)::uuid
    AND (sqlc.narg(before)::uuid IS NULL OR id < sqlc.narg(before)::uuid)
@@ -59,7 +60,10 @@ UPDATE targets
        next_run_at = sqlc.arg(next_run_at), tls_warn = sqlc.arg(tls_warn),
        tls_warn_days = COALESCE(NULLIF(sqlc.arg(tls_warn_days)::smallint, 0), tls_warn_days),
        content_mode = sqlc.arg(content_mode), content_value = sqlc.arg(content_value),
-       content_json_pointer = sqlc.arg(content_json_pointer)
+       content_json_pointer = sqlc.arg(content_json_pointer),
+       kind = COALESCE(NULLIF(sqlc.arg(kind)::text, ''), kind),
+       dns_record_type = sqlc.arg(dns_record_type),
+       dns_expected = sqlc.arg(dns_expected)
  WHERE project_id = sqlc.arg(project_id)::uuid AND id = sqlc.arg(id);
 
 -- Trocar a URL, o método ou a regra de conteúdo zera a
@@ -102,7 +106,8 @@ DELETE FROM target_tls tt
 DELETE FROM targets WHERE project_id = sqlc.arg(project_id)::uuid AND id = sqlc.arg(id);
 
 -- name: ListChecks :many
-SELECT c.checked_at, c.status, c.latency_ms, c.status_code, c.error_kind
+SELECT c.checked_at, c.status, c.latency_ms, c.status_code, c.error_kind,
+       c.dns_ms, c.tcp_ms, c.tls_ms, c.ttfb_ms
   FROM checks c
   JOIN targets t ON t.id = c.target_id
  WHERE t.project_id = sqlc.arg(project_id)::uuid
@@ -119,7 +124,7 @@ SELECT c.checked_at, c.status, c.latency_ms, c.status_code, c.error_kind
 -- com last_status '' e last_checked_at na época Unix, como ListPublicItems: o
 -- sqlc não enxerga a nulidade de um LEFT JOIN LATERAL.
 -- name: ListTargetSummaries :many
-SELECT t.id, t.name, t.enabled, t.interval_sec,
+SELECT t.id, t.name, t.enabled, t.interval_sec, t.kind,
        coalesce(lc.status, '')::text AS last_status,
        coalesce(lc.checked_at, 'epoch'::timestamptz)::timestamptz AS last_checked_at,
        coalesce(lc.latency_ms, 0)::int AS last_latency_ms,

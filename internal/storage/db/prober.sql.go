@@ -35,7 +35,8 @@ UPDATE targets t
 RETURNING t.id, t.project_id, t.url, t.method, t.timeout_ms, t.expected_status,
           t.headers_enc, t.degraded_threshold_ms, t.interval_sec,
           t.tls_warn, t.tls_warn_days,
-          t.content_mode, t.content_value, t.content_json_pointer
+          t.content_mode, t.content_value, t.content_json_pointer,
+          t.kind, t.dns_record_type, t.dns_expected
 `
 
 type ClaimDueTargetsParams struct {
@@ -58,6 +59,9 @@ type ClaimDueTargetsRow struct {
 	ContentMode         *string
 	ContentValue        *string
 	ContentJsonPointer  *string
+	Kind                string
+	DnsRecordType       *string
+	DnsExpected         *string
 }
 
 // Estas queries rodam só sob InProberTx (app.scope = 'prober').
@@ -117,6 +121,9 @@ func (q *Queries) ClaimDueTargets(ctx context.Context, arg ClaimDueTargetsParams
 			&i.ContentMode,
 			&i.ContentValue,
 			&i.ContentJsonPointer,
+			&i.Kind,
+			&i.DnsRecordType,
+			&i.DnsExpected,
 		); err != nil {
 			return nil, err
 		}
@@ -171,8 +178,8 @@ func (q *Queries) GetTargetTLS(ctx context.Context, targetID uuid.UUID) (GetTarg
 }
 
 const insertCheck = `-- name: InsertCheck :exec
-INSERT INTO checks (id, target_id, checked_at, status, latency_ms, status_code, error_kind)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO checks (id, target_id, checked_at, status, latency_ms, status_code, error_kind, dns_ms, tcp_ms, tls_ms, ttfb_ms)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 `
 
 type InsertCheckParams struct {
@@ -183,6 +190,10 @@ type InsertCheckParams struct {
 	LatencyMS  int32
 	StatusCode *int32
 	ErrorKind  *string
+	DnsMS      *int32
+	TcpMS      *int32
+	TlsMS      *int32
+	TtfbMS     *int32
 }
 
 func (q *Queries) InsertCheck(ctx context.Context, arg InsertCheckParams) error {
@@ -194,12 +205,17 @@ func (q *Queries) InsertCheck(ctx context.Context, arg InsertCheckParams) error 
 		arg.LatencyMS,
 		arg.StatusCode,
 		arg.ErrorKind,
+		arg.DnsMS,
+		arg.TcpMS,
+		arg.TlsMS,
+		arg.TtfbMS,
 	)
 	return err
 }
 
 const lockTargetProbeSpec = `-- name: LockTargetProbeSpec :one
-SELECT url, method, enabled, content_mode, content_value, content_json_pointer
+SELECT url, method, enabled, content_mode, content_value, content_json_pointer,
+       kind, dns_record_type, dns_expected
   FROM targets WHERE id = $1 FOR KEY SHARE
 `
 
@@ -210,6 +226,9 @@ type LockTargetProbeSpecRow struct {
 	ContentMode        *string
 	ContentValue       *string
 	ContentJsonPointer *string
+	Kind               string
+	DnsRecordType      *string
+	DnsExpected        *string
 }
 
 // Fencing da gravação. A sonda leva a URL, o
@@ -233,6 +252,9 @@ func (q *Queries) LockTargetProbeSpec(ctx context.Context, id uuid.UUID) (LockTa
 		&i.ContentMode,
 		&i.ContentValue,
 		&i.ContentJsonPointer,
+		&i.Kind,
+		&i.DnsRecordType,
+		&i.DnsExpected,
 	)
 	return i, err
 }

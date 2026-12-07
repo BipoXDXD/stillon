@@ -1,6 +1,7 @@
 package safedial
 
 import (
+	"net/netip"
 	"net/url"
 	"strings"
 	"unicode/utf8"
@@ -48,4 +49,41 @@ func HostInstavelNoIDNA(raw string) bool {
 // com o chamador.
 func IsSingleLabel(host string) bool {
 	return !strings.Contains(strings.TrimRight(host, "."), ".")
+}
+
+// TerminaEmNumero é a regra "ends in a number" do WHATWG URL: o último rótulo
+// só com dígitos, ou 0x seguido de hexadecimal, faz do host um IPv4.
+func TerminaEmNumero(host string) bool {
+	rotulo := host[strings.LastIndexByte(host, '.')+1:]
+	if hexa, ok := strings.CutPrefix(rotulo, "0x"); ok {
+		return strings.Trim(hexa, "0123456789abcdef") == ""
+	}
+	return rotulo != "" && strings.Trim(rotulo, "0123456789") == ""
+}
+
+// IsBlockedDNSHost diz se o host de uma sonda DNS deve ser recusado tanto no
+// cadastro quanto no sondador: nome vazio, IP literal (ou forma numérica),
+// rótulo único, .localhost, .local, .internal ou .home.arpa.
+func IsBlockedDNSHost(host string) bool {
+	h := strings.TrimRight(strings.TrimSpace(host), ".")
+	if h == "" {
+		return true
+	}
+	if _, err := netip.ParseAddr(h); err == nil {
+		return true
+	}
+	canon, ok := DialedHost(h)
+	if !ok {
+		return true
+	}
+	canon = strings.TrimRight(canon, ".")
+	if canon == "" || IsSingleLabel(canon) || TerminaEmNumero(canon) {
+		return true
+	}
+	for _, suf := range []string{"localhost", "local", "internal", "home.arpa"} {
+		if canon == suf || strings.HasSuffix(canon, "."+suf) {
+			return true
+		}
+	}
+	return false
 }

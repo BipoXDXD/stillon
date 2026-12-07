@@ -382,11 +382,21 @@ func gravarCheckDown(ctx context.Context, pool *pgxpool.Pool, alvo uuid.UUID, mo
 }
 
 func gravarCheckDownComID(ctx context.Context, pool *pgxpool.Pool, id, alvo uuid.UUID, motivo string) error {
-	return storage.InProberTx(ctx, pool, func(q *db.Queries) error {
-		return q.InsertCheck(ctx, db.InsertCheckParams{
-			ID: id, TargetID: alvo, CheckedAt: agora, Status: "down", LatencyMS: 1, ErrorKind: &motivo,
-		})
-	})
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.scope', 'prober', true)`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO checks (id, target_id, checked_at, status, latency_ms, error_kind)
+		VALUES ($1, $2, $3, 'down', 1, $4)`,
+		id, alvo, agora, motivo); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func abrirIncidenteCom(ctx context.Context, pool *pgxpool.Pool, alvo uuid.UUID, causa string) (uuid.UUID, error) {

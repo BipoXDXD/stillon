@@ -33,7 +33,7 @@ var (
 		corpo: func(*testing.T, *api, string) map[string]any {
 			return map[string]any{"name": "antes", "url": "https://exemplo.com"}
 		},
-		obrigatorios: []string{"name", "url", "method", "interval_sec", "timeout_ms", "expected_status", "enabled"},
+		obrigatorios: []string{"kind", "name", "url", "method", "interval_sec", "timeout_ms", "expected_status", "enabled"},
 		mudancaJunto: mudarTags,
 	}
 	heartbeatDePatch = recursoDePatch{

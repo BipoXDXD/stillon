@@ -19,11 +19,12 @@ import {
 // exercitados separadamente, mantendo o produto intacto na entrega.
 function entrada(p: Partial<ValoresDoAlvo> = {}): ValoresDoAlvo {
   return {
-    name: 'API', url: 'https://api.exemplo.com/health', method: 'GET',
+    kind: 'http', name: 'API', url: 'https://api.exemplo.com/health', method: 'GET',
     intervaloEscolhido: '60', interval_sec: 60, timeout_ms: 10000,
     expected_status: 200, lentidao: 'padrao', degraded_threshold_ms: 2000,
     tls_warn_days: 14, enabled: true, modoHeaders: 'substituir', headers: [], tagsTexto: '',
-    modoDaRegra: 'desligada', valorDaRegra: '', ponteiroDaRegra: '', ...p,
+    modoDaRegra: 'desligada', valorDaRegra: '', ponteiroDaRegra: '',
+    dns_record_type: 'A', dns_expected: '', ...p,
   }
 }
 
@@ -208,17 +209,18 @@ describe('corpos e valores públicos do formulário', () => {
 
   it.each([[null, 'desativado', 2000], [2000, 'padrao', 2000], [800, 'personalizado', 800]] as const)('alvo com limiar %s prepara modo %s e valor %s sem expor headers', (limiar, modo, valor) => {
     const a: Alvo = {
-      id: 'alvo-1', name: 'Site', url: 'https://site.exemplo.com/', method: 'HEAD',
+      id: 'alvo-1', kind: 'http', name: 'Site', url: 'https://site.exemplo.com/', method: 'HEAD',
       interval_sec: 42, timeout_ms: 2000, expected_status: 204, degraded_threshold_ms: limiar,
       enabled: false, header_names: ['Authorization'], tags: ['b', 'a'], tls_warn: true, tls_warn_days: 14, tls: null,
-      content_rule: null,
+      content_rule: null, dns_record_type: null, dns_expected: null,
       created_at: '2026-10-05T00:00:00Z',
     }
     expect(valoresDe(a)).toEqual({
-      name: 'Site', url: 'https://site.exemplo.com/', method: 'HEAD', intervaloEscolhido: 'outro',
+      kind: 'http', name: 'Site', url: 'https://site.exemplo.com/', method: 'HEAD', intervaloEscolhido: 'outro',
       interval_sec: 42, timeout_ms: 2000, expected_status: 204, lentidao: modo,
       degraded_threshold_ms: valor, tls_warn_days: 14, enabled: false, modoHeaders: 'manter', headers: [], tagsTexto: 'b, a',
       modoDaRegra: 'desligada', valorDaRegra: '', ponteiroDaRegra: '',
+      dns_record_type: 'A', dns_expected: '',
     })
   })
 
@@ -442,11 +444,12 @@ describe('regra de conteúdo', () => {
 
   it('valoresDe lê a regra do alvo', () => {
     const a: Alvo = {
-      id: 'alvo-1', name: 'Site', url: 'https://site.exemplo.com/', method: 'GET',
+      id: 'alvo-1', kind: 'http', name: 'Site', url: 'https://site.exemplo.com/', method: 'GET',
       interval_sec: 60, timeout_ms: 2000, expected_status: 200, degraded_threshold_ms: 2000,
       enabled: true, header_names: [], tags: [], created_at: '2026-10-05T00:00:00Z',
       tls_warn: true, tls_warn_days: 14, tls: null,
       content_rule: { mode: 'json_equals', value: 'up', json_pointer: '/status' },
+      dns_record_type: null, dns_expected: null,
     }
     expect(valoresDe(a)).toMatchObject({ modoDaRegra: 'json_equals', valorDaRegra: 'up', ponteiroDaRegra: '/status' })
     expect(valoresDe({ ...a, content_rule: { mode: 'contains', value: 'ok', json_pointer: null } })).toMatchObject({
@@ -531,5 +534,59 @@ describe('intervalo mínimo do plano', () => {
     const limites = { projects: 3, members_per_project: 3, targets: 20, heartbeats: 20, channels_per_project: 5 }
     expect(intervaloMinimoDo({ ...base, limits: { ...limites, min_interval_sec: 300 } })).toBe(300)
     expect(intervaloMinimoDo(base)).toBe(30)
+  })
+})
+
+describe('sondas TCP e DNS no esquema', () => {
+  it.each([
+    ['tcp://db.exemplo.com:5432', true],
+    ['tcp://[2606:4700:4700::1111]:443', true],
+    ['tcp://db.exemplo.com', false],
+    ['tcp://db.exemplo.com:0', false],
+    ['tcp://db.exemplo.com:65536', false],
+    ['tcp://db.exemplo.com:5432/path', false],
+    ['tcp://127.0.0.1:5432', false],
+    ['tcp://localhost:5432', false],
+    ['tcp://db:5432', false],
+  ])('TCP %s: aceito = %s', (url, aceito) => {
+    expect(esquemaAlvo.safeParse(entrada({ kind: 'tcp', url })).success).toBe(aceito)
+  })
+
+  it.each([
+    ['dns://exemplo.com', true],
+    ['dns://sub.exemplo.com.', true],
+    ['dns://exemplo.com:53', false],
+    ['dns://exemplo.com/a', false],
+    ['dns://db.local', false],
+    ['dns://metadata.google.internal', false],
+    ['dns://api.localhost', false],
+    ['dns://nas.home.arpa', false],
+    ['dns://intranet', false],
+    ['dns://8.8.8.8', false],
+    ['dns://[2001:4860:4860::8888]', false],
+    ['dns://127.1', false],
+  ])('DNS %s: aceito = %s', (url, aceito) => {
+    expect(esquemaAlvo.safeParse(entrada({ kind: 'dns', url, dns_record_type: 'A' })).success).toBe(aceito)
+  })
+
+  it('paraCriacao envia somente campos do protocolo selecionado', () => {
+    expect(paraCriacao(entrada({ kind: 'tcp', url: 'tcp://db.exemplo.com:5432' }))).toEqual({
+      kind: 'tcp',
+      name: 'API',
+      url: 'tcp://db.exemplo.com:5432',
+      interval_sec: 60,
+      timeout_ms: 10000,
+      enabled: true,
+    })
+    expect(paraCriacao(entrada({ kind: 'dns', url: 'dns://exemplo.com', dns_record_type: 'TXT', dns_expected: ' v=spf1 -all ' }))).toEqual({
+      kind: 'dns',
+      name: 'API',
+      url: 'dns://exemplo.com',
+      interval_sec: 60,
+      timeout_ms: 10000,
+      enabled: true,
+      dns_record_type: 'TXT',
+      dns_expected: 'v=spf1 -all',
+    })
   })
 })

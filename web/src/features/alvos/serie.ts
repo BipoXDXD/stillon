@@ -101,6 +101,19 @@ function percentil(ordenados: number[], p: number): number | null {
   return ordenados[i] ?? null
 }
 
+export type FaseDeLatencia = { rotulo: 'DNS' | 'TCP' | 'TLS' | 'TTFB'; ms: number }
+
+// Extrai as fases medidas do check em ordem de execução, omitindo fases ausentes (null).
+export function fasesDeLatencia(c: Check | undefined): FaseDeLatencia[] {
+  if (!c) return []
+  const fases: FaseDeLatencia[] = []
+  if (c.dns_ms != null) fases.push({ rotulo: 'DNS', ms: c.dns_ms })
+  if (c.tcp_ms != null) fases.push({ rotulo: 'TCP', ms: c.tcp_ms })
+  if (c.tls_ms != null) fases.push({ rotulo: 'TLS', ms: c.tls_ms })
+  if (c.ttfb_ms != null) fases.push({ rotulo: 'TTFB', ms: c.ttfb_ms })
+  return fases
+}
+
 export type ResumoDaSerie = { mediana: number | null; p95: number | null; uptime: number | null; amostras: number }
 
 export function resumir(s: Serie): ResumoDaSerie {

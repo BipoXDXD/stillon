@@ -29,6 +29,7 @@ import type {
 export function alvo(p: Partial<z.input<typeof Alvo>> = {}): z.input<typeof Alvo> {
   return {
     id: 'alvo-1',
+    kind: 'http',
     name: 'API',
     url: 'https://api.exemplo.com/health',
     method: 'GET',
@@ -43,6 +44,8 @@ export function alvo(p: Partial<z.input<typeof Alvo>> = {}): z.input<typeof Alvo
     tls_warn_days: 14,
     tls: null,
     content_rule: null,
+    dns_record_type: null,
+    dns_expected: null,
     created_at: '2026-09-20T10:00:00Z',
     ...p,
   }
@@ -51,6 +54,7 @@ export function alvo(p: Partial<z.input<typeof Alvo>> = {}): z.input<typeof Alvo
 export function itemDoResumo(p: Partial<z.input<typeof ItemDoResumo>> = {}): z.input<typeof ItemDoResumo> {
   return {
     id: 'alvo-1',
+    kind: 'http',
     name: 'API',
     enabled: true,
     state: 'up',

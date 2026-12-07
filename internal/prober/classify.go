@@ -34,6 +34,8 @@ const (
 	// codificação que a sonda não lê (tudo que não for um único gzip válido:
 	// br, zstd, deflate, "gzip, gzip"), e a regra não tem o que julgar.
 	KindContentEncoding ErrorKind = "content_encoding"
+	// KindDNSMismatch é o registro DNS retornado diferente do esperado (dns_expected).
+	KindDNSMismatch ErrorKind = "dns_mismatch"
 	// KindUnknown é o residual: reset, EOF no meio da resposta, erro de
 	// protocolo. Sem ele, cada um teria de fingir ser outra coisa.
 	KindUnknown ErrorKind = "unknown"

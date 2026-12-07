@@ -292,7 +292,7 @@ func TestResumoComIncidenteAbertoESpark(t *testing.T) {
 		t.Fatalf("resumo deu %d com %d itens: %s", resp.StatusCode, len(corpo.Items), cru)
 	}
 	item := corpo.Items[0]
-	chaves := []string{"enabled", "id", "last_checked_at", "last_latency_ms", "name", "open_incident_id",
+	chaves := []string{"enabled", "id", "kind", "last_checked_at", "last_latency_ms", "name", "open_incident_id",
 		"spark", "state", "tags", "uptime_24h"}
 	if got := slices.Sorted(func(yield func(string) bool) {
 		for k := range item {

@@ -3,13 +3,16 @@ package prober
 
 import (
 	"context"
+	"crypto/tls"
 	"log/slog"
 	"net/http"
 	"net/http/httptrace"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/BipoXDXD/stillon/internal/prober/safedial"
+	"github.com/BipoXDXD/stillon/internal/targets"
 )
 
 type Status string
@@ -24,6 +27,7 @@ const userAgent = safedial.UserAgent
 
 // Spec é o que uma sonda precisa saber sobre o alvo, já decifrado.
 type Spec struct {
+	Kind              targets.TargetKind // "" equivale a targets.KindHTTP
 	URL               string
 	Method            string
 	Timeout           time.Duration
@@ -31,6 +35,8 @@ type Spec struct {
 	DegradedThreshold time.Duration // 0: sem classificação degraded
 	Headers           map[string]string
 	Content           *RegraDaSonda // nil: sem regra de conteúdo
+	DNSRecordType     string
+	DNSExpected       string
 }
 
 // LogValue mostra os NOMES dos headers e nunca os valores. Os
@@ -54,6 +60,12 @@ func (s Spec) LogValue() slog.Value {
 		slog.Duration("degraded_threshold", s.DegradedThreshold),
 		slog.Any("headers", nomes),
 	}
+	if s.Kind != "" {
+		attrs = append(attrs, slog.String("kind", string(s.Kind)))
+	}
+	if s.DNSRecordType != "" {
+		attrs = append(attrs, slog.String("dns_record_type", s.DNSRecordType))
+	}
 	if s.Content != nil {
 		attrs = append(attrs, slog.String("content_mode", string(s.Content.Mode)))
 	}
@@ -71,6 +83,11 @@ type Result struct {
 	// lida dos handshakes verificados desta sonda. Zero: sem leitura (http,
 	// IP literal, TLS não verificado ou só handshakes de outro host).
 	CertNotAfter time.Time
+	// Breakdown por fase (nil quando a fase não ocorreu na sonda).
+	DNSMS  *int32
+	TCPMS  *int32
+	TLSMS  *int32
+	TTFBMS *int32
 }
 
 // Probe faz uma requisição e a classifica. Nunca devolve erro: toda falha é
@@ -88,10 +105,112 @@ type Result struct {
 // outro host leria o certificado alheio. A validade vale também quando a
 // sonda sai down, se antes houve um handshake verificado do host cadastrado.
 func Probe(ctx context.Context, client *http.Client, s Spec) Result {
-	trace, coletados := coletorDeHandshakes()
+	handshakes, coletados := coletorDeHandshakes()
+	trace, fases := coletorDeTiming(handshakes)
 	res := sondar(httptrace.WithClientTrace(ctx, trace), client, s)
 	res.CertNotAfter = validadeLida(s.URL, coletados())
+	res.DNSMS, res.TCPMS, res.TLSMS, res.TTFBMS = fases()
 	return res
+}
+
+// coletorDeTiming compõe os hooks de httptrace preservando base (como
+// coletorDeHandshakes) e mede DNS, TCP, TLS e TTFB sem alterar o
+// comportamento das sondas que usam Transport mockado em testes.
+func coletorDeTiming(base *httptrace.ClientTrace) (*httptrace.ClientTrace, func() (dns, tcp, tlsD, ttfb *int32)) {
+	var (
+		mu                               sync.Mutex
+		dnsStart, tlsStart, reqStart     time.Time
+		dnsTotal, tcpTotal, tlsTotal     time.Duration
+		ttfbTotal                        time.Duration
+		hasDNS, hasTCP, hasTLS, hasTTFB  bool
+		ttfbDone                         bool
+		connectStarts                    = map[string]time.Time{}
+	)
+	trace := &httptrace.ClientTrace{
+		DNSStart: func(_ httptrace.DNSStartInfo) {
+			mu.Lock()
+			dnsStart = time.Now()
+			mu.Unlock()
+		},
+		DNSDone: func(info httptrace.DNSDoneInfo) {
+			mu.Lock()
+			if info.Err == nil && !dnsStart.IsZero() {
+				dnsTotal += time.Since(dnsStart)
+				hasDNS = true
+			}
+			dnsStart = time.Time{}
+			mu.Unlock()
+		},
+		ConnectStart: func(network, addr string) {
+			mu.Lock()
+			connectStarts[network+"|"+addr] = time.Now()
+			mu.Unlock()
+		},
+		ConnectDone: func(network, addr string, err error) {
+			key := network + "|" + addr
+			mu.Lock()
+			start, ok := connectStarts[key]
+			delete(connectStarts, key)
+			if ok && err == nil {
+				tcpTotal += time.Since(start)
+				hasTCP = true
+			}
+			mu.Unlock()
+		},
+		TLSHandshakeStart: func() {
+			mu.Lock()
+			tlsStart = time.Now()
+			mu.Unlock()
+		},
+		TLSHandshakeDone: func(estado tls.ConnectionState, err error) {
+			if base != nil && base.TLSHandshakeDone != nil {
+				base.TLSHandshakeDone(estado, err)
+			}
+			mu.Lock()
+			if err == nil && !tlsStart.IsZero() {
+				tlsTotal += time.Since(tlsStart)
+				hasTLS = true
+			}
+			tlsStart = time.Time{}
+			mu.Unlock()
+		},
+		GotConn: func(_ httptrace.GotConnInfo) {
+			mu.Lock()
+			reqStart = time.Now()
+			ttfbDone = false
+			mu.Unlock()
+		},
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			mu.Lock()
+			if info.Err == nil && !ttfbDone {
+				reqStart = time.Now()
+			}
+			mu.Unlock()
+		},
+		GotFirstResponseByte: func() {
+			mu.Lock()
+			if !reqStart.IsZero() && !ttfbDone {
+				ttfbTotal += time.Since(reqStart)
+				hasTTFB = true
+				ttfbDone = true
+			}
+			mu.Unlock()
+		},
+	}
+	fases := func() (dns, tcp, tlsD, ttfb *int32) {
+		mu.Lock()
+		defer mu.Unlock()
+		return msPtr(dnsTotal, hasDNS), msPtr(tcpTotal, hasTCP), msPtr(tlsTotal, hasTLS), msPtr(ttfbTotal, hasTTFB)
+	}
+	return trace, fases
+}
+
+func msPtr(d time.Duration, ok bool) *int32 {
+	if !ok {
+		return nil
+	}
+	v := int32Limitado(d.Milliseconds())
+	return &v
 }
 
 func sondar(ctx context.Context, client *http.Client, s Spec) Result {

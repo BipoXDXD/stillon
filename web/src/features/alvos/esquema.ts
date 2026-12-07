@@ -29,24 +29,13 @@ const NOME_DE_HEADER = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 const bytes = (s: string) => new TextEncoder().encode(s).length
 
 const INTERNO = 'Endereços internos (localhost, redes privadas) não podem ser monitorados.'
+const INTERNO_DNS =
+  'Domínios internos (.local, .internal, .localhost, .home.arpa), rótulo único e IPs literais não podem ser monitorados em DNS.'
 
-// Um SUBCONJUNTO da lista do safedial, só para responder cedo aos casos
-// óbvios. Nunca pode ser mais restritivo que o servidor: recusar aqui o que o
-// servidor aceita seria um bug sem saída para o usuário.
-function urlPermitida(raw: string): string | null {
-  let u: URL
-  try {
-    u = new URL(raw)
-  } catch {
-    return 'Use uma URL http:// ou https:// completa.'
-  }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') return 'Só http:// e https://.'
-  const host = u.hostname.replace(/\.$/, '').toLowerCase()
-  if (host === '') return 'Use uma URL http:// ou https:// completa.'
+function erroDeIPOuHostInterno(host: string): string | null {
   if (host === 'localhost' || host.endsWith('.localhost')) return INTERNO
   // Nome sem ponto (db, intranet) é da rede interna; o servidor também o
-  // recusa (safedial.IsSingleLabel). O new URL já converteu IP decimal em
-  // a.b.c.d, e IPv6 vem entre colchetes.
+  // recusa (safedial.IsSingleLabel).
   if (!host.startsWith('[') && !host.replace(/\.+$/, '').includes('.')) return INTERNO
   const v4 = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/)
   if (v4) {
@@ -69,6 +58,84 @@ function urlPermitida(raw: string): string | null {
     if (h === '::1' || h === '::' || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe[89ab][0-9a-f]:/.test(h)) {
       return INTERNO
     }
+  }
+  return null
+}
+
+// Um SUBCONJUNTO da lista do safedial, só para responder cedo aos casos
+// óbvios. Nunca pode ser mais restritivo que o servidor: recusar aqui o que o
+// servidor aceita seria um bug sem saída para o usuário.
+function urlPermitida(raw: string): string | null {
+  let u: URL
+  try {
+    u = new URL(raw)
+  } catch {
+    return 'Use uma URL http:// ou https:// completa.'
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return 'Só http:// e https://.'
+  const host = u.hostname.replace(/\.$/, '').toLowerCase()
+  if (host === '') return 'Use uma URL http:// ou https:// completa.'
+  return erroDeIPOuHostInterno(host)
+}
+
+function tcpUrlPermitida(raw: string): string | null {
+  let u: URL
+  try {
+    u = new URL(raw)
+  } catch {
+    return 'Use o formato tcp://host:porta (ex.: tcp://db.exemplo.com:5432).'
+  }
+  if (
+    u.protocol !== 'tcp:' ||
+    u.username !== '' ||
+    u.password !== '' ||
+    (u.pathname !== '' && u.pathname !== '/') ||
+    u.search !== '' ||
+    u.hash !== ''
+  ) {
+    return 'Use o formato tcp://host:porta (ex.: tcp://db.exemplo.com:5432).'
+  }
+  if (!/^\d+$/.test(u.port)) return 'Informe uma porta TCP entre 1 e 65535.'
+  const porta = Number(u.port)
+  if (porta < 1 || porta > 65535) return 'Informe uma porta TCP entre 1 e 65535.'
+  const host = u.hostname.replace(/\.$/, '').toLowerCase()
+  if (host === '') return 'Use o formato tcp://host:porta (ex.: tcp://db.exemplo.com:5432).'
+  return erroDeIPOuHostInterno(host)
+}
+
+function dnsUrlPermitida(raw: string): string | null {
+  let u: URL
+  try {
+    u = new URL(raw)
+  } catch {
+    return 'Use o formato dns://dominio (ex.: dns://exemplo.com).'
+  }
+  if (
+    u.protocol !== 'dns:' ||
+    u.username !== '' ||
+    u.password !== '' ||
+    u.port !== '' ||
+    (u.pathname !== '' && u.pathname !== '/') ||
+    u.search !== '' ||
+    u.hash !== ''
+  ) {
+    return 'Use o formato dns://dominio (ex.: dns://exemplo.com).'
+  }
+  const host = u.hostname.replace(/\.+$/, '').toLowerCase()
+  if (host === '') return 'Use o formato dns://dominio (ex.: dns://exemplo.com).'
+  if (host.startsWith('[') || /^\d+(?:\.\d+){3}$/.test(host)) return INTERNO_DNS
+  const ultimoRotulo = host.slice(host.lastIndexOf('.') + 1)
+  if (/^(?:\d+|0x[0-9a-f]+)$/i.test(ultimoRotulo)) return INTERNO_DNS
+  if (!host.includes('.')) return INTERNO_DNS
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host === 'home.arpa' ||
+    host.endsWith('.home.arpa')
+  ) {
+    return INTERNO_DNS
   }
   return null
 }
@@ -123,10 +190,11 @@ function erroDoPonteiro(p: string): string | null {
 // projeto grátis continua editável sem mexer no intervalo).
 export function esquemaDoAlvo(
   minIntervalo: number,
-  base?: { url: string; nomesDeHeaders?: readonly string[]; intervalSec?: number },
+  base?: { kind?: Alvo['kind']; url: string; nomesDeHeaders?: readonly string[]; intervalSec?: number },
 ) {
   return z
     .object({
+      kind: z.enum(['http', 'tcp', 'dns']),
       name: z
         .string()
         .trim()
@@ -137,12 +205,7 @@ export function esquemaDoAlvo(
         .string()
         .trim()
         .min(1, 'Obrigatório.')
-        .refine((s) => bytes(s) <= 2048, 'Até 2048 caracteres.')
-        .superRefine((s, ctx) => {
-          if (base && s === base.url.trim()) return
-          const m = urlPermitida(s)
-          if (m) ctx.addIssue({ code: 'custom', message: m })
-        }),
+        .refine((s) => bytes(s) <= 2048, 'Até 2048 caracteres.'),
       method: z.enum(['GET', 'HEAD', 'POST']),
       // Um dos intervalos da lista ou "outro" (spec §4.3): com "outro", o
       // número vem do campo em segundos; a regra é a mesma, do mínimo do
@@ -158,11 +221,7 @@ export function esquemaDoAlvo(
         .int()
         .min(1000, 'Mínimo de 1000 ms.')
         .max(30000, 'Máximo de 30000 ms.'),
-      expected_status: z
-        .number({ error: 'Informe um número.' })
-        .int()
-        .min(100, 'Entre 100 e 599.')
-        .max(599, 'Entre 100 e 599.'),
+      expected_status: z.number().or(z.nan()),
       lentidao: z.enum(['padrao', 'personalizado', 'desativado']),
       // Só vale com o limiar personalizado (conferido abaixo): escondido, um
       // valor inválido (ou o campo vazio, NaN) não pode travar o envio.
@@ -178,14 +237,41 @@ export function esquemaDoAlvo(
       modoDaRegra,
       valorDaRegra: z.string(),
       ponteiroDaRegra: z.string(),
+      dns_record_type: z.enum(['A', 'AAAA', 'CNAME', 'TXT', 'MX']),
+      dns_expected: z.string(),
     })
     .superRefine((v, ctx) => {
-      validarRegra(v, base?.nomesDeHeaders ?? [], ctx)
+      const mesmaBase = base && v.url === base.url.trim() && v.kind === (base.kind ?? 'http')
+      if (!mesmaBase) {
+        const msg =
+          v.kind === 'tcp'
+            ? tcpUrlPermitida(v.url)
+            : v.kind === 'dns'
+              ? dnsUrlPermitida(v.url)
+              : urlPermitida(v.url)
+        if (msg) ctx.addIssue({ code: 'custom', path: ['url'], message: msg })
+      }
+      if (v.kind === 'http') {
+        if (Number.isNaN(v.expected_status)) {
+          ctx.addIssue({ code: 'custom', path: ['expected_status'], message: 'Informe um número.' })
+        } else if (!Number.isInteger(v.expected_status) || v.expected_status < 100 || v.expected_status > 599) {
+          ctx.addIssue({ code: 'custom', path: ['expected_status'], message: 'Entre 100 e 599.' })
+        }
+        validarRegra(v, base?.nomesDeHeaders ?? [], ctx)
+        if (v.modoHeaders === 'substituir') validarHeadersSubstituidos(v.headers, base !== undefined, ctx)
+      }
+      if (v.kind === 'dns') {
+        const exp = v.dns_expected.trim()
+        if ([...exp].length > 255) {
+          ctx.addIssue({ code: 'custom', path: ['dns_expected'], message: 'Até 255 caracteres.' })
+        } else if (CONTROLE.test(exp)) {
+          ctx.addIssue({ code: 'custom', path: ['dns_expected'], message: 'Sem caracteres de controle.' })
+        }
+      }
       const erroDasTags = erroNasTags(v.tagsTexto)
       if (erroDasTags) ctx.addIssue({ code: 'custom', path: ['tagsTexto'], message: erroDasTags })
       validarTimeoutNoIntervalo(v, ctx)
       validarLimiarDaLentidao(v, ctx)
-      if (v.modoHeaders === 'substituir') validarHeadersSubstituidos(v.headers, base !== undefined, ctx)
     })
 }
 
@@ -333,6 +419,7 @@ export function valoresPadraoPara(minIntervalo: number): ValoresDoAlvo {
 }
 
 export const valoresPadrao: ValoresDoAlvo = {
+  kind: 'http',
   name: '',
   url: '',
   method: 'GET',
@@ -350,10 +437,13 @@ export const valoresPadrao: ValoresDoAlvo = {
   modoDaRegra: 'desligada',
   valorDaRegra: '',
   ponteiroDaRegra: '',
+  dns_record_type: 'A',
+  dns_expected: '',
 }
 
 export function valoresDe(a: Alvo): ValoresDoAlvo {
   return {
+    kind: a.kind,
     name: a.name,
     url: a.url,
     method: a.method,
@@ -372,12 +462,17 @@ export function valoresDe(a: Alvo): ValoresDoAlvo {
     modoDaRegra: a.content_rule?.mode ?? 'desligada',
     valorDaRegra: a.content_rule?.value ?? '',
     ponteiroDaRegra: a.content_rule?.json_pointer ?? '',
+    dns_record_type: a.dns_record_type ?? 'A',
+    dns_expected: a.dns_expected ?? '',
   }
 }
 
 // Na edição, um "Avançado" fora do padrão (ou com headers guardados) começa
 // aberto: recolhido, o valor raro do alvo passaria despercebido.
 export function avancadoPersonalizado(v: ValoresDoAlvo, nomesDeHeaders: readonly string[]): boolean {
+  if (v.kind !== 'http') {
+    return v.timeout_ms !== valoresPadrao.timeout_ms || v.lentidao !== valoresPadrao.lentidao
+  }
   return (
     v.method !== valoresPadrao.method ||
     v.timeout_ms !== valoresPadrao.timeout_ms ||
@@ -422,6 +517,36 @@ function mapaDeHeaders(v: ValoresDoAlvo): Record<string, string> {
 // em POST e 400 em PATCH"); o limiar padrão vai
 // ausente, que é o que o servidor lê como "use 2000 ms".
 export function paraCriacao(v: ValoresDoAlvo): EntradaAlvo {
+  const tags = separarTags(v.tagsTexto)
+  if (v.kind === 'tcp') {
+    const e: EntradaAlvo = {
+      kind: 'tcp',
+      name: v.name,
+      url: v.url,
+      interval_sec: v.interval_sec,
+      timeout_ms: v.timeout_ms,
+      enabled: v.enabled,
+    }
+    if (v.lentidao !== 'padrao') e.degraded_threshold_ms = limiar(v)
+    if (tags.length) e.tags = tags
+    return e
+  }
+  if (v.kind === 'dns') {
+    const e: EntradaAlvo = {
+      kind: 'dns',
+      name: v.name,
+      url: v.url,
+      interval_sec: v.interval_sec,
+      timeout_ms: v.timeout_ms,
+      enabled: v.enabled,
+      dns_record_type: v.dns_record_type,
+    }
+    const exp = v.dns_expected.trim()
+    if (exp) e.dns_expected = exp
+    if (v.lentidao !== 'padrao') e.degraded_threshold_ms = limiar(v)
+    if (tags.length) e.tags = tags
+    return e
+  }
   const e: EntradaAlvo = {
     name: v.name,
     url: v.url,
@@ -434,7 +559,6 @@ export function paraCriacao(v: ValoresDoAlvo): EntradaAlvo {
   }
   if (v.lentidao !== 'padrao') e.degraded_threshold_ms = limiar(v)
   if (v.headers.length) e.headers = mapaDeHeaders(v)
-  const tags = separarTags(v.tagsTexto)
   if (tags.length) e.tags = tags
   const regra = regraDe(v)
   if (regra) e.content_rule = regra
@@ -446,23 +570,35 @@ export function paraCriacao(v: ValoresDoAlvo): EntradaAlvo {
 // headers em silêncio.
 export function paraAlteracao(original: ValoresDoAlvo, v: ValoresDoAlvo): AlteracaoAlvo {
   const a: AlteracaoAlvo = {}
+  if (v.kind !== original.kind) a.kind = v.kind
   if (v.name !== original.name) a.name = v.name
   if (v.url !== original.url) a.url = v.url
-  if (v.method !== original.method) a.method = v.method
   if (v.interval_sec !== original.interval_sec) a.interval_sec = v.interval_sec
   if (v.timeout_ms !== original.timeout_ms) a.timeout_ms = v.timeout_ms
-  if (v.expected_status !== original.expected_status) a.expected_status = v.expected_status
   if (v.enabled !== original.enabled) a.enabled = v.enabled
-  if (v.tls_warn_days !== original.tls_warn_days) a.tls_warn_days = v.tls_warn_days
   if (limiar(v) !== limiar(original)) a.degraded_threshold_ms = limiar(v)
-  if (v.modoHeaders === 'substituir') a.headers = mapaDeHeaders(v)
-  if (v.modoHeaders === 'remover') a.headers = null
   const tags = separarTags(v.tagsTexto)
   if (tags.join() !== separarTags(original.tagsTexto).join()) a.tags = tags
-  // Desligar a regra (ou trocar para HEAD) é mandar null; ausente, o
-  // servidor a mantém.
-  const regra = regraDe(v)
-  if (!mesmaRegra(regra, regraDe(original))) a.content_rule = regra
+  if (v.kind === 'http') {
+    if (v.method !== original.method) a.method = v.method
+    if (v.expected_status !== original.expected_status) a.expected_status = v.expected_status
+    if (v.tls_warn_days !== original.tls_warn_days) a.tls_warn_days = v.tls_warn_days
+    if (v.modoHeaders === 'substituir') a.headers = mapaDeHeaders(v)
+    if (v.modoHeaders === 'remover') a.headers = null
+    // Desligar a regra (ou trocar para HEAD) é mandar null; ausente, o
+    // servidor a mantém.
+    const regra = regraDe(v)
+    if (!mesmaRegra(regra, regraDe(original))) a.content_rule = regra
+  } else if (v.kind === 'dns') {
+    if (v.kind !== original.kind || v.dns_record_type !== original.dns_record_type) {
+      a.dns_record_type = v.dns_record_type
+    }
+    const exp = v.dns_expected.trim()
+    const expOrig = original.dns_expected.trim()
+    if (exp !== expOrig || (v.kind !== original.kind && exp !== '')) {
+      a.dns_expected = exp || null
+    }
+  }
   return a
 }
 
@@ -489,6 +625,7 @@ export function apagaOsHeaders(nomesDeHeaders: string[], urlGuardada: string, a:
 
 // Onde cada campo do servidor aparece no formulário.
 export const campoDoServidor: Record<string, keyof ValoresDoAlvo> = {
+  kind: 'kind',
   name: 'name',
   url: 'url',
   method: 'method',
@@ -503,4 +640,6 @@ export const campoDoServidor: Record<string, keyof ValoresDoAlvo> = {
   'content_rule.mode': 'modoDaRegra',
   'content_rule.value': 'valorDaRegra',
   'content_rule.json_pointer': 'ponteiroDaRegra',
+  dns_record_type: 'dns_record_type',
+  dns_expected: 'dns_expected',
 }

@@ -1,11 +1,13 @@
 package prober
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -63,14 +65,16 @@ const PersistTimeout = 5 * time.Second
 var errShutdown = errors.New("encerramento do sondador")
 
 type Scheduler struct {
-	pool     *pgxpool.Pool
-	box      *crypto.Box
-	clk      clock.Clock
-	metrics  *Metrics
-	client   *http.Client
-	sem      *semaphore.Weighted
-	max      int32
-	detector incident.Detector
+	pool        *pgxpool.Pool
+	box         *crypto.Box
+	clk         clock.Clock
+	metrics     *Metrics
+	client      *http.Client
+	tcpDialer   *safedial.Dialer
+	dnsResolver DNSResolver
+	sem         *semaphore.Weighted
+	max         int32
+	detector    incident.Detector
 
 	// Prazos das rodadas; campos para que os testes os encurtem.
 	tickTimeout      time.Duration
@@ -119,13 +123,16 @@ func New(pool *pgxpool.Pool, box *crypto.Box, clk clock.Clock, m *Metrics, hospe
 	if len(hospedagem) == 0 {
 		slog.Warn(avisoListaDaHospedagemVazia, "var", "PROBE_BLOCKED_CIDRS")
 	}
-	return newScheduler(pool, box, clk, m, safedial.NewClientBlocking(0, hospedagem), MaxInFlight)
+	s := newScheduler(pool, box, clk, m, safedial.NewClientBlocking(0, hospedagem), MaxInFlight)
+	s.tcpDialer = safedial.NewDialer(hospedagem)
+	return s
 }
 
 func newScheduler(pool *pgxpool.Pool, box *crypto.Box, clk clock.Clock, m *Metrics, client *http.Client, max int32) *Scheduler {
 	sondas, abortar := context.WithCancelCause(context.Background())
 	return &Scheduler{
 		pool: pool, box: box, clk: clk, metrics: m, client: client,
+		tcpDialer: safedial.NewDialer(nil), dnsResolver: net.DefaultResolver,
 		sem: semaphore.NewWeighted(int64(max)), max: max,
 		detector: incident.Default, transicao: make(chan struct{}, 1),
 		sondas: sondas, abortar: abortar,
@@ -421,7 +428,15 @@ func (s *Scheduler) sondar(a db.ClaimDueTargetsRow, checkedAt time.Time) {
 		return
 	}
 
-	res := Probe(s.sondas, s.client, spec)
+	var res Result
+	switch spec.Kind {
+	case targets.KindTCP:
+		res = ProbeTCP(s.sondas, s.tcpDialer, spec)
+	case targets.KindDNS:
+		res = ProbeDNS(s.sondas, s.dnsResolver, spec)
+	default:
+		res = Probe(s.sondas, s.client, spec)
+	}
 
 	// O shutdown se reconhece pela CAUSA do contexto, nunca
 	// pelo erro da sonda: com WithCancelCause, o erro devolvido é a própria
@@ -434,21 +449,32 @@ func (s *Scheduler) sondar(a db.ClaimDueTargetsRow, checkedAt time.Time) {
 }
 
 func (s *Scheduler) especificar(a db.ClaimDueTargetsRow) (Spec, error) {
-	headers, err := targets.OpenHeaders(s.box, a.ID, a.HeadersEnc)
-	if err != nil {
-		return Spec{}, err
-	}
+	kind := targets.TargetKind(cmp.Or(a.Kind, string(targets.KindHTTP)))
 	spec := Spec{
-		URL: a.URL, Method: a.Method,
+		Kind:           kind,
+		URL:            a.URL,
+		Method:         a.Method,
 		Timeout:        time.Duration(a.TimeoutMS) * time.Millisecond,
 		ExpectedStatus: int(a.ExpectedStatus),
-		Headers:        headers,
+	}
+	if a.DnsRecordType != nil {
+		spec.DNSRecordType = *a.DnsRecordType
+	}
+	if a.DnsExpected != nil {
+		spec.DNSExpected = *a.DnsExpected
 	}
 	if a.DegradedThresholdMS != nil {
 		spec.DegradedThreshold = time.Duration(*a.DegradedThresholdMS) * time.Millisecond
 	}
-	if spec.Content, err = regraDaSonda(a.ContentMode, a.ContentValue, a.ContentJsonPointer); err != nil {
-		return Spec{}, err
+	if kind == targets.KindHTTP {
+		headers, err := targets.OpenHeaders(s.box, a.ID, a.HeadersEnc)
+		if err != nil {
+			return Spec{}, err
+		}
+		spec.Headers = headers
+		if spec.Content, err = regraDaSonda(a.ContentMode, a.ContentValue, a.ContentJsonPointer); err != nil {
+			return Spec{}, err
+		}
 	}
 	return spec, nil
 }
@@ -524,6 +550,7 @@ func paramsDoCheck(id, alvoID uuid.UUID, em time.Time, res Result) db.InsertChec
 	p := db.InsertCheckParams{
 		ID: id, TargetID: alvoID, CheckedAt: em,
 		Status: string(res.Status), LatencyMS: int32Limitado(res.Latency.Milliseconds()),
+		DnsMS: res.DNSMS, TcpMS: res.TCPMS, TlsMS: res.TLSMS, TtfbMS: res.TTFBMS,
 	}
 	if res.StatusCode != 0 {
 		code := int32Limitado(int64(res.StatusCode))
@@ -625,10 +652,20 @@ func conferirSonda(ctx context.Context, q *db.Queries, a db.ClaimDueTargetsRow) 
 	}
 	regraDaReivindicacao := targets.RuleFromColumns(a.ContentMode, a.ContentValue, a.ContentJsonPointer)
 	regraAtual := targets.RuleFromColumns(atual.ContentMode, atual.ContentValue, atual.ContentJsonPointer)
-	if atual.URL != a.URL || atual.Method != a.Method || !regraAtual.Equal(regraDaReivindicacao) {
+	if cmp.Or(atual.Kind, string(targets.KindHTTP)) != cmp.Or(a.Kind, string(targets.KindHTTP)) ||
+		atual.URL != a.URL || atual.Method != a.Method || !regraAtual.Equal(regraDaReivindicacao) ||
+		!ptrStringEqual(atual.DnsRecordType, a.DnsRecordType) ||
+		!ptrStringEqual(atual.DnsExpected, a.DnsExpected) {
 		return errSondaVelha
 	}
 	return nil
+}
+
+func ptrStringEqual(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // avaliar aplica o check à histerese do alvo (spec §7) e, numa transição,

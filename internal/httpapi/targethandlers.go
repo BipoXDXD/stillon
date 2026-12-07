@@ -26,6 +26,7 @@ func NewTargetHandlers(svc *targets.Service, clk clock.Clock) *TargetHandlers {
 }
 
 type targetRequest struct {
+	Kind                optional[string]  `json:"kind"`
 	Name                string            `json:"name"`
 	URL                 string            `json:"url"`
 	Method              string            `json:"method"`
@@ -39,6 +40,8 @@ type targetRequest struct {
 	Headers             map[string]string `json:"headers"`
 	Tags                []string          `json:"tags"`
 	ContentRule         *contentRuleDTO   `json:"content_rule"` // ausente ou null: sem regra
+	DNSRecordType       optional[string]  `json:"dns_record_type"`
+	DNSExpected         optional[string]  `json:"dns_expected"`
 }
 
 // contentRuleDTO é content_rule na entrada. O decoder estrito também vale
@@ -56,6 +59,7 @@ func (d contentRuleDTO) toDomain() *targets.ContentRule {
 }
 
 type targetPatchRequest struct {
+	Kind                optional[string]            `json:"kind"`
 	Name                optional[string]            `json:"name"`
 	URL                 optional[string]            `json:"url"`
 	Method              optional[string]            `json:"method"`
@@ -69,6 +73,8 @@ type targetPatchRequest struct {
 	Headers             optional[map[string]string] `json:"headers"`
 	Tags                optional[[]string]          `json:"tags"`
 	ContentRule         optional[contentRuleDTO]    `json:"content_rule"` // null limpa
+	DNSRecordType       optional[string]            `json:"dns_record_type"`
+	DNSExpected         optional[string]            `json:"dns_expected"`
 }
 
 // targetResponse é o DTO de saída, construído campo a campo. Não existe
@@ -76,6 +82,7 @@ type targetPatchRequest struct {
 // aparecer aqui por acidente.
 type targetResponse struct {
 	ID                  string                   `json:"id"`
+	Kind                string                   `json:"kind"`
 	Name                string                   `json:"name"`
 	URL                 string                   `json:"url"`
 	Method              string                   `json:"method"`
@@ -90,6 +97,8 @@ type targetResponse struct {
 	TLSWarnDays         int32                    `json:"tls_warn_days"`
 	TLS                 *certificateReadingReply `json:"tls"` // null: nenhuma leitura ainda
 	ContentRule         *contentRuleResponse     `json:"content_rule"`
+	DNSRecordType       *string                  `json:"dns_record_type"`
+	DNSExpected         *string                  `json:"dns_expected"`
 	CreatedAt           time.Time                `json:"created_at"`
 }
 
@@ -131,6 +140,10 @@ type checkResponse struct {
 	LatencyMS  int32     `json:"latency_ms"`
 	StatusCode *int32    `json:"status_code"`
 	ErrorKind  *string   `json:"error_kind"`
+	DNSMS      *int32    `json:"dns_ms"`
+	TCPMS      *int32    `json:"tcp_ms"`
+	TLSMS      *int32    `json:"tls_ms"`
+	TTFBMS     *int32    `json:"ttfb_ms"`
 }
 
 // rollupResponse é uma hora da série quando resolution é "1h".
@@ -146,13 +159,15 @@ type rollupResponse struct {
 
 func toTargetResponse(t targets.Target) targetResponse {
 	return targetResponse{
-		ID: t.ID.String(), Name: t.Name, URL: t.URL, Method: t.Method,
+		ID: t.ID.String(), Kind: string(t.Kind), Name: t.Name, URL: t.URL, Method: t.Method,
 		IntervalSec: t.IntervalSec, TimeoutMS: t.TimeoutMS, ExpectedStatus: t.ExpectedStatus,
 		DegradedThresholdMS: t.DegradedThresholdMS, Enabled: t.Enabled,
 		HeaderNames: t.HeaderNames, Tags: t.Tags, TLSWarn: t.TLSWarn, TLSWarnDays: t.TLSWarnDays,
-		TLS:         toCertificateReadingReply(t.TLS),
-		ContentRule: toContentRuleResponse(t.ContentRule),
-		CreatedAt:   t.CreatedAt,
+		TLS:           toCertificateReadingReply(t.TLS),
+		ContentRule:   toContentRuleResponse(t.ContentRule),
+		DNSRecordType: t.DNSRecordType,
+		DNSExpected:   t.DNSExpected,
+		CreatedAt:     t.CreatedAt,
 	}
 }
 
@@ -174,9 +189,32 @@ func (h *TargetHandlers) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	in := targets.Input{
+		Kind: targets.KindHTTP,
 		Name: req.Name, URL: req.URL, Method: req.Method,
 		IntervalSec: req.IntervalSec, TimeoutMS: req.TimeoutMS, ExpectedStatus: req.ExpectedStatus,
 		Enabled: true, TLSWarn: true, Headers: req.Headers, Tags: req.Tags,
+	}
+	if req.Kind.Set {
+		if req.Kind.Null {
+			campoInvalido(w, r, "kind", targets.ReasonRequired)
+			return
+		}
+		if req.Kind.Value == "" {
+			campoInvalido(w, r, "kind", targets.ReasonInvalid)
+			return
+		}
+		in.Kind = targets.TargetKind(req.Kind.Value)
+		if req.TLSWarn == nil && in.Kind != targets.KindHTTP {
+			in.TLSWarn = false
+		}
+	}
+	if req.DNSRecordType.Set && !req.DNSRecordType.Null {
+		v := req.DNSRecordType.Value
+		in.DNSRecordType = &v
+	}
+	if req.DNSExpected.Set && !req.DNSExpected.Null {
+		v := req.DNSExpected.Value
+		in.DNSExpected = &v
 	}
 	if req.Enabled != nil {
 		in.Enabled = *req.Enabled
@@ -261,6 +299,7 @@ func (h *TargetHandlers) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if recusouNulo(w, r, []campoDoPatch{
+		{"kind", req.Kind.Null},
 		{"name", req.Name.Null}, {"url", req.URL.Null}, {"method", req.Method.Null},
 		{"interval_sec", req.IntervalSec.Null}, {"timeout_ms", req.TimeoutMS.Null},
 		{"expected_status", req.ExpectedStatus.Null}, {"enabled", req.Enabled.Null},
@@ -274,6 +313,24 @@ func (h *TargetHandlers) Update(w http.ResponseWriter, r *http.Request) {
 		IntervalSec: req.IntervalSec.ponteiro(), TimeoutMS: req.TimeoutMS.ponteiro(),
 		ExpectedStatus: req.ExpectedStatus.ponteiro(), Enabled: req.Enabled.ponteiro(),
 		TLSWarn: req.TLSWarn.ponteiro(), TLSWarnDays: req.TLSWarnDays.ponteiro(),
+	}
+	if req.Kind.Set {
+		k := targets.TargetKind(req.Kind.Value)
+		p.Kind = &k
+	}
+	if req.DNSRecordType.Set {
+		p.SetDNSRecordType = true
+		if !req.DNSRecordType.Null {
+			v := req.DNSRecordType.Value
+			p.DNSRecordType = &v
+		}
+	}
+	if req.DNSExpected.Set {
+		p.SetDNSExpected = true
+		if !req.DNSExpected.Null {
+			v := req.DNSExpected.Value
+			p.DNSExpected = &v
+		}
 	}
 	if req.DegradedThresholdMS.Set {
 		p.SetDegradedThreshold = true
@@ -391,6 +448,7 @@ func (h *TargetHandlers) Checks(w http.ResponseWriter, r *http.Request) {
 		items = append(items, checkResponse{
 			CheckedAt: c.CheckedAt, Status: c.Status, LatencyMS: c.LatencyMS,
 			StatusCode: c.StatusCode, ErrorKind: c.ErrorKind,
+			DNSMS: c.DNSMS, TCPMS: c.TCPMS, TLSMS: c.TLSMS, TTFBMS: c.TTFBMS,
 		})
 	}
 	apierr.WriteJSON(w, http.StatusOK, map[string]any{"resolution": serie.Resolution, "items": items})
@@ -447,6 +505,7 @@ type sparkResponse struct {
 // nem de headers.
 type targetSummaryResponse struct {
 	ID             string          `json:"id"`
+	Kind           string          `json:"kind"`
 	Name           string          `json:"name"`
 	Enabled        bool            `json:"enabled"`
 	State          string          `json:"state"`
@@ -526,7 +585,7 @@ func (h *TargetHandlers) Summary(w http.ResponseWriter, r *http.Request) {
 	itens := make([]targetSummaryResponse, 0, len(resumo))
 	for _, s := range resumo {
 		item := targetSummaryResponse{
-			ID: s.ID.String(), Name: s.Name, Enabled: s.Enabled, State: string(s.State),
+			ID: s.ID.String(), Kind: string(s.Kind), Name: s.Name, Enabled: s.Enabled, State: string(s.State),
 			LastCheckedAt: s.LastCheckedAt, LastLatencyMS: s.LastLatencyMS, Uptime24h: s.Uptime24h,
 			Tags:  s.Tags,
 			Spark: make([]sparkResponse, 0, len(s.Spark)),
