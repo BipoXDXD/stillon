@@ -180,15 +180,18 @@ para repassá-los ao contêiner. [Cadastro público no runbook](docs/deploy/vps.
 - **API Keys por projeto** (`Authorization: Bearer stillon_pk_...`, escopos `read` e `write`, até
   5 chaves ativas por projeto no plano gratuito): geridas em **Membros** (apenas por `owner` em
   sessão humana), exibem o token completo uma única vez e ficam salvas só como hash SHA-256 no
-  Postgres. Atuam estritamente no projeto da chave (sem acesso a `/me`, sessões, membros, convites
-  ou CRUD de API Keys) e, quando usadas sem cookie de sessão, dispensam `X-Requested-With: stillon`.
+  Postgres. Atuam estritamente nos recursos operacionais do projeto da chave (`targets`,
+  `incidents` e `ack`, `heartbeats`, `channels`, `status-pages` — sem acesso a `/me`, sessões,
+  membros, convites, CRUD de API Keys, `sla-summary`, `maintenances` ou `updates`, que exigem
+  sessão humana) e, quando usadas sem cookie de sessão, dispensam `X-Requested-With: stillon`.
 - **Painel** com a frase de estado e os problemas primeiro, **onboarding guiado** em 3 passos
   (dispensável) para projetos sem monitores, **faixa de resumo SLA** (`24h`/`7d`/`30d` e latência
   `P50`/`P95` de 24 h via `GET /api/v1/projects/{projectID}/sla-summary`), uma tabela só para alvos
   e tarefas com filtros por tag, estado e busca e ordem por gravidade, nome, menor tempo no ar ou
   maior latência (filtros e ordem ficam na URL), avisos de canais, navegação adaptada ao celular,
   gráfico de latência, 2FA (TOTP), sessões, troca de senha, múltiplos projetos com papéis
-  (`owner`/`member`) e exportação completa dos dados (LGPD). Capturas na seção [Telas](#telas).
+  (`owner`, `manager`, `member`, `viewer`) e exportação completa dos dados (LGPD). Capturas na
+  seção [Telas](#telas).
 
 ## Telas
 
