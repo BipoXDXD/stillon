@@ -79,8 +79,9 @@ type api struct {
 	// fichaPorPedido faz o relógio andar uma ficha da conta a cada pedido de
 	// a.cliente() (ver apiComFichaPorPedido).
 	fichaPorPedido bool
-	// discord, webhook e email substituem os envios de verificação dos canais.
+	// discord, slack, webhook e email substituem os envios de verificação dos canais.
 	discord *discordFalso
+	slack   *slackFalso
 	webhook *webhookFalso
 	email   *carteiroFalso
 	// conta grava os e-mails de conta (confirmação, "já tem conta",
@@ -177,7 +178,7 @@ func montarAPI(t *testing.T, ajustar func(*config.Config), ajustarDeps func(*htt
 	}
 	segundoFator := auth.NewTOTP(pool, box, "StillOn")
 
-	discord, webhook, email := &discordFalso{}, &webhookFalso{}, &carteiroFalso{}
+	discord, slack, webhook, email := &discordFalso{}, &slackFalso{}, &webhookFalso{}, &carteiroFalso{}
 	contas := account.NewService(pool, segundoFator, clk, cfg.IPHashKey)
 	// O cadastro público sai ligado, com o siteverify falso que aceita o
 	// token das chaves de teste da Cloudflare.
@@ -196,7 +197,7 @@ func montarAPI(t *testing.T, ajustar func(*config.Config), ajustarDeps func(*htt
 		Targets:         targets.NewService(pool, box, clk, targets.ComAoInvalidarPaginaPublica(sp.InvalidateSlugs)),
 		Incidents:       history.NewService(pool, clk),
 		Maintenances:    maintenance.NewService(pool, clk, maintenance.ComAoInvalidarPaginaPublica(sp.InvalidateSlugs)),
-		Channels:        notify.NewChannelService(pool, box, clk, discord, email, cfg.PublicBaseURL).WithWebhook(webhook),
+		Channels:        notify.NewChannelService(pool, box, clk, discord, email, cfg.PublicBaseURL).WithSlack(slack).WithWebhook(webhook),
 		StatusPages:     sp,
 		APIKeys:         apikeys.NewService(pool, clk),
 		Pings:           heartbeat.NewPingService(pool, clk),
@@ -216,7 +217,7 @@ func montarAPI(t *testing.T, ajustar func(*config.Config), ajustarDeps func(*htt
 	}
 	srv := httptest.NewServer(httpapi.Routes(ctx, cfg, deps))
 	t.Cleanup(srv.Close)
-	return &api{srv: srv, pool: pool, clk: clk, userID: userID, discord: discord, webhook: webhook, email: email,
+	return &api{srv: srv, pool: pool, clk: clk, userID: userID, discord: discord, slack: slack, webhook: webhook, email: email,
 		conta: emailsDeConta, turnstile: desafio, ctx: ctx, cfg: cfg, deps: deps}
 }
 

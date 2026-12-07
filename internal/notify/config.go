@@ -112,6 +112,19 @@ func hint(kind Kind, dest crypto.Secret) string {
 			id = id[len(id)-4:]
 		}
 		return "webhook …" + id
+	case KindSlack:
+		partes := strings.Split(strings.TrimSuffix(s, "/"), "/")
+		if len(partes) < 5 {
+			return "webhook Slack"
+		}
+		id := partes[len(partes)-2]
+		if id == "" || strings.Contains(id, ".") {
+			return "webhook Slack"
+		}
+		if len(id) > 4 {
+			id = id[len(id)-4:]
+		}
+		return "slack …" + id
 	case KindEmail:
 		i := strings.LastIndexByte(s, '@')
 		if i < 1 {

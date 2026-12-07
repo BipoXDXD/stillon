@@ -41,7 +41,8 @@ var agora = time.Date(2026, 11, 28, 12, 34, 56, 789000000, time.UTC)
 // Os segredos semeados. Nenhum deles pode aparecer nos bytes da exportação,
 // nem cru nem na forma em que o banco o guarda (hash, ciphertext).
 const (
-	urlDoWebhook        = "https://discord.com/api/webhooks/123/segredo"
+	urlDoWebhook           = "https://discord.com/api/webhooks/123/segredo"
+	urlDoSlack             = "https://hooks.slack.com/services/T01234567/B89ABCDEF/tok-slack-secreto-1234"
 	valorDoHeader       = "Bearer segredo-xyz"
 	tokenDePing         = "ping-token-segredo-abc"
 	segredoTOTP         = "JBSWY3DPEHPK3PXP-segredo-totp"
@@ -186,6 +187,11 @@ func montar(t *testing.T) cenario {
 	if err != nil {
 		t.Fatal(err)
 	}
+	slackID := novoID(t)
+	slackEnc, err := box.Seal([]byte(urlDoSlack), crypto.AAD("notif_channels", "config_enc", slackID))
+	if err != nil {
+		t.Fatal(err)
+	}
 	webhookAAD := append(crypto.AAD("notif_channels", "signing_secret_enc", webhookID), c.padrao[:]...)
 	webhookSecEnc, err := box.Seal([]byte(segredoWebhook), webhookAAD)
 	if err != nil {
@@ -261,6 +267,12 @@ func montar(t *testing.T) cenario {
 		}
 		if err := q.InsertChannel(ctx, db.InsertChannelParams{
 			ID: webhookID, UserID: dona, Kind: "webhook", ConfigEnc: webhookEnc, SigningSecretEnc: webhookSecEnc,
+			VerifiedAt: &verificado, CreatedAt: agora.Add(-time.Hour), ProjectID: c.padrao,
+		}); err != nil {
+			return err
+		}
+		if err := q.InsertChannel(ctx, db.InsertChannelParams{
+			ID: slackID, UserID: dona, Kind: "slack", ConfigEnc: slackEnc,
 			VerifiedAt: &verificado, CreatedAt: agora.Add(-time.Hour), ProjectID: c.padrao,
 		}); err != nil {
 			return err
@@ -410,7 +422,7 @@ func montar(t *testing.T) cenario {
 	for nome, b := range map[string][]byte{
 		"segredo TOTP cifrado": totpEnc, "hash do código de recuperação": hashRec, "ip_hash": ipHash,
 		"hash do token de sessão": tokenHash, "hash do token de ping": pingHash,
-		"URL do webhook cifrada": discordEnc, "headers cifrados": headersEnc,
+		"URL do webhook cifrada": discordEnc, "URL do slack cifrada": slackEnc, "headers cifrados": headersEnc,
 		"URL do webhook genérico cifrada": webhookEnc, "segredo do webhook cifrado": webhookSecEnc,
 		"hash da chave ativa": hashChaveAtiva[:], "hash da chave revogada": hashChaveRevogada[:],
 		"email assinante ativo cifrado": subAtivoEnc, "email assinante pendente cifrado": subPendEnc,
@@ -420,7 +432,7 @@ func montar(t *testing.T) cenario {
 		c.proibidos[nome+" (base64)"] = base64.StdEncoding.EncodeToString(b)
 	}
 	for nome, s := range map[string]string{
-		"URL do webhook": urlDoWebhook, "token do webhook": "segredo", "valor do header": valorDoHeader,
+		"URL do webhook": urlDoWebhook, "token do webhook": "segredo", "URL do Slack": urlDoSlack, "token do Slack": "tok-slack-secreto-1234", "valor do header": valorDoHeader,
 		"URL do webhook genérico": urlWebhookGenerico, "token do webhook genérico": "tok-webhook-secreto",
 		"segredo HMAC do webhook": segredoWebhook, "token da chave ativa": tokenChaveAtiva, "token da chave revogada": tokenChaveRevogada,
 		"manutenção alheia": tituloManutencaoAlheia, "update alheio": corpoUpdateAlheio, "chave alheia": nomeChaveAlheia,
@@ -594,7 +606,7 @@ func TestExportacaoNaoVazaSegredoNemProjetoAlheio(t *testing.T) {
 	// Prova de que a exportação leu os recursos semeados: sem o hint do
 	// webhook e o nome do header, a ausência dos segredos não provaria nada.
 	for _, esperado := range []string{
-		"webhook …123", "hooks.exemplo.com/…", "Authorization", "[omitido]", "avisos@exemplo.com", "Backup",
+		"webhook …123", "hooks.exemplo.com/…", "slack …CDEF", "Authorization", "[omitido]", "avisos@exemplo.com", "Backup",
 		snowflakeDaDona, nomeNoDiscord,
 		"Manutencao Banco", "Janela agendada para madrugada.", "Deploy CI", "Chave Antiga",
 		tokenChaveAtiva[:apikeys.PrefixLen], tokenChaveRevogada[:apikeys.PrefixLen],

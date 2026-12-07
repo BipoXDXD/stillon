@@ -36,6 +36,19 @@ func (f *discordFalso) SendTest(context.Context, crypto.Secret) error {
 	return f.err
 }
 
+type slackFalso struct {
+	mu   sync.Mutex
+	err  error
+	urls []string
+}
+
+func (f *slackFalso) SendTest(_ context.Context, dest crypto.Secret) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.urls = append(f.urls, string(dest.Reveal()))
+	return f.err
+}
+
 type webhookFalso struct {
 	mu      sync.Mutex
 	err     error
@@ -80,7 +93,10 @@ func (f *carteiroFalso) token(t *testing.T) string {
 	return token
 }
 
-const webhookDeTeste = "https://discord.com/api/webhooks/123456789/token-do-webhook"
+const (
+	webhookDeTeste      = "https://discord.com/api/webhooks/123456789/token-do-webhook"
+	slackWebhookDeTeste = "https://hooks.slack.com/services/T01234567/B89ABCDEF/secretToken1234567890"
+)
 
 type canalJSON struct {
 	ID     string `json:"id"`
@@ -299,7 +315,7 @@ func TestChannelErrorsMapToCodes(t *testing.T) {
 	tok := tokenDe(t, a, a.userID)
 
 	var env envelopeComCampos
-	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tok, map[string]string{"kind": "slack"})
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tok, map[string]string{"kind": "pagerduty"})
 	lerCorpo(t, resp, &env)
 	if resp.StatusCode != http.StatusBadRequest || len(env.Error.Fields) != 1 || env.Error.Fields[0].Field != "kind" {
 		t.Errorf("kind inválido deu %d/%+v", resp.StatusCode, env.Error)
@@ -553,7 +569,7 @@ func TestChannelSendsHaveTheirOwnRateLimit(t *testing.T) {
 	a := newAPI(t)
 	tok := tokenDe(t, a, a.userID)
 	for i := 1; i <= 5; i++ {
-		resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tok, map[string]string{"kind": "slack"})
+		resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tok, map[string]string{"kind": "pagerduty"})
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("tentativa %d deu %d, queria 400", i, resp.StatusCode)
@@ -679,5 +695,50 @@ func TestWebhookChannelReturnsSecretOnceAndHidesFromList(t *testing.T) {
 	}
 	if lista.Items[0]["hint"] != "hooks.exemplo.com/…" {
 		t.Fatalf("hint listado = %#v", lista.Items[0]["hint"])
+	}
+}
+
+func TestSlackChannelCreateListAndRejectsInvalidURL(t *testing.T) {
+	a := newAPI(t)
+	tok := tokenDe(t, a, a.userID)
+
+	var env envelopeComCampos
+	badResp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tok, map[string]string{
+		"kind": "slack",
+		"url":  "https://evil.test/services/T1/B1/abcdefghijklmnop",
+	})
+	lerCorpo(t, badResp, &env)
+	if badResp.StatusCode != http.StatusBadRequest || len(env.Error.Fields) != 1 || env.Error.Fields[0].Field != "url" || env.Error.Fields[0].Reason != "invalid" {
+		t.Fatalf("URL invalida Slack deu %d/%+v", badResp.StatusCode, env.Error)
+	}
+
+	a.slack.mu.Lock()
+	a.slack.err = &notify.SendError{Reason: notify.ReasonRejected, Permanent: true}
+	a.slack.mu.Unlock()
+	failResp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tok, map[string]string{
+		"kind": "slack",
+		"url":  slackWebhookDeTeste,
+	})
+	if e := decodeEnvelope(t, failResp); failResp.StatusCode != http.StatusBadGateway || e.Error.Code != "delivery_failed" {
+		t.Fatalf("envio Slack falho deu %d/%s, queria 502/delivery_failed", failResp.StatusCode, e.Error.Code)
+	}
+	failResp.Body.Close()
+
+	a.slack.mu.Lock()
+	a.slack.err = nil
+	a.slack.mu.Unlock()
+	resp := chamar(t, a, http.MethodPost, rotaNoPadrao(t, a.userID, "/channels"), tok, map[string]string{
+		"kind": "slack",
+		"url":  slackWebhookDeTeste,
+	})
+	var criado canalJSON
+	if cru := lerCorpo(t, resp, &criado); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST slack deu %d: %s", resp.StatusCode, cru)
+	}
+	if criado.Kind != "slack" || criado.Status != "verified" || criado.Hint != "slack …CDEF" {
+		t.Fatalf("criado inesperado: %+v", criado)
+	}
+	if cs := canaisDe(t, a, a.userID, tok); len(cs) != 1 || cs[0].Kind != "slack" || cs[0].Hint != "slack …CDEF" {
+		t.Fatalf("GET /channels = %+v", cs)
 	}
 }

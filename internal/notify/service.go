@@ -64,6 +64,11 @@ type DiscordTester interface {
 	SendTest(ctx context.Context, dest crypto.Secret) error
 }
 
+// SlackTester manda a mensagem de teste do cadastro. *Slack satisfaz.
+type SlackTester interface {
+	SendTest(ctx context.Context, dest crypto.Secret) error
+}
+
 // WebhookTester manda o ping assinado de teste no cadastro. *Webhook satisfaz.
 type WebhookTester interface {
 	SendTest(ctx context.Context, dest, signingSecret crypto.Secret) error
@@ -109,7 +114,7 @@ const (
 
 type ChannelInput struct {
 	Kind  Kind
-	URL   string // Discord
+	URL   string // Discord, Slack ou webhook
 	Email string // e-mail
 }
 
@@ -128,6 +133,7 @@ type ChannelService struct {
 	box          *crypto.Box
 	clk          clock.Clock
 	discord      DiscordTester
+	slack        SlackTester
 	webhook      WebhookTester
 	requireHTTPS bool
 	// email é nil quando o operador não configurou o Resend: cadastrar
@@ -147,11 +153,18 @@ func NewChannelService(pool *pgxpool.Pool, box *crypto.Box, clk clock.Clock, dis
 	requireHTTPS := config.EhHTTPS(publicBaseURL)
 	return &ChannelService{
 		pool: pool, box: box, clk: clk, discord: discord,
+		slack:        NewSlack(),
 		webhook:      NewWebhook(WithWebhookHTTPS(requireHTTPS), WithWebhookClock(clk)),
 		requireHTTPS: requireHTTPS,
 		email:        email,
 		baseURL:      strings.TrimSuffix(publicBaseURL, "/"),
 	}
+}
+
+// WithSlack troca o testador de Slack (útil em testes).
+func (s *ChannelService) WithSlack(sl SlackTester) *ChannelService {
+	s.slack = sl
+	return s
 }
 
 // WithWebhook troca o testador de webhook (útil em testes).
@@ -200,6 +213,13 @@ func (s *ChannelService) Create(ctx context.Context, scope tenancy.ProjectScope,
 	case KindDiscord:
 		if err := s.discord.SendTest(envio, crypto.Secret(dest)); err != nil {
 			slog.Warn("mensagem de teste do Discord falhou", "motivo", motivo(err))
+			return Channel{}, ErrDeliveryFailed
+		}
+		p.VerifiedAt = &now
+		out.Status = StatusVerified
+	case KindSlack:
+		if err := s.slack.SendTest(envio, crypto.Secret(dest)); err != nil {
+			slog.Warn("mensagem de teste do Slack falhou", "motivo", motivo(err))
 			return Channel{}, ErrDeliveryFailed
 		}
 		p.VerifiedAt = &now
@@ -263,6 +283,15 @@ func (s *ChannelService) validar(in ChannelInput) (string, error) {
 			return "", &ValidationError{"url", ReasonRequired}
 		}
 		if ValidateDiscordURL(u) != nil {
+			return "", &ValidationError{"url", ReasonInvalid}
+		}
+		return u, nil
+	case KindSlack:
+		u := strings.TrimSpace(in.URL)
+		if u == "" {
+			return "", &ValidationError{"url", ReasonRequired}
+		}
+		if ValidateSlackURL(u) != nil {
 			return "", &ValidationError{"url", ReasonInvalid}
 		}
 		return u, nil

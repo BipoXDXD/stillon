@@ -11,6 +11,8 @@ const (
 
 	discordShortInterval = 30 * time.Minute
 	discordLongInterval  = 6 * time.Hour
+	slackShortInterval   = 30 * time.Minute
+	slackLongInterval    = 6 * time.Hour
 	emailShortInterval   = 2 * time.Hour
 	emailLongInterval    = 24 * time.Hour
 )
@@ -30,14 +32,15 @@ type Policy struct {
 	cadences map[Kind]*cadence
 }
 
-// DefaultPolicy é a tabela aprovada: Discord a cada 30 min e e-mail a cada
-// 2 h nas primeiras 6 h; depois, 6 h e 24 h. Webhook genérico não recebe
+// DefaultPolicy é a tabela aprovada: Discord e Slack a cada 30 min e e-mail a
+// cada 2 h nas primeiras 6 h; depois, 6 h e 24 h. Webhook genérico não recebe
 // lembretes repetidos.
 func DefaultPolicy() Policy {
 	return Policy{
 		longBandAge: reminderLongBandAge,
 		cadences: map[Kind]*cadence{
 			KindDiscord: {short: discordShortInterval, long: discordLongInterval},
+			KindSlack:   {short: slackShortInterval, long: slackLongInterval},
 			KindEmail:   {short: emailShortInterval, long: emailLongInterval},
 			KindWebhook: nil,
 		},
