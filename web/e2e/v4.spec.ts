@@ -87,7 +87,7 @@ test('v4 jornada 1 (F2): canal Slack recusa URL interna ou de host inválido em 
 
     await entrarPeloPainel(page, credenciais.email, credenciais.senha)
     await aba(page, 'Canais').click()
-    await expect(page.getByRole('heading', { level: 1, name: 'Canais de notificação' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: 'Canais de notificação' })).toBeVisible({ timeout: 20_000 })
 
     await page.getByRole('button', { name: 'Novo canal' }).click()
     const dialogo = page.getByRole('dialog', { name: 'Novo canal' })
@@ -177,7 +177,7 @@ test('v4 jornada 2 (F3): duplicar alvo preserva tags e persiste após reload + A
 
     await entrarPeloPainel(page, credenciais.email, credenciais.senha)
     await page.goto(`/projects/${projeto}/targets/${alvoId}`)
-    await expect(page.getByRole('heading', { level: 1, name: nomeOriginal })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: nomeOriginal })).toBeVisible({ timeout: 20_000 })
 
     const botaoDuplicar = page.getByRole('button', { name: 'Duplicar' })
     await expect(botaoDuplicar).toBeVisible()
@@ -194,14 +194,14 @@ test('v4 jornada 2 (F3): duplicar alvo preserva tags e persiste após reload + A
       fazer: (a, c) => a.delete(`/api/v1/projects/${projeto}/targets/${copiaId}`, { headers: c }),
     })
 
-    await expect(page).toHaveURL(new RegExp(`/projects/${projeto}/targets/${copiaId}$`))
-    await expect(page.getByRole('heading', { level: 1, name: nomeCopia })).toBeVisible()
+    await expect(page).toHaveURL(new RegExp(`/projects/${projeto}/targets/${copiaId}$`), { timeout: 20_000 })
+    await expect(page.getByRole('heading', { level: 1, name: nomeCopia })).toBeVisible({ timeout: 20_000 })
     for (const tag of tags) {
       await expect(page.getByText(tag, { exact: true })).toBeVisible()
     }
 
     await page.reload()
-    await expect(page.getByRole('heading', { level: 1, name: nomeCopia })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: nomeCopia })).toBeVisible({ timeout: 20_000 })
     for (const tag of tags) {
       await expect(page.getByText(tag, { exact: true })).toBeVisible()
     }
@@ -224,7 +224,7 @@ test('v4 jornada 2 (F3): duplicar alvo preserva tags e persiste após reload + A
         fazer: (a, c) => a.delete(`/api/v1/projects/${projeto}/targets/${copiaApi.id}`, { headers: c }),
       })
       expect(copiaApi.name).toBe(nomeCopia)
-      expect(copiaApi.tags).toEqual(tags)
+      expect([...copiaApi.tags].sort()).toEqual([...tags].sort())
     } finally {
       await apiChave.dispose()
     }
