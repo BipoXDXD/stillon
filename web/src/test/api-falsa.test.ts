@@ -732,6 +732,7 @@ describe('trava de e-mail antes da criação', () => {
   const projetoSecundario = 'proj-secundario'
   const criarRecursos = [
     ['/targets', { name: 'Início', url: 'https://exemplo.com/', method: 'GET', interval_sec: 60, timeout_ms: 3000, expected_status: 200 }],
+    ['/targets/a1/clone', undefined],
     ['/heartbeats', { name: 'Rotina', schedule: { kind: 'period', period_sec: 60 }, grace_sec: 60 }],
     ['/heartbeats/h1/clone', undefined],
     ['/channels', { kind: 'email', email: 'avisos@exemplo.com' }],
@@ -748,9 +749,11 @@ describe('trava de e-mail antes da criação', () => {
   it.each(rotas)('a conta não confirmada recebe 403 em POST %s sem alterar o estado', async (caminho, corpo) => {
     const falsa = apiLogada()
     falsa.estado.emailConfirmado = false
+    falsa.estado.alvos = [alvo({ id: 'a1' })]
     falsa.estado.heartbeats = [heartbeat({ id: 'h1' })]
     const outro = falsa.criarProjeto('Secundário')
     outro.projeto.id = projetoSecundario
+    outro.recursos.alvos = [alvo({ id: 'a1' })]
     outro.recursos.heartbeats = [heartbeat({ id: 'h1' })]
 
     const recursos = () =>

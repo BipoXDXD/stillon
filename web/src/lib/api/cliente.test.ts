@@ -1003,6 +1003,7 @@ describe('o id hostil vai codificado em toda rota com id', () => {
   const rotas: [string, (api: ReturnType<typeof novaSessao>['api']) => Promise<unknown>, string][] = [
     ['alvo', (a) => a.doProjeto('p').alvo(ID), `GET /api/v1/projects/p/targets/${SEG}`],
     ['alterarAlvo', (a) => a.doProjeto('p').alterarAlvo(ID, {}), `PATCH /api/v1/projects/p/targets/${SEG}`],
+    ['clonarAlvo', (a) => a.doProjeto('p').clonarAlvo(ID), `POST /api/v1/projects/p/targets/${SEG}/clone`],
     ['apagarAlvo', (a) => a.doProjeto('p').apagarAlvo(ID), `DELETE /api/v1/projects/p/targets/${SEG}`],
     ['serie', (a) => a.doProjeto('p').serie(ID, '24h'), `GET /api/v1/projects/p/targets/${SEG}/checks?window=24h`],
     ['reconhecer', (a) => a.doProjeto('p').reconhecer(ID), `POST /api/v1/projects/p/incidents/${SEG}/ack`],

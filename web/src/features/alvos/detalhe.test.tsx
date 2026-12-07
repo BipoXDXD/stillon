@@ -1021,3 +1021,62 @@ describe('certificado do alvo', () => {
     expect(Alvo.safeParse(semTlsWarn).success).toBe(false)
   })
 })
+
+describe('duplicar alvo e seletor de janela', () => {
+  it('Duplicar chama POST /targets/:id/clone, avisa e navega para a cópia', async () => {
+    const r = await renderizarPainel('/targets/alvo-1')
+    r.falsa.estado.alvos = [alvo()]
+    await r.cliente.refetchQueries()
+    await r.usuario.click(await screen.findByRole('button', { name: 'Duplicar' }))
+    await waitFor(() => expect(r.router.state.location.pathname).toBe(`/projects/${PROJETO_PADRAO}/targets/alvo-2`))
+    expect(await screen.findByRole('heading', { level: 1, name: 'API (cópia)' })).toBeInTheDocument()
+    expect((await screen.findAllByText('Alvo duplicado.')).length).toBeGreaterThan(0)
+    expect(r.falsa.chamadas('POST /projects/:projectId/targets/:id/clone')).toBe(1)
+  })
+
+  it('Duplicar exibe erro 409 no alerta do formulário e remove aria-disabled', async () => {
+    const r = await renderizarPainel('/targets/alvo-1')
+    r.falsa.estado.alvos = [alvo()]
+    await r.cliente.refetchQueries()
+    r.falsa.estado.forcar.set('POST /projects/:projectId/targets/:id/clone', { status: 409, code: 'target_limit_reached' })
+    const botao = await screen.findByRole('button', { name: 'Duplicar' })
+    await r.usuario.click(botao)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Limite de alvos da conta atingido.')
+    expect(botao).not.toHaveAttribute('aria-disabled')
+    expect(r.router.state.location.pathname).toBe(`/projects/${PROJETO_PADRAO}/targets/alvo-1`)
+  })
+
+  it('Duplicar manda um só POST mesmo com dois cliques e fica aria-disabled em voo', async () => {
+    const r = await renderizarPainel('/targets/alvo-1')
+    r.falsa.estado.alvos = [alvo()]
+    await r.cliente.refetchQueries()
+    let pedidos = 0
+    const p = portao()
+    servidor.use(
+      http.post('*/api/v1/projects/:projectId/targets/alvo-1/clone', async () => {
+        pedidos += 1
+        await p.aberto
+        return HttpResponse.json(alvo({ id: 'alvo-9', name: 'API (cópia)' }), { status: 201 })
+      }),
+    )
+    const botao = await screen.findByRole('button', { name: 'Duplicar' })
+    act(() => {
+      fireEvent.click(botao)
+      fireEvent.click(botao)
+    })
+    await waitFor(() => expect(botao).toHaveAttribute('aria-disabled', 'true'))
+    await r.usuario.click(botao)
+    p.soltar()
+    await waitFor(() => expect(r.router.state.location.pathname).toBe(`/projects/${PROJETO_PADRAO}/targets/alvo-9`))
+    expect(pedidos).toBe(1)
+  })
+
+  it('seletor de janela usa grade 3x2 no celular e inline a partir de sm', async () => {
+    const r = await renderizarPainel('/targets/alvo-1')
+    r.falsa.estado.alvos = [alvo()]
+    await r.cliente.refetchQueries()
+    const grupo = await screen.findByRole('radiogroup', { name: 'Janela do gráfico' })
+    expect(within(grupo).getAllByRole('radio')).toHaveLength(6)
+    expect(grupo).toHaveClass('grid', 'w-full', 'grid-cols-3', 'sm:inline-flex', 'sm:w-auto')
+  })
+})

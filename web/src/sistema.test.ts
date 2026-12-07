@@ -40,7 +40,7 @@ const REGRAS: Regra[] = [
   {
     nome: 'valor arbitrário de espaço, fonte, raio, sombra ou cor',
     padrao: new RegExp(
-      String.raw`(?<![\w-])-?(?:${ESPACO}|text|rounded(?:-[a-z]{1,2})?|shadow|bg|border|ring|outline|fill|stroke|accent)-\[[^\]]*\]`,
+      String.raw`(?<![\w-])-?(?:${ESPACO}|text|font|leading|rounded(?:-[a-z]{1,2})?|shadow|bg|border|ring|outline|fill|stroke|accent)-(?:\[[^\]]*\]|\(--[^)]*\))`,
       'g',
     ),
   },
@@ -50,7 +50,7 @@ const REGRAS: Regra[] = [
     aceita: (a) => a[0] === 'rounded-padrao' || a[0] === 'rounded-full',
   },
   { nome: 'peso fora de 400 e 600', padrao: /(?<![\w-])font-(?:thin|extralight|light|medium|bold|extrabold|black)(?![\w-])/g },
-  { nome: 'sombra do Tailwind', padrao: /(?<![\w-])shadow(?:-\w+)?(?![\w-])/g },
+  { nome: 'sombra do Tailwind', padrao: /(?<![\w-])(?:drop-)?shadow(?:-(?:[\w-]+|\[[^\]]*\]|\(--[^)]*\)))?(?![\w-])/g },
   {
     nome: 'borda lateral de acento em cartão/aviso',
     padrao: /(?<![\w-])border-[lr]-[248](?![\w-])/g,
@@ -71,7 +71,41 @@ function violacoes(codigo: string): string[] {
 }
 
 describe('o detector do sistema', () => {
-  it.each(['p-5', 'space-y-1.5', 'py-0.5', 'text-[0.65rem]', 'px-[13px]', 'rounded-md', 'focus:rounded', 'font-bold', 'font-medium', 'shadow-lg', 'shadow', 'border-l-4', 'border-r-2', 'bg-black/60', 'text-6xl', 'bg-red-500', 'text-gray-500', 'border-blue-200', 'ring-indigo-400', 'bg-red-500/50'])(
+  it.each([
+    'p-5',
+    'space-y-1.5',
+    'py-0.5',
+    'text-[0.65rem]',
+    'px-[13px]',
+    'rounded-md',
+    'focus:rounded',
+    'font-bold',
+    'font-medium',
+    'font-[500]',
+    'leading-[1.1]',
+    'shadow-lg',
+    'shadow',
+    'drop-shadow',
+    'drop-shadow-lg',
+    'p-(--x)',
+    'm-(--x)',
+    'gap-(--x)',
+    'rounded-(--x)',
+    'text-(--cor)',
+    'bg-(--cor)',
+    'shadow-(--s)',
+    'border-(--x)',
+    'ring-(--x)',
+    'border-l-4',
+    'border-r-2',
+    'bg-black/60',
+    'text-6xl',
+    'bg-red-500',
+    'text-gray-500',
+    'border-blue-200',
+    'ring-indigo-400',
+    'bg-red-500/50',
+  ])(
     'reprova %s',
     (classe) => {
       expect(violacoes(`className="${classe}"`)).not.toEqual([])

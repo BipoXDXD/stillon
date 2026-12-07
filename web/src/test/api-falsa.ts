@@ -777,6 +777,19 @@ export function criarApiFalsa() {
         r.resumo = r.resumo.filter((x) => x.id !== params.id)
         return new HttpResponse(null, { status: 204 })
       }),
+      criarRecurso('/targets/:id/clone', ({ r, params }) => {
+        const a = r.alvos.find((x) => x.id === params.id)
+        if (!a) return erro(404, 'not_found')
+        const copia = {
+          ...a,
+          id: `alvo-${r.alvos.length + 1}`,
+          name: `${Array.from(a.name).slice(0, MAX_NOME_DO_HEARTBEAT - SUFIXO_DA_COPIA.length).join('')}${SUFIXO_DA_COPIA}`,
+          tls: null,
+          created_at: agora().toISOString(),
+        }
+        r.alvos.push(copia)
+        return HttpResponse.json(copia, { status: 201 })
+      }),
       // B6 do Plano 10: a janela vai por nome (?window=), e o servidor calcula
       // o from com o relógio dele. window fora da lista, vazio, ou junto com
       // from é 400 (field window, reason invalid).

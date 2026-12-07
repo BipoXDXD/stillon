@@ -154,6 +154,8 @@ function DetalheDoAlvo({ id }: { id: string }) {
   const incidentes = useIncidentes('all', id, 10)
   const [apagando, setApagando] = useState(false)
   const [ocupado, setOcupado] = useState(false)
+  const clonagemEmVoo = useRef(false)
+  const [clonando, setClonando] = useState(false)
   const alternanciaEmVoo = useRef(false)
   const [alternando, setAlternando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
@@ -201,6 +203,25 @@ function DetalheDoAlvo({ id }: { id: string }) {
   useEffect(() => {
     if (sumiuNoPoll) aoSumirNoPoll(sumiuNoPoll)
   }, [sumiuNoPoll])
+
+  async function duplicar() {
+    if (clonagemEmVoo.current) return
+    clonagemEmVoo.current = true
+    setClonando(true)
+    setErro(null)
+    try {
+      const copia = await api.clonarAlvo(id)
+      await qc.invalidateQueries({ queryKey: chave.todosOsAlvos })
+      avisar('Alvo duplicado.')
+      await navegar(noProjeto(`/targets/${copia.id}`))
+    } catch (e) {
+      if (naoEncontrado(e)) await sumiu()
+      else setErro(mensagemDe(e))
+    } finally {
+      clonagemEmVoo.current = false
+      setClonando(false)
+    }
+  }
 
   async function alternar(ativo: boolean) {
     if (alternanciaEmVoo.current) return
@@ -253,6 +274,9 @@ function DetalheDoAlvo({ id }: { id: string }) {
                   <Botao tipo="secundario" asChild>
                     <Link to={noProjeto(`/targets/${id}/edit`)}>Editar</Link>
                   </Botao>
+                  <Botao tipo="secundario" aria-disabled={clonando || undefined} onClick={() => void duplicar()}>
+                    Duplicar
+                  </Botao>
                   <Botao tipo="terciario" aria-disabled={alternando || undefined} onClick={() => void alternar(!a.enabled)}>
                     {a.enabled ? 'Pausar' : 'Retomar'}
                   </Botao>
@@ -284,6 +308,7 @@ function DetalheDoAlvo({ id }: { id: string }) {
                 rotulo="Janela do gráfico"
                 opcoes={OPCOES_DE_JANELA}
                 valor={janela}
+                className="grid w-full grid-cols-3 sm:inline-flex sm:w-auto"
                 // Só a janela muda: os filtros e a ordem da lista seguem na URL, para
                 // o Anterior/Próximo.
                 aoMudar={(j) =>

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -109,6 +111,86 @@ func (s *Service) Create(ctx context.Context, scope tenancy.ProjectScope, in Inp
 		return Target{}, fmt.Errorf("gravar alvo: %w", err)
 	}
 	return f.comoTarget(id, in.Enabled, in.TLSWarn, now), nil
+}
+
+// CloneSuffix marca o nome da cópia.
+const CloneSuffix = " (cópia)"
+
+// Clone grava um alvo novo com a configuração do original (nome com o sufixo,
+// tipo, URL, método, cadência, prazo, status esperado, limiar, aviso TLS,
+// headers re-selados para o novo ID, tags, regra de conteúdo, campos DNS e
+// enabled). Não copia checks, incidentes, target_health nem leitura de TLS:
+// a cópia nasce vencida (next_run_at = now) como uma criação (PermEditMonitors),
+// no projeto do escopo e com user_id = quem duplicou, sujeita às cotas do
+// titular e ao intervalo mínimo do plano.
+func (s *Service) Clone(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID) (Target, error) {
+	novoID, err := uuid.NewV7()
+	if err != nil {
+		return Target{}, fmt.Errorf("gerar id do alvo: %w", err)
+	}
+	now := s.clk.Now()
+	var out Target
+	err = storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
+		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
+			return err
+		}
+		original, err := q.GetTarget(ctx, db.GetTargetParams{ProjectID: atual.ProjectID, ID: id})
+		if err != nil {
+			return naoAchado(err)
+		}
+		tags, err := lerTags(ctx, q, atual.ProjectID, id)
+		if err != nil {
+			return err
+		}
+		var headers map[string]string
+		var sealed []byte
+		if len(original.HeadersEnc) > 0 {
+			headers, err = OpenHeaders(s.box, original.ID, original.HeadersEnc)
+			if err != nil {
+				return err
+			}
+			sealed, err = SealHeaders(s.box, novoID, headers)
+			if err != nil {
+				return err
+			}
+		}
+		f := fieldsDaLinha(original, headers, tags)
+		f.Name = cloneName(original.Name)
+		if err := s.recusarAlvoAcimaDosTetos(ctx, q, atual.ProjectID, &f, true); err != nil {
+			return err
+		}
+		if err := inserirAlvo(ctx, q, atual, f.insertTargetParams(atual, novoID, sealed, original.Enabled, original.TlsWarn, now), f.Tags); err != nil {
+			return err
+		}
+		if err := storage.RecordProjectAudit(ctx, q, atual, now, "target.cloned", "target", novoID); err != nil {
+			return err
+		}
+		out = f.comoTarget(novoID, original.Enabled, original.TlsWarn, now)
+		return nil
+	})
+	var verr *ValidationError
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrLimitReached) || errors.Is(err, ErrContentHostLimit) || errors.As(err, &verr) || erroDeEscopo(err) {
+		return Target{}, err
+	}
+	if err != nil {
+		return Target{}, fmt.Errorf("duplicar alvo: %w", err)
+	}
+	return out, nil
+}
+
+// cloneName põe o sufixo e corta o nome por runa para a cópia caber em
+// maxNameRunes, removendo sobras soltas no ponto de corte (espaços, Cf e
+// marcas combinantes órfãs).
+func cloneName(name string) string {
+	caben := maxNameRunes - utf8.RuneCountInString(CloneSuffix)
+	if runas := []rune(name); len(runas) > caben {
+		name = strings.TrimRightFunc(string(runas[:caben]), soltoNoFim)
+	}
+	return name + CloneSuffix
+}
+
+func soltoNoFim(r rune) bool {
+	return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) || unicode.In(r, unicode.Mn, unicode.Me)
 }
 
 // camposDoCadastro traz o cadastro para os campos do alvo, com os padrões no

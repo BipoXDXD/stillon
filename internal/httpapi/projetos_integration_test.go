@@ -191,6 +191,7 @@ var corpoDaGemea = map[string]any{
 	"POST /api/v1/projects/{projectID}/targets":                                     alvoValido,
 	"PATCH /api/v1/projects/{projectID}/targets/{id}":                               map[string]any{"name": "alterado"},
 	"DELETE /api/v1/projects/{projectID}/targets/{id}":                              nil,
+	"POST /api/v1/projects/{projectID}/targets/{id}/clone":                          nil,
 	"POST /api/v1/projects/{projectID}/incidents/{id}/ack":                          nil,
 	"POST /api/v1/projects/{projectID}/incidents/{id}/updates":                      map[string]any{"status": "investigating", "body": "Verificando."},
 	"POST /api/v1/projects/{projectID}/maintenances":                                map[string]any{"title": "Deploy programado", "message": "Breve pausa.", "starts_at": "2026-09-24T13:00:00Z", "ends_at": "2026-09-24T14:00:00Z", "scope": "all"},
