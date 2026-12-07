@@ -86,6 +86,83 @@ components:
         scope: { type: string, enum: [read, write] }
         last_used_at: { type: [string, "null"], format: date-time }
         created_at: { type: string, format: date-time }
+    Target:
+      type: object
+      required: [id, kind, name, url, method, interval_sec, timeout_ms, expected_status, enabled, header_names, tags, tls_warn, tls_warn_days, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [http, tcp, dns] }
+        name: { type: string }
+        url: { type: string }
+        method: { type: string }
+        interval_sec: { type: integer }
+        timeout_ms: { type: integer }
+        expected_status: { type: integer }
+        degraded_threshold_ms: { type: [integer, "null"] }
+        enabled: { type: boolean }
+        header_names: { type: array, items: { type: string } }
+        tags: { type: array, items: { type: string } }
+        tls_warn: { type: boolean }
+        tls_warn_days: { type: integer, enum: [7, 14, 30] }
+        dns_record_type: { type: [string, "null"], enum: [A, AAAA, CNAME, TXT, MX, null] }
+        dns_expected: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+    CheckPoint:
+      type: object
+      required: [checked_at, status, latency_ms]
+      properties:
+        checked_at: { type: string, format: date-time }
+        status: { type: string, enum: [up, degraded, down] }
+        latency_ms: { type: integer }
+        status_code: { type: [integer, "null"] }
+        error_kind: { type: [string, "null"], description: "Inclui dns_mismatch para alvos DNS." }
+        dns_ms: { type: [integer, "null"] }
+        tcp_ms: { type: [integer, "null"] }
+        tls_ms: { type: [integer, "null"] }
+        ttfb_ms: { type: [integer, "null"] }
+    ChannelRouting:
+      type: object
+      required: [scope, events, tags, target_ids, heartbeat_ids]
+      properties:
+        scope: { type: string, enum: [all, filtered] }
+        events: { type: array, items: { type: string, enum: [opened, resolved, reminder, tls_expiring] } }
+        tags: { type: array, items: { type: string } }
+        target_ids: { type: array, items: { type: string, format: uuid } }
+        heartbeat_ids: { type: array, items: { type: string, format: uuid } }
+    ChannelDelivery:
+      type: object
+      required: [id, target_name, event, status, attempts, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        incident_id: { type: [string, "null"], format: uuid }
+        target_name: { type: string }
+        event: { type: string }
+        status: { type: string, enum: [pending, sent, failed] }
+        attempts: { type: integer }
+        last_error: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+        sent_at: { type: [string, "null"], format: date-time }
+    StatusPageItem:
+      type: object
+      required: [target_id, display_name, group_name]
+      properties:
+        target_id: { type: string, format: uuid }
+        display_name: { type: string }
+        group_name: { type: string }
+    StatusPage:
+      type: object
+      required: [id, slug, title, published, allow_subscriptions, active_subscriber_count, email_enabled, items, public_url, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        title: { type: string }
+        published: { type: boolean }
+        allow_subscriptions: { type: boolean }
+        active_subscriber_count: { type: integer }
+        email_enabled: { type: boolean }
+        items: { type: array, items: { $ref: "#/components/schemas/StatusPageItem" } }
+        public_url: { type: string }
+        created_at: { type: string, format: date-time }
 paths:
   /healthz:
     get:
@@ -637,7 +714,7 @@ paths:
   /api/v1/projects/{projectID}/targets/{id}/checks:
     get:
       tags: [Alvos e SLA]
-      summary: Série de checks ou rollups horários de um alvo
+      summary: Série de checks (com dns_ms, tcp_ms, tls_ms, ttfb_ms) ou rollups horários de um alvo
       security: [{ BearerJWT: [] }, { ProjectAPIKey: [] }]
       parameters:
         - name: projectID
@@ -649,7 +726,17 @@ paths:
           required: true
           schema: { type: string, format: uuid }
       responses:
-        "200": { description: Série temporal }
+        "200":
+          description: Série temporal
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  resolution: { type: string, enum: [raw, 1h] }
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/CheckPoint" }
   /api/v1/projects/{projectID}/incidents:
     get:
       tags: [Incidentes]
@@ -1008,6 +1095,67 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         "204": { description: Canal excluído }
+  /api/v1/projects/{projectID}/channels/{id}/routing:
+    patch:
+      tags: [Canais]
+      summary: Configurar roteamento seletivo de alertas do canal
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - name: projectID
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChannelRouting" }
+      responses:
+        "200": { description: Canal com roteamento atualizado }
+        "403": { description: Papel sem permissão ou uso de API Key }
+  /api/v1/projects/{projectID}/channels/{id}/deliveries:
+    get:
+      tags: [Canais]
+      summary: Listar histórico paginado de entregas do canal
+      security: [{ BearerJWT: [] }, { ProjectAPIKey: [] }]
+      parameters:
+        - name: projectID
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, sent, failed] }
+        - name: event
+          in: query
+          schema: { type: string }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100 }
+      responses:
+        "200":
+          description: Histórico de entregas
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/ChannelDelivery" }
+                  next_cursor: { type: string }
   /api/v1/projects/{projectID}/channels/{id}/verify/resend:
     post:
       tags: [Canais]
@@ -1027,7 +1175,7 @@ paths:
   /api/v1/projects/{projectID}/status-pages:
     get:
       tags: [Status Pages]
-      summary: Listar páginas de status do projeto
+      summary: Listar páginas de status do projeto (inclui email_enabled)
       security: [{ BearerJWT: [] }, { ProjectAPIKey: [] }]
       parameters:
         - name: projectID
@@ -1035,7 +1183,18 @@ paths:
           required: true
           schema: { type: string, format: uuid }
       responses:
-        "200": { description: Páginas de status }
+        "200":
+          description: Páginas de status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, email_enabled]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/StatusPage" }
+                  email_enabled: { type: boolean }
     post:
       tags: [Status Pages]
       summary: Criar página de status
@@ -1063,3 +1222,106 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         "200": { description: Página atualizada }
+  /p/{slug}:
+    get:
+      tags: [Status Pages]
+      summary: Status page pública HTML sem JavaScript (com grupos e formulário de assinatura)
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Página pública HTML }
+  /p/{slug}.atom:
+    get:
+      tags: [Status Pages]
+      summary: Feed Atom 1.0 público de incidentes e manutenções (CORP cross-origin)
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Feed Atom XML }
+  /p/{slug}/summary.json:
+    get:
+      tags: [Status Pages]
+      summary: Resumo JSON público agrupado da status page (CORP cross-origin)
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Resumo JSON público }
+  /p/{slug}/subscribe:
+    post:
+      tags: [Status Pages]
+      summary: Solicitar assinatura por e-mail sem JS (double opt-in)
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Resposta neutra de confirmação enviada }
+        "429": { description: Rate limit ou teto diário atingido }
+  /p/{slug}/confirm/{token}:
+    get:
+      tags: [Status Pages]
+      summary: Tela de confirmação da assinatura sem efeito colateral
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Formulário HTML de confirmação }
+    post:
+      tags: [Status Pages]
+      summary: Confirmar assinatura de e-mail
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Assinatura confirmada }
+  /p/{slug}/unsubscribe/{token}:
+    get:
+      tags: [Status Pages]
+      summary: Tela de cancelamento de assinatura
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Formulário HTML de descadastro }
+    post:
+      tags: [Status Pages]
+      summary: Cancelar assinatura (também compatível com RFC 8058 One-Click)
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Assinatura cancelada }

@@ -83,8 +83,16 @@ func TestAPIKeysSecurityScopesAndCSRF_Integration(t *testing.T) {
 	outro := outroUsuario(t, a)
 	projB := testdb.ProjetoPadrao(t, outro).String()
 
-	// Seed a target in projA so read endpoints have data.
+	// Seed a target and a channel in projA so read endpoints have data.
 	alvoID, incIDs := incidentesDe(t, a, a.userID, dono, 1)
+	esperarVagaNoLimite(a)
+	stCh, corpoCh := lerCru(t, a, http.MethodPost, "/api/v1/projects/"+projA+"/channels", dono, map[string]any{
+		"kind": "webhook", "url": "https://hooks.exemplo.com/api-key-test",
+	})
+	if stCh != http.StatusCreated {
+		t.Fatalf("POST channel (owner) deu %d: %s", stCh, corpoCh)
+	}
+	chID, _ := decodificar(t, corpoCh)["id"].(string)
 
 	readID, readToken := criarChaveViaAPI(t, a, projA, dono, "Leitura CI", "read")
 	_, writeToken := criarChaveViaAPI(t, a, projA, dono, "Escrita CI", "write")
@@ -105,6 +113,7 @@ func TestAPIKeysSecurityScopesAndCSRF_Integration(t *testing.T) {
 		"/api/v1/projects/" + projA + "/heartbeats/cron-preview?expr=0+3+*+*+*&timezone=UTC",
 		"/api/v1/projects/" + projA + "/incidents",
 		"/api/v1/projects/" + projA + "/channels",
+		"/api/v1/projects/" + projA + "/channels/" + chID + "/deliveries",
 		"/api/v1/projects/" + projA + "/status-pages",
 	} {
 		esperarVagaNoLimite(a)
@@ -166,7 +175,11 @@ func TestAPIKeysSecurityScopesAndCSRF_Integration(t *testing.T) {
 		t.Fatalf("PATCH com API key + cookie sem CSRF header deu %d, queria 403: %s", st, corpo)
 	}
 
-	// Write key acts as member: 403 on channels/status-pages mutations.
+	// Write key acts as member: 403 on channels/routing and status-pages mutations.
+	esperarVagaNoLimite(a)
+	if st, corpo := pedirComHeader(t, a, http.MethodPatch, "/api/v1/projects/"+projA+"/channels/"+chID+"/routing", writeToken, "", false, map[string]any{"scope": "all", "events": []string{"opened"}}); st != http.StatusForbidden {
+		t.Fatalf("PATCH channels/routing com chave write deu %d, queria 403: %s", st, corpo)
+	}
 	esperarVagaNoLimite(a)
 	if st, corpo := pedirComHeader(t, a, http.MethodPost, "/api/v1/projects/"+projA+"/status-pages", writeToken, "", false, map[string]any{"slug": "via-key", "title": "Via Key"}); st != http.StatusForbidden {
 		t.Fatalf("POST status-pages com chave write deu %d, queria 403: %s", st, corpo)
