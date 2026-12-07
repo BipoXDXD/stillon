@@ -468,6 +468,25 @@ export type CanalCriado = z.infer<typeof CanalCriado>
 
 export const ListaDeCanais = z.object({ items: z.array(Canal) })
 
+export const StatusDaEntrega = z.union([z.enum(['pending', 'sent', 'failed', 'cancelled']), desconhecido])
+export type StatusDaEntrega = z.infer<typeof StatusDaEntrega>
+
+export const EventoDaEntrega = z.union([z.enum(['opened', 'resolved', 'reminder', 'tls_expiring']), desconhecido])
+export type EventoDaEntrega = z.infer<typeof EventoDaEntrega>
+
+export const EntregaDeCanal = z.object({
+  id,
+  incident_id: id.nullable(),
+  target_name: z.string(),
+  event: EventoDaEntrega,
+  status: StatusDaEntrega,
+  attempts: z.number().int(),
+  last_error: z.string().nullable(),
+  created_at: instante,
+  sent_at: instante.nullable(),
+})
+export type EntregaDeCanal = z.infer<typeof EntregaDeCanal>
+
 export const ListaDeEntregasDeCanal = z.object({
   items: z.array(EntregaDeCanal),
   next_cursor: z.string().optional(),
