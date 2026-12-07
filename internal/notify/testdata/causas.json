@@ -8,6 +8,7 @@
   "blocked",
   "content_mismatch",
   "content_encoding",
+  "dns_mismatch",
   "unknown",
   "heartbeat_late",
   "heartbeat_failed"

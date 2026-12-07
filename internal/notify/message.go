@@ -19,6 +19,7 @@ var causas = map[string]string{
 	"content_mismatch": "conteúdo da resposta diferente do esperado",
 	"body_limit":       "resposta grande demais para conferir o conteúdo",
 	"content_encoding": "a resposta veio comprimida num formato que o StillOn não lê",
+	"dns_mismatch":     "registro DNS diferente do esperado",
 	"blocked":          "destino bloqueado pela proteção de rede",
 	"unknown":          "erro de rede",
 	// Tarefas: o sinal é dela, e o texto não fala em erro de rede.

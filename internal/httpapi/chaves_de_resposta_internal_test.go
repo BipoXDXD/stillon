@@ -67,7 +67,7 @@ func TestDTOsDeSaidaTemExatamenteAsChavesDoContrato(t *testing.T) {
 		},
 		"item da página": {statusPageItemJSON{}, []string{"display_name", "group_name", "target_id"}},
 		"conta":          {meResponse{}, []string{"created_at", "email", "email_verified", "id", "totp_enabled"}},
-		"check":          {checkResponse{}, []string{"checked_at", "error_kind", "latency_ms", "status", "status_code"}},
+		"check":          {checkResponse{}, []string{"checked_at", "dns_ms", "error_kind", "latency_ms", "status", "status_code", "tcp_ms", "tls_ms", "ttfb_ms"}},
 		"hora da série":  {rollupResponse{}, []string{"bucket", "max_ms", "ok", "p50_ms", "p95_ms", "p99_ms", "total"}},
 		"token":          {tokenResponse{}, []string{"access_token", "expires_in"}},
 		"vínculo Discord": {

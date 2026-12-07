@@ -143,6 +143,7 @@ type convite struct {
 
 type alvo struct {
 	ID                  uuid.UUID         `json:"id"`
+	Kind                string            `json:"kind"`
 	Name                string            `json:"name"`
 	URL                 string            `json:"url"`
 	Method              string            `json:"method"`
@@ -158,6 +159,8 @@ type alvo struct {
 	ContentMode         *string           `json:"content_mode"`
 	ContentValue        *string           `json:"content_value"`
 	ContentJSONPointer  *string           `json:"content_json_pointer"`
+	DNSRecordType       *string           `json:"dns_record_type"`
+	DNSExpected         *string           `json:"dns_expected"`
 	Tags                []string          `json:"tags"`
 }
 
@@ -585,11 +588,12 @@ func (s *Servico) lerAlvos(ctx context.Context, q *db.Queries, projectID uuid.UU
 				nomes[nome] = omitido
 			}
 			a := alvo{
-				ID: t.ID, Name: t.Name, URL: t.URL, Method: t.Method, IntervalSec: t.IntervalSec,
+				ID: t.ID, Kind: t.Kind, Name: t.Name, URL: t.URL, Method: t.Method, IntervalSec: t.IntervalSec,
 				TimeoutMS: t.TimeoutMS, ExpectedStatus: t.ExpectedStatus, Headers: nomes,
 				DegradedThresholdMS: t.DegradedThresholdMS, Enabled: t.Enabled, CreatedAt: t.CreatedAt,
 				TLSWarn: t.TlsWarn, TLSWarnDays: t.TlsWarnDays, ContentMode: t.ContentMode, ContentValue: t.ContentValue,
-				ContentJSONPointer: t.ContentJsonPointer, Tags: tags[t.ID],
+				ContentJSONPointer: t.ContentJsonPointer, DNSRecordType: t.DnsRecordType, DNSExpected: t.DnsExpected,
+				Tags: tags[t.ID],
 			}
 			if a.Tags == nil {
 				a.Tags = []string{}

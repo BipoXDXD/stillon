@@ -6,8 +6,10 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/BipoXDXD/stillon/internal/prober/safedial"
@@ -78,6 +80,7 @@ var forbiddenHeaders = map[string]bool{
 
 // fields é o alvo em validação: a união do que Input e Patch conseguem mexer.
 type fields struct {
+	Kind                TargetKind
 	Name                string
 	URL                 string
 	Method              string
@@ -90,6 +93,8 @@ type fields struct {
 	Headers             map[string]string
 	Tags                []string
 	ContentRule         *ContentRule
+	DNSRecordType       *string
+	DNSExpected         *string
 
 	// urlGravada é a URL que a linha já tem, vazia no cadastro. Um alvo
 	// gravado antes da recusa de HostInstavelNoIDNA continua administrável: o
@@ -97,33 +102,65 @@ type fields struct {
 	urlGravada string
 }
 
+var allowedDNSRecordTypes = []string{
+	string(DNSA), string(DNSAAAA), string(DNSCNAME), string(DNSTXT), string(DNSMX),
+}
+
+const maxDNSExpectedRunes = 255
+
 // validate confere todos os campos e acumula todos os erros, para que o
 // cliente corrija tudo numa passada. Normaliza no lugar: nome e URL sem
 // espaço nas pontas, método em maiúscula, nomes de header canônicos.
 func validate(f *fields) *ValidationError {
 	var v ValidationError
 
+	f.Kind = TargetKind(strings.ToLower(strings.TrimSpace(string(f.Kind))))
+	if f.Kind == "" {
+		f.Kind = KindHTTP
+	}
+	kindValido := f.Kind == KindHTTP || f.Kind == KindTCP || f.Kind == KindDNS
+	if !kindValido {
+		v.add("kind", ReasonInvalid)
+	}
+
 	f.Name = strings.TrimSpace(f.Name)
 	v.addSe("name", motivoDoNome(f.Name))
 
 	f.URL = strings.TrimSpace(f.URL)
-	v.addSe("url", motivoDaURL(f.URL, f.urlGravada))
+	if kindValido {
+		v.addSe("url", motivoDaURLPorTipo(f.Kind, f.URL, f.urlGravada))
+	}
 
-	f.Method = strings.ToUpper(f.Method)
-	if !slices.Contains(allowedMethods, f.Method) {
-		v.add("method", ReasonInvalid)
+	if f.Kind == KindHTTP {
+		f.Method = strings.ToUpper(f.Method)
+		if !slices.Contains(allowedMethods, f.Method) {
+			v.add("method", ReasonInvalid)
+		}
+	} else {
+		f.Method = DefaultMethod
 	}
 
 	v.addSe("interval_sec", motivoDoIntervalo(f.IntervalSec))
 	v.addSe("timeout_ms", motivoDoTimeout(f.TimeoutMS, f.IntervalSec))
-	v.addSe("expected_status", motivoDoStatusEsperado(f.ExpectedStatus))
+	if f.Kind == KindHTTP {
+		v.addSe("expected_status", motivoDoStatusEsperado(f.ExpectedStatus))
+	} else {
+		f.ExpectedStatus = DefaultExpectedStatus
+	}
 	v.addSe("degraded_threshold_ms", motivoDoLimiarDegradado(f.DegradedThresholdMS))
 	v.addSe("tls_warn_days", motivoDoTLSWarnDays(f.TLSWarnDays, f.SetTLSWarnDays))
 
-	if h, motivo := normalizeHeaders(f.Headers); motivo != "" {
-		v.add("headers", motivo)
+	if f.Kind == KindHTTP {
+		if h, motivo := normalizeHeaders(f.Headers); motivo != "" {
+			v.add("headers", motivo)
+		} else {
+			f.Headers = h
+		}
 	} else {
-		f.Headers = h
+		if len(f.Headers) > 0 {
+			v.add("headers", ReasonForbidden)
+		}
+		f.Headers = nil
 	}
 
 	if t, motivo := rotulo.NormalizeTags(f.Tags); motivo != "" {
@@ -132,14 +169,153 @@ func validate(f *fields) *ValidationError {
 		f.Tags = t
 	}
 
-	// Depois do método e dos headers: a regra se confere contra os dois já
-	// normalizados.
-	validateContentRule(f, &v)
+	if f.Kind == KindHTTP {
+		// Depois do método e dos headers: a regra se confere contra os dois já
+		// normalizados.
+		validateContentRule(f, &v)
+	} else if f.ContentRule != nil {
+		v.add("content_rule", ReasonForbidden)
+	}
+
+	validateDNSFields(f, &v)
 
 	if len(v.Fields) == 0 {
 		return nil
 	}
 	return &v
+}
+
+func validateDNSFields(f *fields, v *ValidationError) {
+	if f.Kind != KindDNS {
+		if f.DNSRecordType != nil && strings.TrimSpace(*f.DNSRecordType) != "" {
+			v.add("dns_record_type", ReasonForbidden)
+		}
+		if f.DNSExpected != nil && strings.TrimSpace(*f.DNSExpected) != "" {
+			v.add("dns_expected", ReasonForbidden)
+		}
+		f.DNSRecordType = nil
+		f.DNSExpected = nil
+		return
+	}
+
+	if f.DNSRecordType == nil || strings.TrimSpace(*f.DNSRecordType) == "" {
+		v.add("dns_record_type", ReasonRequired)
+	} else {
+		rec := strings.ToUpper(strings.TrimSpace(*f.DNSRecordType))
+		if !slices.Contains(allowedDNSRecordTypes, rec) {
+			v.add("dns_record_type", ReasonInvalid)
+		} else {
+			f.DNSRecordType = &rec
+		}
+	}
+
+	if f.DNSExpected != nil {
+		exp := strings.TrimSpace(*f.DNSExpected)
+		switch {
+		case exp == "":
+			f.DNSExpected = nil
+		case utf8.RuneCountInString(exp) > maxDNSExpectedRunes:
+			v.add("dns_expected", ReasonTooLong)
+		case !utf8.ValidString(exp) || strings.IndexFunc(exp, unicode.IsControl) >= 0:
+			v.add("dns_expected", ReasonInvalid)
+		default:
+			f.DNSExpected = &exp
+		}
+	}
+}
+
+func motivoDaURLPorTipo(kind TargetKind, raw, urlGravada string) string {
+	switch kind {
+	case KindTCP:
+		return motivoDaURLTCP(raw, urlGravada)
+	case KindDNS:
+		return motivoDaURLDNS(raw, urlGravada)
+	default:
+		return motivoDaURL(raw, urlGravada)
+	}
+}
+
+func motivoDaURLTCP(raw, urlGravada string) string {
+	if raw == "" {
+		return ReasonRequired
+	}
+	if len(raw) > maxURLBytes {
+		return ReasonTooLong
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != string(KindTCP) || u.User != nil ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return ReasonInvalid
+	}
+	port := u.Port()
+	if port == "" {
+		return ReasonInvalid
+	}
+	p, err := strconv.Atoi(port)
+	if err != nil || p < 1 || p > 65535 {
+		return ReasonInvalid
+	}
+	if motivo := validarHostComum(u.Hostname()); motivo != "" {
+		return motivo
+	}
+	if raw != urlGravada && safedial.HostInstavelNoIDNA(raw) {
+		return ReasonInvalid
+	}
+	return ""
+}
+
+func motivoDaURLDNS(raw, urlGravada string) string {
+	if raw == "" {
+		return ReasonRequired
+	}
+	if len(raw) > maxURLBytes {
+		return ReasonTooLong
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != string(KindDNS) || u.User != nil || u.Port() != "" ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return ReasonInvalid
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host == "" {
+		return ReasonInvalid
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return ReasonForbidden
+	}
+	if safedial.TerminaEmNumero(host) {
+		return ReasonInvalid
+	}
+	if safedial.IsBlockedDNSHost(host) {
+		return ReasonForbidden
+	}
+	if raw != urlGravada && safedial.HostInstavelNoIDNA(raw) {
+		return ReasonInvalid
+	}
+	return ""
+}
+
+func validarHostComum(rawHost string) string {
+	host := strings.TrimSuffix(strings.ToLower(rawHost), ".")
+	if host == "" {
+		return ReasonInvalid
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if safedial.AllowIP(ip) != nil {
+			return ReasonForbidden
+		}
+		return ""
+	}
+	if safedial.TerminaEmNumero(host) {
+		return ReasonInvalid
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return ReasonForbidden
+	}
+	if safedial.IsSingleLabel(host) {
+		return ReasonForbidden
+	}
+	return ""
 }
 
 // motivoDoNome recebe o nome já sem espaço nas pontas.
@@ -252,43 +428,7 @@ func checkURL(raw string) string {
 	if err != nil {
 		return ReasonInvalid
 	}
-	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
-	// "http://:8080/" passa pelo parser com Hostname() vazio: não há destino.
-	if host == "" {
-		return ReasonInvalid
-	}
-	if ip, err := netip.ParseAddr(host); err == nil {
-		if safedial.AllowIP(ip) != nil {
-			return ReasonForbidden
-		}
-		return ""
-	}
-	// Host que termina em número é IPv4 fora da forma a.b.c.d (2130706433,
-	// 0x7f.1, 127.1): o resolver do sistema o lê como IP, o Go puro o manda ao
-	// DNS, e o cadastro não tem como saber qual dos dois vai sondá-lo.
-	if terminaEmNumero(host) {
-		return ReasonInvalid
-	}
-	// RFC 6761: localhost e todo *.localhost resolvem para loopback.
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
-		return ReasonForbidden
-	}
-	// Nome sem ponto (db, intranet) é da rede interna. O dial também o
-	// barra; a recusa aqui só dá a resposta já no cadastro.
-	if safedial.IsSingleLabel(host) {
-		return ReasonForbidden
-	}
-	return ""
-}
-
-// terminaEmNumero é a regra "ends in a number" do WHATWG URL: o último rótulo
-// só com dígitos, ou 0x seguido de hexadecimal, faz do host um IPv4.
-func terminaEmNumero(host string) bool {
-	rotulo := host[strings.LastIndexByte(host, '.')+1:]
-	if hexa, ok := strings.CutPrefix(rotulo, "0x"); ok {
-		return strings.Trim(hexa, "0123456789abcdef") == ""
-	}
-	return rotulo != "" && strings.Trim(rotulo, "0123456789") == ""
+	return validarHostComum(u.Hostname())
 }
 
 func normalizeHeaders(in map[string]string) (map[string]string, string) {

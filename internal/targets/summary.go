@@ -22,6 +22,7 @@ const SparkHours = 24
 // Summary é um alvo como o dashboard o mostra (GET /targets/summary).
 type Summary struct {
 	ID      uuid.UUID
+	Kind    TargetKind
 	Name    string
 	Enabled bool
 	State   targetstate.State
@@ -183,8 +184,12 @@ type resumoBase struct {
 func montarResumos(alvos []db.ListTargetSummariesRow, b resumoBase) []Summary {
 	out := make([]Summary, 0, len(alvos))
 	for _, a := range alvos {
+		kind := TargetKind(a.Kind)
+		if kind == "" {
+			kind = KindHTTP
+		}
 		sm := Summary{
-			ID: a.ID, Name: a.Name, Enabled: a.Enabled, OpenIncidentID: a.OpenIncidentID,
+			ID: a.ID, Kind: kind, Name: a.Name, Enabled: a.Enabled, OpenIncidentID: a.OpenIncidentID,
 			State: targetstate.Current(a.Enabled, time.Duration(a.IntervalSec)*time.Second,
 				a.LastStatus, a.LastCheckedAt, b.agora),
 			Tags:  tagsDoAlvo(b.tags, a.ID),

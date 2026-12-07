@@ -31,7 +31,7 @@ func TestSummaryRouteReturnsTheContractShape(t *testing.T) {
 		t.Fatalf("%d itens, queria 1: %s", len(corpo.Items), cru)
 	}
 	item := corpo.Items[0]
-	chaves := []string{"id", "name", "enabled", "state", "last_checked_at", "last_latency_ms",
+	chaves := []string{"id", "kind", "name", "enabled", "state", "last_checked_at", "last_latency_ms",
 		"uptime_24h", "open_incident_id", "tags", "spark"}
 	if len(item) != len(chaves) {
 		t.Errorf("item com %d chaves, queria %d: %s", len(item), len(chaves), cru)

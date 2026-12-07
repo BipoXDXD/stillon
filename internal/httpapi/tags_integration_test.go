@@ -241,8 +241,8 @@ func TestAlvoTemExatamenteAsChavesDoContrato(t *testing.T) {
 	userID := outroUsuario(t, a)
 	token := tokenDe(t, a, userID)
 	queria := []string{
-		"content_rule", "created_at", "degraded_threshold_ms", "enabled", "expected_status", "header_names", "id",
-		"interval_sec", "method", "name", "tags", "timeout_ms", "tls", "tls_warn", "tls_warn_days", "url",
+		"content_rule", "created_at", "degraded_threshold_ms", "dns_expected", "dns_record_type", "enabled", "expected_status", "header_names", "id",
+		"interval_sec", "kind", "method", "name", "tags", "timeout_ms", "tls", "tls_warn", "tls_warn_days", "url",
 	}
 	queriaNaRegra := []string{"json_pointer", "mode", "value"}
 	chaves := func(onde, cru string) {
