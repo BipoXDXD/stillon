@@ -23,6 +23,13 @@ SELECT id, project_id, name, prefix, scope, created_by, last_used_at, revoked_at
  WHERE project_id = sqlc.arg(project_id)::uuid AND revoked_at IS NULL
  ORDER BY created_at DESC, id DESC;
 
+-- Exportação LGPD: inclui ativas e revogadas; nunca seleciona key_hash.
+-- name: ListTodasChavesProjeto :many
+SELECT id, project_id, name, prefix, scope, created_by, last_used_at, revoked_at, created_at
+  FROM project_api_keys
+ WHERE project_id = sqlc.arg(project_id)::uuid
+ ORDER BY created_at DESC, id DESC;
+
 -- name: RevokeChaveProjeto :execrows
 UPDATE project_api_keys
    SET revoked_at = sqlc.arg(now)::timestamptz

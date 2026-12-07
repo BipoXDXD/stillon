@@ -78,6 +78,7 @@ func (h *BadgeHandlers) Badge(w http.ResponseWriter, r *http.Request) {
 	hd.Set("Cache-Control", badgeCachePublico)
 	hd.Set("Content-Security-Policy", badgeCSP)
 	hd.Set("X-Content-Type-Options", "nosniff")
+	hd.Set("Cross-Origin-Resource-Policy", "cross-origin")
 	hd.Set("Content-Length", strconv.Itoa(len(svg)))
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {

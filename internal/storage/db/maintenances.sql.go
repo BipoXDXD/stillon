@@ -224,6 +224,79 @@ func (q *Queries) InsertStatusUpdate(ctx context.Context, arg InsertStatusUpdate
 	return i, err
 }
 
+const listAllMaintenanceWindowsForExport = `-- name: ListAllMaintenanceWindowsForExport :many
+SELECT id, project_id, title, message, starts_at, ends_at, scope, created_by, created_at
+  FROM maintenance_windows
+ WHERE project_id = $1::uuid
+ ORDER BY starts_at DESC, id DESC
+`
+
+func (q *Queries) ListAllMaintenanceWindowsForExport(ctx context.Context, projectID uuid.UUID) ([]MaintenanceWindow, error) {
+	rows, err := q.db.Query(ctx, listAllMaintenanceWindowsForExport, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MaintenanceWindow
+	for rows.Next() {
+		var i MaintenanceWindow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Title,
+			&i.Message,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.Scope,
+			&i.CreatedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllStatusUpdatesForExport = `-- name: ListAllStatusUpdatesForExport :many
+SELECT id, project_id, incident_id, maintenance_id, status, body, created_by, created_at
+  FROM status_updates
+ WHERE project_id = $1::uuid
+ ORDER BY created_at DESC, id DESC
+`
+
+func (q *Queries) ListAllStatusUpdatesForExport(ctx context.Context, projectID uuid.UUID) ([]StatusUpdate, error) {
+	rows, err := q.db.Query(ctx, listAllStatusUpdatesForExport, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StatusUpdate
+	for rows.Next() {
+		var i StatusUpdate
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.IncidentID,
+			&i.MaintenanceID,
+			&i.Status,
+			&i.Body,
+			&i.CreatedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMaintenanceWindowTargets = `-- name: ListMaintenanceWindowTargets :many
 SELECT mwt.maintenance_id, mwt.target_id
   FROM maintenance_window_targets mwt

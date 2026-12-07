@@ -4,12 +4,13 @@
 // em que a pessoa é owner, os recursos.
 //
 // Nunca entram: hash de senha, segredo TOTP, códigos de recuperação, hashes
-// de token, ip_hash, a URL do webhook (vai só o hint), os valores dos headers
-// (vão só os nomes, com o valor "[omitido]"), o token de ping e os checks
-// brutos. Do vínculo Discord saem só o DiscordID, o nome e as datas: nunca o
-// servidor, o cargo, a falha do worker nem o contador. Os DTOs são deste
-// pacote: um campo novo numa query não entra na exportação sem passar por
-// aqui.
+// de token, key_hash de API keys, ip_hash, a URL do webhook (vai só o hint),
+// segredos de assinatura de webhook (signing_secret_enc), os valores dos
+// headers (vão só os nomes, com o valor "[omitido]"), o token de ping e os
+// checks brutos. Do vínculo Discord saem só o DiscordID, o nome e as datas:
+// nunca o servidor, o cargo, a falha do worker nem o contador. Os DTOs são
+// deste pacote: um campo novo numa query não entra na exportação sem passar
+// por aqui.
 package exportacao
 
 import (
@@ -111,17 +112,20 @@ type pertenca struct {
 }
 
 type projeto struct {
-	ID          uuid.UUID        `json:"id"`
-	Name        string           `json:"name"`
-	IsDefault   bool             `json:"is_default"`
-	CreatedAt   time.Time        `json:"created_at"`
-	Members     []membro         `json:"members"`
-	Invitations []convite        `json:"invitations"`
-	Targets     []alvo           `json:"targets"`
-	Heartbeats  []heartbeat      `json:"heartbeats"`
-	Channels    []canal          `json:"channels"`
-	StatusPages []paginaDeStatus `json:"status_pages"`
-	Incidents   []incidente      `json:"incidents"`
+	ID            uuid.UUID             `json:"id"`
+	Name          string                `json:"name"`
+	IsDefault     bool                  `json:"is_default"`
+	CreatedAt     time.Time             `json:"created_at"`
+	Members       []membro              `json:"members"`
+	Invitations   []convite             `json:"invitations"`
+	Targets       []alvo                `json:"targets"`
+	Heartbeats    []heartbeat           `json:"heartbeats"`
+	Channels      []canal               `json:"channels"`
+	StatusPages   []paginaDeStatus      `json:"status_pages"`
+	Incidents     []incidente           `json:"incidents"`
+	Maintenances  []manutencao          `json:"maintenances"`
+	StatusUpdates []atualizacaoDeStatus `json:"status_updates"`
+	ChavesProjeto []chaveProjeto        `json:"api_keys"`
 	// "rollups" fecha o objeto e não mora aqui: escreverProjeto o emite alvo
 	// a alvo, sem guardar o histórico do projeto inteiro na memória.
 }
@@ -202,6 +206,36 @@ type incidente struct {
 	ResolvedAt  *time.Time `json:"resolved_at"`
 	Cause       string     `json:"cause"`
 	AckAt       *time.Time `json:"ack_at"`
+}
+
+type manutencao struct {
+	ID        uuid.UUID   `json:"id"`
+	Title     string      `json:"title"`
+	Message   string      `json:"message"`
+	StartsAt  time.Time   `json:"starts_at"`
+	EndsAt    time.Time   `json:"ends_at"`
+	Scope     string      `json:"scope"`
+	TargetIDs []uuid.UUID `json:"target_ids"`
+	CreatedAt time.Time   `json:"created_at"`
+}
+
+type atualizacaoDeStatus struct {
+	ID            uuid.UUID  `json:"id"`
+	IncidentID    *uuid.UUID `json:"incident_id"`
+	MaintenanceID *uuid.UUID `json:"maintenance_id"`
+	Status        string     `json:"status"`
+	Body          string     `json:"body"`
+	CreatedAt     time.Time  `json:"created_at"`
+}
+
+type chaveProjeto struct {
+	ID         uuid.UUID  `json:"id"`
+	Name       string     `json:"name"`
+	Prefix     string     `json:"prefix"`
+	Scope      string     `json:"scope"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+	RevokedAt  *time.Time `json:"revoked_at"`
 }
 
 type rollup struct {
@@ -495,6 +529,15 @@ func (s *Servico) lerRecursos(ctx context.Context, q *db.Queries, esc tenancy.Pr
 	if p.Incidents, err = lerIncidentes(ctx, q, id, p.Heartbeats); err != nil {
 		return p, err
 	}
+	if p.Maintenances, err = lerManutencoes(ctx, q, id); err != nil {
+		return p, err
+	}
+	if p.StatusUpdates, err = lerAtualizacoesDeStatus(ctx, q, id); err != nil {
+		return p, err
+	}
+	if p.ChavesProjeto, err = lerChavesProjeto(ctx, q, id); err != nil {
+		return p, err
+	}
 	return p, nil
 }
 
@@ -676,6 +719,92 @@ func lerIncidentes(ctx context.Context, q *db.Queries, projectID uuid.UUID, hbs 
 	return out, nil
 }
 
+func lerManutencoes(ctx context.Context, q *db.Queries, projectID uuid.UUID) ([]manutencao, error) {
+	linhas, err := q.ListAllMaintenanceWindowsForExport(ctx, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("listar manutenções: %w", err)
+	}
+	out := make([]manutencao, 0, len(linhas))
+	if len(linhas) == 0 {
+		return out, nil
+	}
+
+	ids := make([]uuid.UUID, 0, len(linhas))
+	for _, m := range linhas {
+		ids = append(ids, m.ID)
+	}
+	alvosPorManut := make(map[uuid.UUID][]uuid.UUID, len(ids))
+	if len(ids) > 0 {
+		alvos, err := q.ListMaintenanceWindowTargets(ctx, db.ListMaintenanceWindowTargetsParams{
+			ProjectID:      projectID,
+			MaintenanceIds: ids,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("listar alvos das manutenções: %w", err)
+		}
+		for _, a := range alvos {
+			alvosPorManut[a.MaintenanceID] = append(alvosPorManut[a.MaintenanceID], a.TargetID)
+		}
+	}
+
+	for _, m := range linhas {
+		targetIDs := alvosPorManut[m.ID]
+		if targetIDs == nil {
+			targetIDs = []uuid.UUID{}
+		}
+		out = append(out, manutencao{
+			ID:        m.ID,
+			Title:     m.Title,
+			Message:   m.Message,
+			StartsAt:  m.StartsAt,
+			EndsAt:    m.EndsAt,
+			Scope:     m.Scope,
+			TargetIDs: targetIDs,
+			CreatedAt: m.CreatedAt,
+		})
+	}
+	return out, nil
+}
+
+func lerAtualizacoesDeStatus(ctx context.Context, q *db.Queries, projectID uuid.UUID) ([]atualizacaoDeStatus, error) {
+	linhas, err := q.ListAllStatusUpdatesForExport(ctx, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("listar atualizações de status: %w", err)
+	}
+	out := make([]atualizacaoDeStatus, 0, len(linhas))
+	for _, u := range linhas {
+		out = append(out, atualizacaoDeStatus{
+			ID:            u.ID,
+			IncidentID:    u.IncidentID,
+			MaintenanceID: u.MaintenanceID,
+			Status:        u.Status,
+			Body:          u.Body,
+			CreatedAt:     u.CreatedAt,
+		})
+	}
+	return out, nil
+}
+
+func lerChavesProjeto(ctx context.Context, q *db.Queries, projectID uuid.UUID) ([]chaveProjeto, error) {
+	linhas, err := q.ListTodasChavesProjeto(ctx, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("listar chaves do projeto: %w", err)
+	}
+	out := make([]chaveProjeto, 0, len(linhas))
+	for _, k := range linhas {
+		out = append(out, chaveProjeto{
+			ID:         k.ID,
+			Name:       k.Name,
+			Prefix:     k.Prefix,
+			Scope:      k.Scope,
+			CreatedAt:  k.CreatedAt,
+			LastUsedAt: k.LastUsedAt,
+			RevokedAt:  k.RevokedAt,
+		})
+	}
+	return out, nil
+}
+
 // escritor guarda o primeiro erro de escrita: depois dele, nada mais sai.
 type escritor struct {
 	enc *json.Encoder
@@ -702,7 +831,7 @@ func (e *escritor) objetoAberto(v any) {
 		return
 	}
 	if len(b) < 2 || b[len(b)-1] != '}' {
-		e.err = fmt.Errorf("objetoAberto: %T não é um objeto JSON", v)
+		e.err = errors.New("objetoAberto: valor não é um objeto JSON")
 		return
 	}
 	_, e.err = e.w.Write(b[:len(b)-1])

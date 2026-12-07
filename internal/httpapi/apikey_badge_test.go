@@ -170,6 +170,9 @@ func TestBadgeHandlerSVGSecurityMetricsAnd404(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)
 		}
+		if got := rec.Header().Get("Cross-Origin-Resource-Policy"); got != "cross-origin" {
+			t.Fatalf("Cross-Origin-Resource-Policy = %q, want cross-origin", got)
+		}
 		if got := rec.Header().Get("Content-Type"); got != "image/svg+xml; charset=utf-8" {
 			t.Fatalf("Content-Type = %q", got)
 		}
@@ -178,6 +181,9 @@ func TestBadgeHandlerSVGSecurityMetricsAnd404(t *testing.T) {
 		}
 		if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "default-src 'none'") {
 			t.Fatalf("CSP = %q", got)
+		}
+		if got := rec.Header().Get("Cross-Origin-Resource-Policy"); got != "cross-origin" {
+			t.Fatalf("Cross-Origin-Resource-Policy = %q, want cross-origin", got)
 		}
 		body := rec.Body.String()
 		if !strings.Contains(body, "StillOn") || !strings.Contains(body, "No ar") || !strings.Contains(body, badgeCorNoAr) {
@@ -197,6 +203,9 @@ func TestBadgeHandlerSVGSecurityMetricsAnd404(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)
 		}
+		if got := rec.Header().Get("Cross-Origin-Resource-Policy"); got != "cross-origin" {
+			t.Fatalf("Cross-Origin-Resource-Policy = %q, want cross-origin", got)
+		}
 		body := rec.Body.String()
 		if !strings.Contains(body, "Uptime 90d") || !strings.Contains(body, "99,98%") {
 			t.Fatalf("SVG uptime inesperado: %s", body)
@@ -211,6 +220,9 @@ func TestBadgeHandlerSVGSecurityMetricsAnd404(t *testing.T) {
 			h.ServeHTTP(rec, req)
 			if rec.Code != http.StatusNotFound {
 				t.Errorf("%s deu %d, queria 404", path, rec.Code)
+			}
+			if got := rec.Header().Get("Cross-Origin-Resource-Policy"); got != "same-origin" {
+				t.Errorf("%s Cross-Origin-Resource-Policy = %q, want same-origin", path, got)
 			}
 		}
 	})

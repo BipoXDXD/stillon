@@ -199,6 +199,9 @@ func TestPublicBadgeSVGPublishedVsDraft_Integration(t *testing.T) {
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("badge rascunho deu %d, queria 404", resp.StatusCode)
 	}
+	if corp := resp.Header.Get("Cross-Origin-Resource-Policy"); corp != "same-origin" {
+		t.Fatalf("badge rascunho 404 CORP = %q, queria same-origin", corp)
+	}
 
 	// Publish -> badge returns 200 image/svg+xml.
 	esperarVagaNoLimite(a)
@@ -217,8 +220,24 @@ func TestPublicBadgeSVGPublishedVsDraft_Integration(t *testing.T) {
 	if ct := resp.Header.Get("Content-Type"); ct != "image/svg+xml; charset=utf-8" {
 		t.Fatalf("Content-Type = %q", ct)
 	}
+	if corp := resp.Header.Get("Cross-Origin-Resource-Policy"); corp != "cross-origin" {
+		t.Fatalf("badge publicada CORP = %q, queria cross-origin", corp)
+	}
 	if !strings.Contains(string(svgBytes), "<svg") || strings.Contains(string(svgBytes), "<script>") {
 		t.Fatalf("SVG inválido ou sem escape: %s", string(svgBytes))
+	}
+
+	// ?metric=uptime também deve devolver cross-origin.
+	respUp, err := http.Get(a.srv.URL + "/badge/badge-rascunho.svg?metric=uptime")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = respUp.Body.Close()
+	if respUp.StatusCode != http.StatusOK {
+		t.Fatalf("badge uptime deu %d, queria 200", respUp.StatusCode)
+	}
+	if corp := respUp.Header.Get("Cross-Origin-Resource-Policy"); corp != "cross-origin" {
+		t.Fatalf("badge uptime CORP = %q, queria cross-origin", corp)
 	}
 
 	// Sanity: delete project_api_keys leaves no orphan error if user deleted (checked in exclusao_fks_test, here verify UUID parse).

@@ -35,6 +35,12 @@ SELECT id, project_id, title, message, starts_at, ends_at, scope, created_by, cr
  ORDER BY starts_at DESC, id DESC
  LIMIT sqlc.arg(max_rows)::int;
 
+-- name: ListAllMaintenanceWindowsForExport :many
+SELECT id, project_id, title, message, starts_at, ends_at, scope, created_by, created_at
+  FROM maintenance_windows
+ WHERE project_id = sqlc.arg(project_id)::uuid
+ ORDER BY starts_at DESC, id DESC;
+
 -- name: ListMaintenanceWindowTargets :many
 SELECT mwt.maintenance_id, mwt.target_id
   FROM maintenance_window_targets mwt
@@ -73,6 +79,12 @@ SELECT id, project_id, incident_id, maintenance_id, status, body, created_by, cr
   FROM status_updates
  WHERE project_id = sqlc.arg(project_id)::uuid
    AND incident_id = ANY(sqlc.arg(incident_ids)::uuid[])
+ ORDER BY created_at DESC, id DESC;
+
+-- name: ListAllStatusUpdatesForExport :many
+SELECT id, project_id, incident_id, maintenance_id, status, body, created_by, created_at
+  FROM status_updates
+ WHERE project_id = sqlc.arg(project_id)::uuid
  ORDER BY created_at DESC, id DESC;
 
 -- Sondador (app.scope = 'prober'): verifica se há janela de manutenção ativa

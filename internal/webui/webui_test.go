@@ -13,6 +13,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/BipoXDXD/stillon/internal/httpapi/middleware"
 	"github.com/BipoXDXD/stillon/internal/webui"
 )
 
@@ -36,6 +37,7 @@ func distDeTeste() fstest.MapFS {
 		"assets/estranho-1a2b3c.xyz":      {Data: []byte("?")},
 		"fonts/source-sans-3-latin.woff2": {Data: []byte("wOF2")},
 		"favicon.svg":                     {Data: []byte("<svg/>")},
+		"og-stillon.png":                  {Data: []byte("\x89PNG\r\n\x1a\n")},
 		"tema.js":                         {Data: []byte("document.documentElement.classList")},
 		".gitkeep":                        {Data: nil},
 	}
@@ -282,5 +284,32 @@ func TestAceitaGzip(t *testing.T) {
 		if got := webui.AceitaGzip(v); got != quer {
 			t.Errorf("AceitaGzip(%q) = %v, queria %v", v, got, quer)
 		}
+	}
+}
+
+func TestCORPApenasParaOGStillon(t *testing.T) {
+	h := middleware.SecurityHeaders(webui.New(distDeTeste()))
+	casos := []struct {
+		caminho string
+		status  int
+		corp    string
+	}{
+		{"/og-stillon.png", http.StatusOK, "cross-origin"},
+		{"/", http.StatusOK, "same-origin"},
+		{"/favicon.svg", http.StatusOK, "same-origin"},
+		{"/tema.js", http.StatusOK, "same-origin"},
+		{"/assets/index-abc123.js", http.StatusOK, "same-origin"},
+		{"/nao-existe.png", http.StatusNotFound, "same-origin"},
+	}
+	for _, c := range casos {
+		t.Run(c.caminho, func(t *testing.T) {
+			r := pedir(t, h, http.MethodGet, c.caminho)
+			if r.StatusCode != c.status {
+				t.Fatalf("status = %d, queria %d", r.StatusCode, c.status)
+			}
+			if got := r.Header.Get("Cross-Origin-Resource-Policy"); got != c.corp {
+				t.Errorf("Cross-Origin-Resource-Policy = %q, queria %q", got, c.corp)
+			}
+		})
 	}
 }
