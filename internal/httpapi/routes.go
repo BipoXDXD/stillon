@@ -21,6 +21,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/maintenance"
 	"github.com/BipoXDXD/stillon/internal/notify"
 	"github.com/BipoXDXD/stillon/internal/statuspage"
+	"github.com/BipoXDXD/stillon/internal/storage"
 	"github.com/BipoXDXD/stillon/internal/targets"
 	"github.com/BipoXDXD/stillon/internal/tenancy"
 	"github.com/BipoXDXD/stillon/internal/webui"
@@ -134,6 +135,8 @@ type Deps struct {
 	// APIKeys autentica e gerencia chaves de API por projeto. Obrigatório; os
 	// testes sem banco passam apikeys.NewService(nil, clk).
 	APIKeys *apikeys.Service
+	// Audit lê a trilha de auditoria do projeto. Nil usa storage.NewAuditReader(Store.Pool()).
+	Audit AuditReader
 	// PrazoExportacao troca o prazo da rota de exportação; o zero é
 	// prazoExportacao (10 min). Existe para os testes não esperarem minutos.
 	PrazoExportacao time.Duration
@@ -232,6 +235,15 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	exh := NewExportacaoHandlers(d.Exportacao, d.Clock, proxiesDe(cfg), cfg.IPHashKey)
 	cad := NewCadastroHandlers(d.Cadastro, d.Recuperacao, d.Turnstile, d.CadastroPublico, proxiesDe(cfg), cfg.IPHashKey, d.Clock)
 	akh := NewAPIKeyHandlers(d.APIKeys)
+	auditSvc := d.Audit
+	if auditSvc == nil {
+		if d.Store != nil {
+			auditSvc = storage.NewAuditReader(d.Store.Pool())
+		} else {
+			auditSvc = storage.NewAuditReader(nil)
+		}
+	}
+	audh := NewAuditHandlers(auditSvc)
 	authn := middleware.AuthnWithAPIKeys(cfg.JWTSecret, d.Clock, d.APIKeys)
 	// criacao é a trava "sem e-mail confirmado não cria" (403
 	// email_not_verified), em todo POST que cria targets, heartbeats (inclusive
@@ -443,12 +455,13 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	mux.Handle("GET /api/v1/projects/{projectID}/api-keys", noProjeto(akh.List))
 	mux.Handle("POST /api/v1/projects/{projectID}/api-keys", noProjeto(criacao(akh.Create)))
 	mux.Handle("DELETE /api/v1/projects/{projectID}/api-keys/{id}", noProjeto(akh.Revoke))
+	mux.Handle("GET /api/v1/projects/{projectID}/audit-logs", noProjeto(audh.List))
 
 	mux.Handle("GET /api/v1/projects/{projectID}/targets", noProjetoRecurso(th.List))
 	mux.Handle("POST /api/v1/projects/{projectID}/targets", noProjetoRecurso(criacao(th.Create)))
 	// O literal é mais específico que {id} e ganha no ServeMux, sem conflito.
 	mux.Handle("GET /api/v1/projects/{projectID}/targets/summary", noProjetoRecurso(th.Summary))
-	mux.Handle("GET /api/v1/projects/{projectID}/sla-summary", noProjeto(th.SLASummary))
+	mux.Handle("GET /api/v1/projects/{projectID}/sla-summary", noProjetoRecurso(th.SLASummary))
 	mux.Handle("GET /api/v1/projects/{projectID}/targets/{id}", noProjetoRecurso(th.Get))
 	mux.Handle("PATCH /api/v1/projects/{projectID}/targets/{id}", noProjetoRecurso(th.Update))
 	mux.Handle("DELETE /api/v1/projects/{projectID}/targets/{id}", noProjetoRecurso(th.Delete))
@@ -456,12 +469,12 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 
 	mux.Handle("GET /api/v1/projects/{projectID}/incidents", noProjetoRecurso(ih.List))
 	mux.Handle("POST /api/v1/projects/{projectID}/incidents/{id}/ack", noProjetoRecurso(ih.Ack))
-	mux.Handle("POST /api/v1/projects/{projectID}/incidents/{id}/updates", noProjeto(criacao(mwh.AddIncidentUpdate)))
+	mux.Handle("POST /api/v1/projects/{projectID}/incidents/{id}/updates", noProjetoRecurso(criacao(mwh.AddIncidentUpdate)))
 
-	mux.Handle("GET /api/v1/projects/{projectID}/maintenances", noProjeto(mwh.List))
-	mux.Handle("POST /api/v1/projects/{projectID}/maintenances", noProjeto(criacao(mwh.Create)))
-	mux.Handle("DELETE /api/v1/projects/{projectID}/maintenances/{id}", noProjeto(mwh.Delete))
-	mux.Handle("POST /api/v1/projects/{projectID}/maintenances/{id}/updates", noProjeto(criacao(mwh.AddMaintenanceUpdate)))
+	mux.Handle("GET /api/v1/projects/{projectID}/maintenances", noProjetoRecurso(mwh.List))
+	mux.Handle("POST /api/v1/projects/{projectID}/maintenances", noProjetoRecurso(criacao(mwh.Create)))
+	mux.Handle("DELETE /api/v1/projects/{projectID}/maintenances/{id}", noProjetoRecurso(mwh.Delete))
+	mux.Handle("POST /api/v1/projects/{projectID}/maintenances/{id}/updates", noProjetoRecurso(criacao(mwh.AddMaintenanceUpdate)))
 
 	mux.Handle("GET /api/v1/projects/{projectID}/heartbeats", noProjetoRecurso(hb.List))
 	mux.Handle("POST /api/v1/projects/{projectID}/heartbeats", noProjetoRecurso(criacao(hb.Create)))
@@ -516,6 +529,9 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	// A exportação é a mesma cadeia com o prazo dela: o padrão com método e
 	// caminho completo vence "/api/" (e casa também o HEAD, que o semHead recusa).
 	raiz := http.NewServeMux()
+	docsh := NewDocsHandlers()
+	raiz.Handle("GET /api/openapi.yaml", docsPublico(ctx, cfg, d.Clock, docsh.OpenAPI))
+	raiz.Handle("GET /api/docs", docsPublico(ctx, cfg, d.Clock, docsh.Docs))
 	raiz.Handle("GET /api/v1/me/export", cadeiaAPI(mux, prazoDaExportacao, cfg.CORSOrigin, limitadorIP))
 	raiz.Handle("/api/", handler)
 	raiz.Handle("/healthz", handler)

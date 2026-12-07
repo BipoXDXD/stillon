@@ -37,9 +37,9 @@ type eventoDeBloqueio struct {
 	at     time.Time
 }
 
-func eventosDeBloqueio(t *testing.T, a *api) []eventoDeBloqueio {
+func eventosDeBloqueio(t *testing.T, _ *api) []eventoDeBloqueio {
 	t.Helper()
-	rows, err := a.pool.Query(context.Background(),
+	rows, err := testdb.Admin(t).Query(context.Background(),
 		`SELECT user_id, ip_hash, at FROM audit_log WHERE action = $1 ORDER BY at, id`, acaoDeBloqueio)
 	if err != nil {
 		t.Fatal(err)
@@ -59,10 +59,10 @@ func eventosDeBloqueio(t *testing.T, a *api) []eventoDeBloqueio {
 	return eventos
 }
 
-func totalDeAuditoria(t *testing.T, a *api) int {
+func totalDeAuditoria(t *testing.T, _ *api) int {
 	t.Helper()
 	var n int
-	if err := a.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log`).Scan(&n); err != nil {
+	if err := testdb.Admin(t).QueryRow(context.Background(), `SELECT count(*) FROM audit_log`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n

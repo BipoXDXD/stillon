@@ -96,7 +96,10 @@ func (s *Service) Create(ctx context.Context, scope tenancy.ProjectScope, in Inp
 		if err := s.recusarAlvoAcimaDosTetos(ctx, q, atual.ProjectID, &f, in.IntervalSec != 0); err != nil {
 			return err
 		}
-		return inserirAlvo(ctx, q, atual, f.insertTargetParams(atual, id, sealed, in.Enabled, in.TLSWarn, now), f.Tags)
+		if err := inserirAlvo(ctx, q, atual, f.insertTargetParams(atual, id, sealed, in.Enabled, in.TLSWarn, now), f.Tags); err != nil {
+			return err
+		}
+		return storage.RecordProjectAudit(ctx, q, atual, now, "target.created", "target", id)
 	})
 	var verr *ValidationError
 	if errors.Is(err, ErrLimitReached) || errors.Is(err, ErrContentHostLimit) || errors.As(err, &verr) || erroDeEscopo(err) {
@@ -297,7 +300,7 @@ func (s *Service) Update(ctx context.Context, scope tenancy.ProjectScope, id uui
 				return err
 			}
 		}
-		return nil
+		return storage.RecordProjectAudit(ctx, q, atual, s.clk.Now(), "target.updated", "target", id)
 	})
 	if err == nil && slug != "" && s.aoInvalidarPagina != nil {
 		s.aoInvalidarPagina(slug)
@@ -704,7 +707,7 @@ func (s *Service) Delete(ctx context.Context, scope tenancy.ProjectScope, id uui
 		if n == 0 {
 			return ErrNotFound
 		}
-		return nil
+		return storage.RecordProjectAudit(ctx, q, atual, s.clk.Now(), "target.deleted", "target", id)
 	})
 	if err == nil && slug != "" && s.aoInvalidarPagina != nil {
 		s.aoInvalidarPagina(slug)

@@ -112,10 +112,8 @@ para repassá-los ao contêiner. [Cadastro público no runbook](docs/deploy/vps.
 
 - **Landing page pública** em `/`: apresenta os recursos, uma prévia do painel e as cotas do
   plano gratuito, com atalhos para entrar ou criar conta quando o cadastro público está ligado.
-- **Sonda** alvos HTTP (GET, HEAD ou POST) de 30 s a 24 h (piso de 5 min no plano gratuito), com
-  headers cifrados, status esperado, limite de latência para "degradado" e até 8 tags para agrupar e
-  filtrar.
-  Opcionalmente, uma **regra de conteúdo** (`content_rule`) julga os primeiros 64 KiB do corpo:
+- **Sonda** alvos **HTTP** (`GET`, `HEAD` ou `POST`), **TCP** (`tcp://host:porta`) e **DNS** (`dns://hostname` com tipos `A`, `AAAA`, `CNAME`, `TXT`, `MX` e verificação opcional de valor esperado `dns_mismatch`) de 30 s a 24 h (piso de 5 min no plano gratuito), com `safedial` anti-SSRF/anti-DNS-rebinding, breakdown de latência por fase (`dns_ms`, `tcp_ms`, `tls_ms`, `ttfb_ms`), headers cifrados, status esperado, limite de latência para "degradado" e até 8 tags para agrupar e filtrar.
+  Opcionalmente em alvos HTTP, uma **regra de conteúdo** (`content_rule`) julga os primeiros 64 KiB do corpo:
   `contains` e `not_contains` procuram um texto, e `json_equals` compara o escalar apontado por um
   ponteiro JSON (RFC 6901, como `/status`) com um valor. O `json_equals` compara o texto do
   valor, sem olhar o tipo: `1` e `"1"`, `true` e `"true"` são iguais. Regra reprovada é a causa
@@ -141,6 +139,9 @@ para repassá-los ao contêiner. [Cadastro público no runbook](docs/deploy/vps.
   lembretes (Discord a cada 30 min e e-mail a cada 2 h nas primeiras 6 h; depois, a cada 6 h e
   24 h; webhooks não recebem lembretes repetidos). Reconhecer no painel interrompe os lembretes; o
   aviso de que o alvo voltou sai do mesmo jeito.
+  Cada canal suporta **roteamento seletivo** (`PATCH /api/v1/projects/{projectID}/channels/{id}/routing`,
+  `all` ou `filtered` por eventos, tags, alvos e heartbeats) e **histórico paginado de entregas**
+  (`GET /api/v1/projects/{projectID}/channels/{id}/deliveries`).
 - **Janelas de manutenção programada e updates manuais** (`POST /api/v1/projects/{projectID}/maintenances`,
   `/incidents/{id}/updates` e `/maintenances/{id}/updates`): cobrem o projeto inteiro (`scope: "all"`)
   ou alvos escolhidos (`scope: "targets"`), até 10 janelas ativas ou futuras por projeto gratuito
@@ -169,9 +170,13 @@ para repassá-los ao contêiner. [Cadastro público no runbook](docs/deploy/vps.
   curl -fsS -m 10 --retry 3 -X POST https://stillon.tech/ping/SEU-TOKEN       # ou /fail
   backup.sh; curl -fsS -m 10 --retry 3 -X POST https://stillon.tech/ping/SEU-TOKEN/$?   # 0 é sucesso, o resto é falha
   ```
-- **Página de status pública** em `/p/{slug}`, com os alvos que você escolher (tarefas de
+- **Página de status pública** em `/p/{slug}`, com os alvos agrupados por `group_name` (tarefas de
   heartbeat não entram), uptime de 90 dias, incidentes recentes, janelas de manutenção programadas ou
-  em andamento e a timeline manual de updates em HTML puro sem JavaScript.
+  em andamento, timeline manual de updates, **feed Atom** (`/p/{slug}.atom`) e **resumo JSON**
+  (`/p/{slug}/summary.json`) com `Cross-Origin-Resource-Policy: cross-origin` no `200 OK`, e
+  **assinatura por e-mail sem JavaScript** (double opt-in em `/p/{slug}/subscribe`,
+  `/p/{slug}/confirm/{token}` e `/p/{slug}/unsubscribe/{token}` com `List-Unsubscribe: One-Click`),
+  tudo em HTML puro sem JavaScript.
 - **Badges SVG públicos** em `GET /badge/{slug}.svg` (padrão `?metric=status` e opção
   `?metric=uptime` de 90 dias), exclusivamente para status pages publicadas (rascunho ou
   inexistente responde `404`), com cache de 60 s (`public, max-age=60`), CSP
@@ -180,10 +185,16 @@ para repassá-los ao contêiner. [Cadastro público no runbook](docs/deploy/vps.
 - **API Keys por projeto** (`Authorization: Bearer stillon_pk_...`, escopos `read` e `write`, até
   5 chaves ativas por projeto no plano gratuito): geridas em **Membros** (apenas por `owner` em
   sessão humana), exibem o token completo uma única vez e ficam salvas só como hash SHA-256 no
-  Postgres. Atuam estritamente nos recursos operacionais do projeto da chave (`targets`,
-  `incidents` e `ack`, `heartbeats`, `channels`, `status-pages` — sem acesso a `/me`, sessões,
-  membros, convites, CRUD de API Keys, `sla-summary`, `maintenances` ou `updates`, que exigem
+  Postgres. Atuam estritamente nos recursos operacionais do projeto da chave (`targets`, `sla-summary`,
+  `incidents`, `ack` e `updates`, `maintenances*` e `updates`, `heartbeats`, leitura de `channels` e
+  `channels/{id}/deliveries`, leitura de `status-pages` — sem acesso a `/me`, sessões, membros,
+  convites, CRUD de API Keys, `/audit-logs` nem mutações de `channels`/`status-pages`, que exigem
   sessão humana) e, quando usadas sem cookie de sessão, dispensam `X-Requested-With: stillon`.
+- **Trilha de auditoria por projeto e OpenAPI 3.1:** `GET /api/v1/projects/{projectID}/audit-logs`
+  (restrito a `owner` e `manager` em sessão humana, paginado por cursor com filtros `action`/`entity`,
+  selo `API Key` vs `Sessão`, sem `ip_hash`, também incluído na exportação LGPD), especificação
+  canônica OpenAPI 3.1 em `GET /api/openapi.yaml` e referência HTML estática Cohere Clean em
+  `GET /api/docs`.
 - **Painel** com a frase de estado e os problemas primeiro, **onboarding guiado** em 3 passos
   (dispensável) para projetos sem monitores, **faixa de resumo SLA** (`24h`/`7d`/`30d` e latência
   `P50`/`P95` de 24 h via `GET /api/v1/projects/{projectID}/sla-summary`), uma tabela só para alvos

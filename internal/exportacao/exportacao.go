@@ -126,6 +126,7 @@ type projeto struct {
 	Maintenances  []manutencao          `json:"maintenances"`
 	StatusUpdates []atualizacaoDeStatus `json:"status_updates"`
 	ChavesProjeto []chaveProjeto        `json:"api_keys"`
+	AuditLogs     []auditoriaProjeto    `json:"audit_logs"`
 	// "rollups" fecha o objeto e não mora aqui: escreverProjeto o emite alvo
 	// a alvo, sem guardar o histórico do projeto inteiro na memória.
 }
@@ -253,6 +254,18 @@ type chaveProjeto struct {
 	RevokedAt  *time.Time `json:"revoked_at"`
 }
 
+type auditoriaProjeto struct {
+	ID           uuid.UUID  `json:"id"`
+	Action       string     `json:"action"`
+	Entity       *string    `json:"entity"`
+	EntityID     *uuid.UUID `json:"entity_id"`
+	ActorType    string     `json:"actor_type"`
+	ActorEmail   *string    `json:"actor_email"`
+	APIKeyID     *uuid.UUID `json:"api_key_id"`
+	APIKeyPrefix *string    `json:"api_key_prefix"`
+	At           time.Time  `json:"at"`
+}
+
 type rollup struct {
 	TargetID uuid.UUID `json:"target_id"`
 	Bucket   time.Time `json:"bucket"`
@@ -340,9 +353,9 @@ func (s *Servico) Escrever(ctx context.Context, userID uuid.UUID, ipHash []byte,
 
 func (s *Servico) lerPessoal(ctx context.Context, userID uuid.UUID, ipHash []byte) (pessoal, error) {
 	p := pessoal{geradoEm: s.clk.Now().UTC()}
-	// users e audit_log não têm RLS (o filtro por id é a barreira); sessions
-	// (00029), discord_links e project_members abrem pelo app.user_id do
-	// escopo do usuário.
+	// users e audit_log (quando app.project_id está vazio) abrem pelo
+	// app.user_id do escopo do usuário; sessions (00029), discord_links e
+	// project_members também.
 	err := storage.InUserTx(ctx, s.pool, userID, func(q *db.Queries) error {
 		r, err := q.GetAccount(ctx, userID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -551,6 +564,9 @@ func (s *Servico) lerRecursos(ctx context.Context, q *db.Queries, esc tenancy.Pr
 		return p, err
 	}
 	if p.ChavesProjeto, err = lerChavesProjeto(ctx, q, id); err != nil {
+		return p, err
+	}
+	if p.AuditLogs, err = lerAuditLogsProjeto(ctx, q, id); err != nil {
 		return p, err
 	}
 	return p, nil
@@ -881,6 +897,45 @@ func lerChavesProjeto(ctx context.Context, q *db.Queries, projectID uuid.UUID) (
 		})
 	}
 	return out, nil
+}
+
+func lerAuditLogsProjeto(ctx context.Context, q *db.Queries, projectID uuid.UUID) ([]auditoriaProjeto, error) {
+	out := []auditoriaProjeto{}
+	var cursorAt *time.Time
+	var cursorID *uuid.UUID
+	for {
+		linhas, err := q.ListProjectAuditLogs(ctx, db.ListProjectAuditLogsParams{
+			ProjectID: projectID,
+			CursorAt:  cursorAt,
+			CursorID:  cursorID,
+			MaxRows:   pagina,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("listar auditoria do projeto: %w", err)
+		}
+		for _, r := range linhas {
+			e := storage.ProjectAuditEntryFromRow(r)
+			out = append(out, auditoriaProjeto{
+				ID:           e.ID,
+				Action:       e.Action,
+				Entity:       e.Entity,
+				EntityID:     e.EntityID,
+				ActorType:    e.ActorType,
+				ActorEmail:   e.ActorEmail,
+				APIKeyID:     e.APIKeyID,
+				APIKeyPrefix: e.APIKeyPrefix,
+				At:           e.At,
+			})
+		}
+		if len(linhas) < int(pagina) {
+			return out, nil
+		}
+		ultimo := linhas[len(linhas)-1]
+		at := ultimo.At
+		id := ultimo.ID
+		cursorAt = &at
+		cursorID = &id
+	}
 }
 
 // escritor guarda o primeiro erro de escrita: depois dele, nada mais sai.

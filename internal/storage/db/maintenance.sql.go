@@ -118,7 +118,7 @@ type DeleteOldAuditParams struct {
 	Batch  int32
 }
 
-// audit_log e sessions não têm RLS.
+// sessions não tem RLS; audit_log libera DELETE ao escopo prober pela política audit_log_prober_delete.
 func (q *Queries) DeleteOldAudit(ctx context.Context, arg DeleteOldAuditParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteOldAudit, arg.Cutoff, arg.Batch)
 	if err != nil {

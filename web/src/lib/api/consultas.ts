@@ -49,6 +49,8 @@ export const chaves = {
       membros: [...p, 'members'] as const,
       convites: [...p, 'invitations'] as const,
       chavesAPI: [...p, 'api-keys'] as const,
+      auditoria: (action?: string, entity?: string, limit?: number) =>
+        [...p, 'audit-logs', action ?? '', entity ?? '', limit ?? 0] as const,
     }
   },
 }
@@ -387,4 +389,22 @@ export function useChavesAPI() {
   const { api, chave } = useDoProjeto()
   const podeVer = usePode('manage_members')
   return useQuery({ queryKey: chave.chavesAPI, queryFn: ({ signal }) => api.chavesAPI(signal), enabled: podeVer })
+}
+
+// Ver auditoria é de manager para cima: member e viewer receberiam 403, e a
+// consulta nem sai.
+export function useAuditoria(filtro: { action?: string; entity?: string; limit?: number } = {}) {
+  const { api, chave } = useDoProjeto()
+  const podeVer = usePode('view_audit')
+  return useInfiniteQuery({
+    queryKey: chave.auditoria(filtro.action, filtro.entity, filtro.limit),
+    queryFn: ({ pageParam, signal }) =>
+      api.auditoria(
+        { action: filtro.action, entity: filtro.entity, cursor: pageParam, limit: filtro.limit },
+        signal,
+      ),
+    initialPageParam: PRIMEIRA_PAGINA,
+    getNextPageParam: (ultima) => ultima.next_cursor,
+    enabled: podeVer,
+  })
 }

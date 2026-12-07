@@ -42,6 +42,7 @@ const (
 	PermManageChannels                         // canais de aviso
 	PermManageStatusPage                       // status page
 	PermInviteBasic                            // convidar member e viewer
+	PermViewAudit                              // ler trilha de auditoria do projeto
 	PermManageMembers                          // membros, papéis, convites de manager/owner
 	PermManageProject                          // renomear e excluir
 )
@@ -51,9 +52,9 @@ var permissoes = map[Role]map[Permission]bool{
 	RoleViewer: conjunto(PermRead),
 	RoleMember: conjunto(PermRead, PermEditMonitors),
 	RoleManager: conjunto(PermRead, PermEditMonitors,
-		PermManageChannels, PermManageStatusPage, PermInviteBasic),
+		PermManageChannels, PermManageStatusPage, PermInviteBasic, PermViewAudit),
 	RoleOwner: conjunto(PermRead, PermEditMonitors,
-		PermManageChannels, PermManageStatusPage, PermInviteBasic,
+		PermManageChannels, PermManageStatusPage, PermInviteBasic, PermViewAudit,
 		PermManageMembers, PermManageProject),
 }
 

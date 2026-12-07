@@ -317,7 +317,7 @@ func TestRetentionRemovesOnlyWhatExpired(t *testing.T) {
 	// Auditoria: 13 meses (sai), 11 (fica). Sessões: vencida há 8 dias
 	// (sai), há 6 (fica).
 	for _, meses := range []int{-13, -11} {
-		if _, err := pool.Exec(ctx, `INSERT INTO audit_log (id, user_id, action, at) VALUES ($1, $2, 'x', $3)`,
+		if _, err := testdb.Admin(t).Exec(ctx, `INSERT INTO audit_log (id, user_id, action, at) VALUES ($1, $2, 'x', $3)`,
 			novoID(), dono, hoje.AddDate(0, meses, 0)); err != nil {
 			t.Fatal(err)
 		}
@@ -465,7 +465,7 @@ func TestPartitionDropGivesUpWhenChecksIsBusy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO audit_log (id, action, at) VALUES ($1, 'teste', $2)`,
+	if _, err := testdb.Admin(t).Exec(ctx, `INSERT INTO audit_log (id, action, at) VALUES ($1, 'teste', $2)`,
 		novoID(), hoje.AddDate(-1, -1, 0)); err != nil {
 		t.Fatal(err)
 	}
@@ -509,7 +509,7 @@ func TestRetentionSkipsTheRoundWhileAnotherHoldsTheLock(t *testing.T) {
 	defer cancel()
 	hoje := hora(12, 0)
 
-	if _, err := pool.Exec(ctx, `INSERT INTO audit_log (id, action, at) VALUES ($1, 'teste', $2)`,
+	if _, err := testdb.Admin(t).Exec(ctx, `INSERT INTO audit_log (id, action, at) VALUES ($1, 'teste', $2)`,
 		novoID(), hoje.AddDate(-1, -1, 0)); err != nil {
 		t.Fatal(err)
 	}
@@ -567,7 +567,7 @@ func TestRetentionReleasesAdvisoryLockWhenContextIsCancelled(t *testing.T) {
 	ctx := context.Background()
 	hoje := hora(12, 0)
 
-	if _, err := pool.Exec(ctx, `INSERT INTO audit_log (id, action, at) VALUES ($1, 'teste', $2)`,
+	if _, err := testdb.Admin(t).Exec(ctx, `INSERT INTO audit_log (id, action, at) VALUES ($1, 'teste', $2)`,
 		novoID(), hoje.AddDate(-1, -1, 0)); err != nil {
 		t.Fatal(err)
 	}

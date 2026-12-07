@@ -55,7 +55,7 @@ func (s *Store) ProposeTransfer(ctx context.Context, actorID, projectID, targetI
 		if err := q.ProposeTitularTransfer(ctx, db.ProposeTitularTransferParams{ProjectID: projectID, TargetID: targetID}); err != nil {
 			return fmt.Errorf("propor a transferência: %w", err)
 		}
-		return nil
+		return storage.RecordProjectAudit(ctx, q, sc, time.Now().UTC(), "project.transfer_proposed", "project", projectID)
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23514" && pgErr.ConstraintName == checkPadraoNaoTransfere {
@@ -82,7 +82,7 @@ func (s *Store) CancelTransfer(ctx context.Context, userID, projectID uuid.UUID)
 		if err := q.CancelTitularTransfer(ctx, projectID); err != nil {
 			return fmt.Errorf("cancelar a transferência: %w", err)
 		}
-		return nil
+		return storage.RecordProjectAudit(ctx, q, sc, time.Now().UTC(), "project.transfer_cancelled", "project", projectID)
 	})
 }
 
@@ -143,7 +143,7 @@ func (s *Store) AcceptTransfer(ctx context.Context, userID, projectID uuid.UUID,
 			ID: l.ID, Name: l.Name, IsDefault: l.IsDefault, Role: sc.Role, CreatedAt: l.CreatedAt,
 			Limites: tenancy.LimitesDe(operador),
 		}
-		return nil
+		return storage.RecordProjectAudit(ctx, q, sc, now, "project.transfer_accepted", "project", projectID)
 	})
 	if err != nil {
 		return tenancy.ProjectSummary{}, err

@@ -79,6 +79,14 @@ func TestDTOsDeSaidaTemExatamenteAsChavesDoContrato(t *testing.T) {
 			toProjectSLASummaryResponse(targets.ProjectSLASummary{}),
 			[]string{"open_incidents", "p50_24h_ms", "p95_24h_ms", "targets_total", "targets_up", "uptime_24h", "uptime_30d", "uptime_7d"},
 		},
+		"auditoria item": {
+			auditLogItemResponse{},
+			[]string{"action", "actor_email", "actor_type", "api_key_id", "api_key_name", "api_key_prefix", "at", "entity", "entity_id", "id"},
+		},
+		"auditoria lista": {
+			auditLogListResponse{Items: []auditLogItemResponse{}, NextCursor: "c"},
+			[]string{"items", "next_cursor"},
+		},
 	}
 	for nome, c := range casos {
 		t.Run(nome, func(t *testing.T) {

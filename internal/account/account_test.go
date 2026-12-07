@@ -458,7 +458,7 @@ func TestChangePasswordKeepsRecoveryCodeWhenTheNewHashIsRateLimited(t *testing.T
 		t.Fatalf("troca = %v, queria o erro que a API responde como 429", err)
 	}
 	var usados int
-	if err := c.pool.QueryRow(ctx,
+	if err := testdb.Admin(t).QueryRow(ctx,
 		`SELECT count(*) FROM audit_log WHERE user_id = $1 AND action = 'totp.recovery_used'`, c.user).Scan(&usados); err != nil {
 		t.Fatal(err)
 	}
@@ -601,7 +601,7 @@ func TestRevokeSessionRechecksTheFamilyUnderTheLock(t *testing.T) {
 		t.Fatalf("erro = %v, queria ErrSessionNotFound", err)
 	}
 	var n int
-	if err := c.pool.QueryRow(context.Background(),
+	if err := testdb.Admin(t).QueryRow(context.Background(),
 		`SELECT count(*) FROM audit_log WHERE user_id = $1 AND action = 'session.revoked'`, c.user).Scan(&n); err != nil {
 		t.Fatal(err)
 	}

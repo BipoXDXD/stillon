@@ -32,13 +32,15 @@ type AccountToken struct {
 }
 
 type AuditLog struct {
-	ID       uuid.UUID
-	UserID   *uuid.UUID
-	Action   string
-	Entity   *string
-	EntityID *uuid.UUID
-	IpHash   []byte
-	At       time.Time
+	ID        uuid.UUID
+	UserID    *uuid.UUID
+	Action    string
+	Entity    *string
+	EntityID  *uuid.UUID
+	IpHash    []byte
+	At        time.Time
+	ProjectID *uuid.UUID
+	ApiKeyID  *uuid.UUID
 }
 
 type ChannelHealth struct {

@@ -17,7 +17,6 @@ import (
 var tabelasSemRLS = map[string]string{
 	"goose_db_version": "é do goose e não guarda dado de usuário; ele a lê e grava sem escopo a cada boot",
 	"users":            "o login a consulta por e-mail antes de existir usuário na transação",
-	"audit_log":        "user_id é anulável, a linha sobrevive à conta apagada, e a retenção apaga as de todos",
 }
 
 // tabelaParticionadaConhecida impede a varredura de perder o relkind p em

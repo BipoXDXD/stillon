@@ -224,10 +224,6 @@ func (s *ChannelService) UpdateRouting(ctx context.Context, scope tenancy.Projec
 	if err != nil {
 		return Channel{}, err
 	}
-	auditID, err := uuid.NewV7()
-	if err != nil {
-		return Channel{}, fmt.Errorf("gerar id de auditoria: %w", err)
-	}
 	entity := auditEntityChannel
 
 	var out Channel
@@ -266,19 +262,8 @@ func (s *ChannelService) UpdateRouting(ctx context.Context, scope tenancy.Projec
 			return err
 		}
 
-		var auditUserID *uuid.UUID
-		if atual.UserID != uuid.Nil {
-			auditUserID = &atual.UserID
-		}
-		if err := q.InsertAuditEntry(ctx, db.InsertAuditEntryParams{
-			ID:       auditID,
-			UserID:   auditUserID,
-			Action:   AuditChannelRoutingUpdated,
-			Entity:   &entity,
-			EntityID: &id,
-			At:       s.clk.Now(),
-		}); err != nil {
-			return fmt.Errorf("auditar %s: %w", AuditChannelRoutingUpdated, err)
+		if err := storage.RecordProjectAudit(ctx, q, atual, s.clk.Now(), AuditChannelRoutingUpdated, entity, id); err != nil {
+			return err
 		}
 
 		r, err := q.GetChannelView(ctx, db.GetChannelViewParams{ProjectID: atual.ProjectID, ID: id})

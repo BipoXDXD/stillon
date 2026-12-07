@@ -89,26 +89,31 @@ func (q *Queries) GetUserIDByEmail(ctx context.Context, email string) (uuid.UUID
 }
 
 const insertAuditEntry = `-- name: InsertAuditEntry :exec
-INSERT INTO audit_log (id, user_id, action, entity, entity_id, ip_hash, at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO audit_log (id, user_id, project_id, api_key_id, action, entity, entity_id, ip_hash, at)
+VALUES ($1, $2, $3, $4,
+        $5, $6, $7, $8, $9)
 `
 
 type InsertAuditEntryParams struct {
-	ID       uuid.UUID
-	UserID   *uuid.UUID
-	Action   string
-	Entity   *string
-	EntityID *uuid.UUID
-	IpHash   []byte
-	At       time.Time
+	ID        uuid.UUID
+	UserID    *uuid.UUID
+	ProjectID *uuid.UUID
+	ApiKeyID  *uuid.UUID
+	Action    string
+	Entity    *string
+	EntityID  *uuid.UUID
+	IpHash    []byte
+	At        time.Time
 }
 
-// O registro de auditoria com entidade. O insertAudit do auth (sem entidade)
-// continua escrito à mão em internal/auth/store.go.
+// O registro de auditoria com entidade e vínculo opcional com projeto/API Key.
+// O insertAudit do auth (sem entidade/projeto) continua escrito à mão em internal/auth/store.go.
 func (q *Queries) InsertAuditEntry(ctx context.Context, arg InsertAuditEntryParams) error {
 	_, err := q.db.Exec(ctx, insertAuditEntry,
 		arg.ID,
 		arg.UserID,
+		arg.ProjectID,
+		arg.ApiKeyID,
 		arg.Action,
 		arg.Entity,
 		arg.EntityID,
@@ -187,7 +192,7 @@ type ListAuditOfUserRow struct {
 }
 
 // A exportação da conta: o registro de auditoria da pessoa, sem ip_hash.
-// audit_log não tem RLS; o filtro por user_id é a barreira.
+// A RLS de audit_log limita à própria conta quando app.project_id está vazio.
 func (q *Queries) ListAuditOfUser(ctx context.Context, userID *uuid.UUID) ([]ListAuditOfUserRow, error) {
 	rows, err := q.db.Query(ctx, listAuditOfUser, userID)
 	if err != nil {

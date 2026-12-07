@@ -107,7 +107,7 @@ func TestRetentionAuditEdgeIsExclusiveAtTheCutoff(t *testing.T) {
 	dono := novoUsuario(t, pool)
 	i := tresInstantes(agora.AddDate(0, -storage.AuditRetentionMonths, 0))
 	for _, em := range i {
-		if _, err := pool.Exec(ctx, `INSERT INTO audit_log (id, user_id, action, at) VALUES ($1, $2, 'x', $3)`,
+		if _, err := testdb.Admin(t).Exec(ctx, `INSERT INTO audit_log (id, user_id, action, at) VALUES ($1, $2, 'x', $3)`,
 			novoID(), dono, em); err != nil {
 			t.Fatal(err)
 		}
@@ -115,7 +115,7 @@ func TestRetentionAuditEdgeIsExclusiveAtTheCutoff(t *testing.T) {
 	if r := aplicarRetencao(t, pool, agora); r.DeletedAudit != 1 {
 		t.Errorf("apagou %d linhas de auditoria, queria 1", r.DeletedAudit)
 	}
-	conferirSobra(t, "auditoria", instantesQueSobraram(t, pool, `SELECT at FROM audit_log ORDER BY at`), i)
+	conferirSobra(t, "auditoria", instantesQueSobraram(t, testdb.Admin(t), `SELECT at FROM audit_log ORDER BY at`), i)
 }
 
 // DeleteExpiredSessions: `expires_at < agora - SessionGrace`.

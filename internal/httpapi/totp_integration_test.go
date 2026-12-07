@@ -810,7 +810,7 @@ func estadoDoSegundoFator(t *testing.T, a *api) (confirmado, temSegredo bool, co
 		`SELECT count(*) FROM totp_recovery_codes WHERE user_id = $1`, a.userID).Scan(&codigos); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.pool.QueryRow(ctx,
+	if err := testdb.Admin(t).QueryRow(ctx,
 		`SELECT count(*) FROM audit_log WHERE user_id = $1 AND action = 'totp.disabled'`,
 		a.userID).Scan(&desativacoes); err != nil {
 		t.Fatal(err)

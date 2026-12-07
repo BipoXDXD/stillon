@@ -19,9 +19,10 @@ import (
 var recursosDeGestao = []string{"channels", "status-pages", "members", "invitations", "titular-transfer", "api-keys"}
 
 // leiturasDeGestao são os recursos que nem a leitura é de qualquer papel: a
-// lista de convites mostra e-mails de quem ainda não entrou, e é de manager
-// para cima; chaves de API pertencem somente ao owner.
-var leiturasDeGestao = []string{"invitations", "api-keys"}
+// lista de convites mostra e-mails de quem ainda não entrou e a auditoria revela
+// eventos e e-mails de atores (manager para cima); chaves de API pertencem
+// somente ao owner.
+var leiturasDeGestao = []string{"invitations", "api-keys", "audit-logs"}
 
 func leituraDeGestao(rota string) bool {
 	_, molde, _ := strings.Cut(rota, " ")

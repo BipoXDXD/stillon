@@ -21,6 +21,7 @@ func TestRolePermissionMatrix(t *testing.T) {
 		{"ManageChannels", linha{PermManageChannels, false, false, true, true}},
 		{"ManageStatusPage", linha{PermManageStatusPage, false, false, true, true}},
 		{"InviteBasic", linha{PermInviteBasic, false, false, true, true}},
+		{"ViewAudit", linha{PermViewAudit, false, false, true, true}},
 		{"ManageMembers", linha{PermManageMembers, false, false, false, true}},
 		{"ManageProject", linha{PermManageProject, false, false, false, true}},
 	}
@@ -44,7 +45,7 @@ func TestRolePermissionMatrix(t *testing.T) {
 func TestUnknownRoleHasNoPermission(t *testing.T) {
 	desconhecido := Role("admin")
 	perms := []Permission{PermRead, PermEditMonitors, PermManageChannels, PermManageStatusPage,
-		PermInviteBasic, PermManageMembers, PermManageProject, Permission(0), Permission(99)}
+		PermInviteBasic, PermViewAudit, PermManageMembers, PermManageProject, Permission(0), Permission(99)}
 	for _, p := range perms {
 		if desconhecido.Can(p) {
 			t.Errorf("Role(admin).Can(%d) = true, quer false", p)

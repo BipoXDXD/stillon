@@ -1282,7 +1282,7 @@ func conferirDuplicarELimparSemEfeito(t *testing.T, a *api, id, intruso uuid.UUI
 		t.Errorf("eventos do dono: %v, queria [fail]", tipos)
 	}
 	var auditados int
-	if err := a.pool.QueryRow(context.Background(),
+	if err := testdb.Admin(t).QueryRow(context.Background(),
 		`SELECT count(*) FROM audit_log WHERE entity_id = $1 AND user_id = $2`, id, intruso).Scan(&auditados); err != nil {
 		t.Fatal(err)
 	}

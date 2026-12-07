@@ -101,7 +101,7 @@ func TestRetentionStillRunsTheOldStepsWhenTheFamilyProofsCleanupFails(t *testing
 		VALUES ($1, $2, $3, $4, $5)`, novoID(), dono, novoID(), novoID().String(), hoje.AddDate(0, 0, -8)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO audit_log (id, user_id, action, at) VALUES ($1, $2, 'x', $3)`,
+	if _, err := testdb.Admin(t).Exec(ctx, `INSERT INTO audit_log (id, user_id, action, at) VALUES ($1, $2, 'x', $3)`,
 		novoID(), dono, hoje.AddDate(0, -13, 0)); err != nil {
 		t.Fatal(err)
 	}

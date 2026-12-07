@@ -17,7 +17,7 @@ SELECT count(*)
 INSERT INTO maintenance_windows (id, project_id, title, message, starts_at, ends_at, scope, created_by, created_at)
 VALUES (sqlc.arg(id), sqlc.arg(project_id)::uuid, sqlc.arg(title), sqlc.arg(message),
         sqlc.arg(starts_at), sqlc.arg(ends_at), sqlc.arg(scope),
-        sqlc.arg(created_by)::uuid, sqlc.arg(created_at));
+        NULLIF(sqlc.arg(created_by)::uuid, '00000000-0000-0000-0000-000000000000'::uuid), sqlc.arg(created_at));
 
 -- name: InsertMaintenanceWindowTarget :exec
 INSERT INTO maintenance_window_targets (maintenance_id, target_id)
@@ -64,7 +64,8 @@ SELECT i.id
 -- name: InsertStatusUpdate :one
 INSERT INTO status_updates (id, project_id, incident_id, maintenance_id, status, body, created_by, created_at)
 VALUES (sqlc.arg(id), sqlc.arg(project_id)::uuid, sqlc.narg(incident_id), sqlc.narg(maintenance_id),
-        sqlc.arg(status), sqlc.arg(body), sqlc.arg(created_by)::uuid, sqlc.arg(created_at))
+        sqlc.arg(status), sqlc.arg(body),
+        NULLIF(sqlc.arg(created_by)::uuid, '00000000-0000-0000-0000-000000000000'::uuid), sqlc.arg(created_at))
 RETURNING id, project_id, incident_id, maintenance_id, status, body, created_by, created_at;
 
 -- name: ListStatusUpdatesByMaintenances :many

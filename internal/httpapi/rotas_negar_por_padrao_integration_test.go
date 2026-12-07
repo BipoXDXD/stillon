@@ -31,6 +31,8 @@ var rotasPublicas = map[string]string{
 	"GET /api/v1/auth/signup-config":     "configuração pública do formulário",
 	"GET /healthz":                       "liveness do orquestrador",
 	"GET /readyz":                        "readiness do orquestrador",
+	"GET /api/openapi.yaml":              "especificação OpenAPI pública da API",
+	"GET /api/docs":                      "documentação HTML estática da API",
 	"GET /verify/{token}":                "a credencial é o token no caminho, aberto pelo e-mail",
 	"POST /verify/{token}":               "a credencial é o token no caminho, aberto pelo e-mail",
 	"GET /p/{slug}":                      "a página de status é pública por definição",

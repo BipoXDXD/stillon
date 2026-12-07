@@ -215,7 +215,10 @@ func (s *Service) Create(ctx context.Context, scope tenancy.ProjectScope, in Inp
 		params.UserID, params.ProjectID = atual.UserID, atual.ProjectID
 		var err error
 		out, err = s.inserir(ctx, q, atual, params, tags)
-		return err
+		if err != nil {
+			return err
+		}
+		return storage.RecordProjectAudit(ctx, q, atual, now, "heartbeat.created", auditEntity, id)
 	})
 	if err != nil {
 		return Heartbeat{}, "", err
@@ -288,7 +291,10 @@ func (s *Service) Clone(ctx context.Context, scope tenancy.ProjectScope, id uuid
 			return fmt.Errorf("ler tags do heartbeat: %w", err)
 		}
 		out, err = s.inserir(ctx, q, atual, params, tags)
-		return err
+		if err != nil {
+			return err
+		}
+		return storage.RecordProjectAudit(ctx, q, atual, s.clk.Now(), "heartbeat.cloned", auditEntity, novoID)
 	})
 	if err != nil {
 		return Heartbeat{}, "", err
@@ -472,10 +478,12 @@ func (s *Service) Update(ctx context.Context, scope tenancy.ProjectScope, id uui
 		if err := q.UpdateHeartbeat(ctx, params); err != nil {
 			return err
 		}
-		if !p.SetTags {
-			return nil
+		if p.SetTags {
+			if err := replaceTags(ctx, q, atual.ProjectID, id, p.Tags); err != nil {
+				return err
+			}
 		}
-		return replaceTags(ctx, q, atual.ProjectID, id, p.Tags)
+		return storage.RecordProjectAudit(ctx, q, atual, s.clk.Now(), "heartbeat.updated", auditEntity, id)
 	})
 	if err != nil {
 		return Heartbeat{}, err
@@ -560,7 +568,7 @@ func (s *Service) Delete(ctx context.Context, scope tenancy.ProjectScope, id uui
 		if n == 0 {
 			return ErrNotFound
 		}
-		return nil
+		return storage.RecordProjectAudit(ctx, q, atual, s.clk.Now(), "heartbeat.deleted", auditEntity, id)
 	})
 }
 
@@ -577,11 +585,6 @@ const (
 // impede: nada aqui regrava o agendamento nem recalcula o prazo. Exige
 // PermEditMonitors, e a auditoria leva quem pediu.
 func (s *Service) ClearEvents(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID) error {
-	auditID, err := uuid.NewV7()
-	if err != nil {
-		return fmt.Errorf("gerar id de auditoria: %w", err)
-	}
-	entity := auditEntity
 	return storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
@@ -592,16 +595,7 @@ func (s *Service) ClearEvents(ctx context.Context, scope tenancy.ProjectScope, i
 		if _, err := q.DeleteHeartbeatEvents(ctx, db.DeleteHeartbeatEventsParams{ProjectID: atual.ProjectID, HeartbeatID: id}); err != nil {
 			return fmt.Errorf("apagar eventos: %w", err)
 		}
-		var auditUserID *uuid.UUID
-		if atual.UserID != uuid.Nil {
-			auditUserID = &atual.UserID
-		}
-		if err := q.InsertAuditEntry(ctx, db.InsertAuditEntryParams{
-			ID: auditID, UserID: auditUserID, Action: AuditEventsCleared, Entity: &entity, EntityID: &id, At: s.clk.Now(),
-		}); err != nil {
-			return fmt.Errorf("auditar %s: %w", AuditEventsCleared, err)
-		}
-		return nil
+		return storage.RecordProjectAudit(ctx, q, atual, s.clk.Now(), AuditEventsCleared, auditEntity, id)
 	})
 }
 
@@ -622,7 +616,10 @@ func (s *Service) RotateToken(ctx context.Context, scope tenancy.ProjectScope, i
 		}
 		var err error
 		out, err = s.responseOf(ctx, q, atual.ProjectID, id)
-		return err
+		if err != nil {
+			return err
+		}
+		return storage.RecordProjectAudit(ctx, q, atual, s.clk.Now(), "heartbeat.token_rotated", auditEntity, id)
 	})
 	if err != nil {
 		return Heartbeat{}, "", err
@@ -721,7 +718,7 @@ func (s *Service) Ack(ctx context.Context, scope tenancy.ProjectScope, id, incid
 			return notFound(err)
 		}
 		out = Incident(r)
-		return nil
+		return storage.RecordProjectAudit(ctx, q, atual, s.clk.Now(), "heartbeat.incident_acknowledged", "incident", incidentID)
 	})
 	return out, err
 }

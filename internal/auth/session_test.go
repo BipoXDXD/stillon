@@ -190,7 +190,7 @@ func TestReusedTokenRevokesEntireFamily(t *testing.T) {
 }
 
 func TestReuseIsRecordedInAuditLog(t *testing.T) {
-	mgr, pool, _, userID := setup(t)
+	mgr, _, _, userID := setup(t)
 	ctx := context.Background()
 
 	tok1, _, _ := mgr.Issue(ctx, userID, carimbo, meta)
@@ -198,7 +198,7 @@ func TestReuseIsRecordedInAuditLog(t *testing.T) {
 	_, _, _ = mgr.Rotate(ctx, tok1, meta)
 
 	var n int
-	err := pool.QueryRow(ctx,
+	err := testdb.Admin(t).QueryRow(ctx,
 		`SELECT count(*) FROM audit_log WHERE user_id = $1 AND action = 'session.reuse_detected'`,
 		userID).Scan(&n)
 	if err != nil {

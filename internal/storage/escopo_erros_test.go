@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BipoXDXD/stillon/internal/storage"
@@ -27,43 +28,112 @@ type escopo struct {
 	nome    string
 	escreve bool
 	roda    func(ctx context.Context, pool *pgxpool.Pool, fn func(*db.Queries) error) error
+	prepara func(t *testing.T, pool *pgxpool.Pool, acao string) (gravar func(context.Context, *db.Queries) error, contar func() int)
 }
 
 func todosOsEscopos() []escopo {
 	dono, hash := uuid.Must(uuid.NewV7()), hashDe("escopo")
+	contarAuditoria := func(t *testing.T, pool *pgxpool.Pool, acao string) int {
+		t.Helper()
+		var n int
+		if err := testdb.Admin(t).QueryRow(context.Background(),
+			`SELECT count(*) FROM audit_log WHERE action = $1`, acao).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
 	return []escopo{
-		{"InUserTx", true, func(ctx context.Context, p *pgxpool.Pool, fn func(*db.Queries) error) error {
-			return storage.InUserTx(ctx, p, dono, fn)
-		}},
-		{"InProberTx", true, func(ctx context.Context, p *pgxpool.Pool, fn func(*db.Queries) error) error {
-			return storage.InProberTx(ctx, p, fn)
-		}},
-		{"InVerifyTx", true, func(ctx context.Context, p *pgxpool.Pool, fn func(*db.Queries) error) error {
-			return storage.InVerifyTx(ctx, p, hash, fn)
-		}},
-		{"InPingTx", true, func(ctx context.Context, p *pgxpool.Pool, fn func(*db.Queries) error) error {
-			return storage.InPingTx(ctx, p, hash, fn)
-		}},
-		{"InPublicTx", false, func(ctx context.Context, p *pgxpool.Pool, fn func(*db.Queries) error) error {
-			return storage.InPublicTx(ctx, p, "pagina", fn)
-		}},
+		{
+			nome:    "InUserTx",
+			escreve: true,
+			roda: func(ctx context.Context, p *pgxpool.Pool, fn func(*db.Queries) error) error {
+				return storage.InUserTx(ctx, p, dono, fn)
+			},
+			prepara: func(t *testing.T, pool *pgxpool.Pool, acao string) (func(context.Context, *db.Queries) error, func() int) {
+				if _, err := testdb.Admin(t).Exec(context.Background(),
+					`INSERT INTO users (id, email, password_hash) VALUES ($1, $2, 'x')`,
+					dono, dono.String()+"@exemplo.com"); err != nil {
+					t.Fatal(err)
+				}
+				return func(ctx context.Context, q *db.Queries) error {
+					return q.InsertAuditEntry(ctx, db.InsertAuditEntryParams{ID: novoID(), UserID: &dono, Action: acao, At: agora})
+				}, func() int { return contarAuditoria(t, pool, acao) }
+			},
+		},
+		{
+			nome:    "InProberTx",
+			escreve: true,
+			roda: func(ctx context.Context, p *pgxpool.Pool, fn func(*db.Queries) error) error {
+				return storage.InProberTx(ctx, p, fn)
+			},
+			prepara: func(t *testing.T, pool *pgxpool.Pool, acao string) (func(context.Context, *db.Queries) error, func() int) {
+				return func(ctx context.Context, q *db.Queries) error {
+					return q.InsertAuditEntry(ctx, db.InsertAuditEntryParams{ID: novoID(), Action: acao, At: agora})
+				}, func() int { return contarAuditoria(t, pool, acao) }
+			},
+		},
+		{
+			nome:    "InVerifyTx",
+			escreve: true,
+			roda: func(ctx context.Context, p *pgxpool.Pool, fn func(*db.Queries) error) error {
+				return storage.InVerifyTx(ctx, p, hash, fn)
+			},
+			prepara: func(t *testing.T, pool *pgxpool.Pool, _ string) (func(context.Context, *db.Queries) error, func() int) {
+				u := novoUsuario(t, pool)
+				canalID := novoCanal(t, pool, u, hash, agora.Add(time.Hour))
+				return func(ctx context.Context, q *db.Queries) error {
+						_, err := q.ConfirmChannel(ctx, db.ConfirmChannelParams{TokenHash: hash, Now: agora})
+						return err
+					}, func() int {
+						var n int
+						if err := testdb.Admin(t).QueryRow(context.Background(),
+							`SELECT count(*) FROM notif_channels WHERE id = $1 AND verified_at IS NOT NULL`, canalID).Scan(&n); err != nil {
+							t.Fatal(err)
+						}
+						return n
+					}
+			},
+		},
+		{
+			nome:    "InPingTx",
+			escreve: true,
+			roda: func(ctx context.Context, p *pgxpool.Pool, fn func(*db.Queries) error) error {
+				return storage.InPingTx(ctx, p, hash, fn)
+			},
+			prepara: func(t *testing.T, pool *pgxpool.Pool, _ string) (func(context.Context, *db.Queries) error, func() int) {
+				u := novoUsuario(t, pool)
+				hbID := novoID()
+				periodo := int32(3600)
+				if err := noProjetoPadraoDe(t, pool, u, func(tx pgx.Tx, projeto uuid.UUID) error {
+					return db.New(tx).InsertHeartbeat(context.Background(), db.InsertHeartbeatParams{
+						ID: hbID, UserID: u, ProjectID: projeto, Name: "hb-escopo", PingTokenHash: hash,
+						PeriodSec: &periodo, GraceSec: 60, Enabled: true, CreatedAt: agora, DeadlineAt: agora.Add(time.Hour),
+					})
+				}); err != nil {
+					t.Fatal(err)
+				}
+				return func(ctx context.Context, q *db.Queries) error {
+						return q.InsertHeartbeatEvent(ctx, db.InsertHeartbeatEventParams{
+							ID: novoID(), HeartbeatID: hbID, At: agora, Kind: "success", Source: "ping",
+						})
+					}, func() int {
+						var n int
+						if err := testdb.Admin(t).QueryRow(context.Background(),
+							`SELECT count(*) FROM heartbeat_events WHERE heartbeat_id = $1`, hbID).Scan(&n); err != nil {
+							t.Fatal(err)
+						}
+						return n
+					}
+			},
+		},
+		{
+			nome:    "InPublicTx",
+			escreve: false,
+			roda: func(ctx context.Context, p *pgxpool.Pool, fn func(*db.Queries) error) error {
+				return storage.InPublicTx(ctx, p, "pagina", fn)
+			},
+		},
 	}
-}
-
-// gravarAuditoria escreve em audit_log, que não tem RLS: qualquer escopo
-// consegue, e a linha prova se a transação foi confirmada.
-func gravarAuditoria(ctx context.Context, q *db.Queries, acao string) error {
-	return q.InsertAuditEntry(ctx, db.InsertAuditEntryParams{ID: novoID(), Action: acao, At: agora})
-}
-
-func auditoriasDe(t *testing.T, pool *pgxpool.Pool, acao string) int {
-	t.Helper()
-	var n int
-	if err := pool.QueryRow(context.Background(),
-		`SELECT count(*) FROM audit_log WHERE action = $1`, acao).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n
 }
 
 // poolDoEscopo abre um pool só para a transação sob teste. Se ela não for
@@ -91,13 +161,18 @@ func TestScopedTxRollsBackAndPropagatesTheCallbackError(t *testing.T) {
 	for _, e := range todosOsEscopos() {
 		t.Run(e.nome, func(t *testing.T) {
 			pool := testdb.New(t)
-			escopado := poolDoEscopo(t, pool)
 			ctx := context.Background()
 			acao := "desfeita-" + e.nome
+			var gravar func(context.Context, *db.Queries) error
+			var contar func() int
+			if e.escreve {
+				gravar, contar = e.prepara(t, pool, acao)
+			}
+			escopado := poolDoEscopo(t, pool)
 
 			err := e.roda(ctx, escopado, func(q *db.Queries) error {
 				if e.escreve {
-					if err := gravarAuditoria(ctx, q, acao); err != nil {
+					if err := gravar(ctx, q); err != nil {
 						return err
 					}
 				}
@@ -109,8 +184,10 @@ func TestScopedTxRollsBackAndPropagatesTheCallbackError(t *testing.T) {
 			if n := escopado.Stat().AcquiredConns(); n != 0 {
 				t.Fatalf("%d conexões ainda presas depois do erro de fn: a transação não foi desfeita", n)
 			}
-			if n := auditoriasDe(t, pool, acao); n != 0 {
-				t.Errorf("a gravação de fn sobreviveu ao erro: %d linhas", n)
+			if e.escreve {
+				if n := contar(); n != 0 {
+					t.Errorf("a gravação de fn sobreviveu ao erro: %d linhas", n)
+				}
 			}
 		})
 	}
@@ -127,12 +204,13 @@ func TestScopedTxCommitsWhenTheCallbackSucceeds(t *testing.T) {
 			pool := testdb.New(t)
 			ctx := context.Background()
 			acao := "confirmada-" + e.nome
+			gravar, contar := e.prepara(t, pool, acao)
 
-			err := e.roda(ctx, pool, func(q *db.Queries) error { return gravarAuditoria(ctx, q, acao) })
+			err := e.roda(ctx, pool, func(q *db.Queries) error { return gravar(ctx, q) })
 			if err != nil {
 				t.Fatal(err)
 			}
-			if n := auditoriasDe(t, pool, acao); n != 1 {
+			if n := contar(); n != 1 {
 				t.Errorf("%d linhas confirmadas, queria 1", n)
 			}
 		})

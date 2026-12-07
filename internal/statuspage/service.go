@@ -147,7 +147,10 @@ func (s *Service) Create(ctx context.Context, scope tenancy.ProjectScope, in Inp
 			return err
 		}
 		p, err = ler(ctx, q, atual.ProjectID)
-		return err
+		if err != nil {
+			return err
+		}
+		return storage.RecordProjectAudit(ctx, q, atual, s.clk.Now(), "status_page.created", "status_page", id)
 	})
 	if err == nil {
 		s.cache.forget(in.Slug)
@@ -182,7 +185,10 @@ func (s *Service) Update(ctx context.Context, scope tenancy.ProjectScope, id uui
 			return err
 		}
 		p, err = ler(ctx, q, atual.ProjectID)
-		return err
+		if err != nil {
+			return err
+		}
+		return storage.RecordProjectAudit(ctx, q, atual, s.clk.Now(), "status_page.updated", "status_page", id)
 	})
 	if err == nil {
 		// O slug antigo pode ser tomado por outro dono logo em seguida, e a

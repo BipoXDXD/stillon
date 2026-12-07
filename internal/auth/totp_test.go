@@ -411,10 +411,10 @@ func TestEnrollIsRefusedWhenTOTPAlreadyConfirmed(t *testing.T) {
 }
 
 // eventosDeAuditoria conta as entradas de audit_log de uma ação.
-func eventosDeAuditoria(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID, action string) int {
+func eventosDeAuditoria(t *testing.T, _ *pgxpool.Pool, userID uuid.UUID, action string) int {
 	t.Helper()
 	var n int
-	if err := pool.QueryRow(context.Background(),
+	if err := testdb.Admin(t).QueryRow(context.Background(),
 		`SELECT count(*) FROM audit_log WHERE user_id = $1 AND action = $2`,
 		userID, action).Scan(&n); err != nil {
 		t.Fatal(err)

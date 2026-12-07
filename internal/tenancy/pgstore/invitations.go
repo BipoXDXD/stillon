@@ -80,7 +80,7 @@ func (s *Invitations) Create(ctx context.Context, actorID, projectID uuid.UUID, 
 			return fmt.Errorf("ler o projeto e quem convida: %w", err)
 		}
 		msg = tenancy.InvitationEmail{ProjectName: ctxDoEmail.ProjectName, InviterEmail: ctxDoEmail.InviterEmail}
-		return nil
+		return storage.RecordProjectAudit(ctx, q, sc, inv.Now, "invitation.created", "invitation", l.ID)
 	})
 	if err != nil {
 		return tenancy.Invitation{}, tenancy.InvitationEmail{}, err
@@ -167,7 +167,10 @@ func (s *Invitations) Revoke(ctx context.Context, actorID, projectID, invitation
 		if err != nil {
 			return fmt.Errorf("papel gravado em project_invitations: %w", err)
 		}
-		return tenancy.AuthorizeInvite(sc, papel)
+		if err := tenancy.AuthorizeInvite(sc, papel); err != nil {
+			return err
+		}
+		return storage.RecordProjectAudit(ctx, q, sc, time.Now().UTC(), "invitation.revoked", "invitation", invitationID)
 	})
 }
 
