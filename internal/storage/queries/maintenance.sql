@@ -90,7 +90,7 @@ DELETE FROM heartbeat_events
      WHERE e.at < sqlc.arg(cutoff)::timestamptz
      LIMIT sqlc.arg(batch)::int);
 
--- audit_log e sessions não têm RLS.
+-- sessions não tem RLS; audit_log libera DELETE ao escopo prober pela política audit_log_prober_delete.
 -- name: DeleteOldAudit :execrows
 DELETE FROM audit_log
  WHERE id IN (

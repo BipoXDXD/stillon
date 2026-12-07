@@ -329,8 +329,8 @@ var docsTmpl = template.Must(template.New("docs").Parse(`<!doctype html>
 
   <section class="card" aria-labelledby="auth-title">
     <h2 id="auth-title">Autenticação e escopos</h2>
-    <p>Envie <code>Authorization: Bearer &lt;token&gt;</code>. Chaves de API de projeto usam o prefixo <code>stillon_pk_</code> nos escopos <code>read</code> (somente <code>GET</code>/<code>HEAD</code>) e <code>write</code> (recursos operacionais do projeto: alvos, SLA, incidentes e atualizações, manutenções, heartbeats, canais e status pages).</p>
-    <p class="sub">Endpoints sensíveis de conta e governança (<code>/me</code>, <code>/sessions</code>, <code>/members</code>, <code>/invitations</code>, <code>/api-keys</code> e <code>/audit-logs</code>) exigem sessão humana JWT.</p>
+    <p>Envie <code>Authorization: Bearer &lt;token&gt;</code>. Chaves de API de projeto usam o prefixo <code>stillon_pk_</code> nos escopos <code>read</code> (somente <code>GET</code>/<code>HEAD</code>) e <code>write</code> (leitura completa dos recursos do projeto e escrita de alvos, manutenções, heartbeats, incidentes e atualizações de status).</p>
+    <p class="sub">Endpoints sensíveis de conta e gestão (<code>/me</code>, <code>/sessions</code>, <code>/members</code>, <code>/invitations</code>, <code>/api-keys</code>, <code>/audit-logs</code> e mutações em <code>/channels</code> ou <code>/status-pages</code>) exigem sessão humana JWT.</p>
   </section>
 
   <nav class="toc" aria-label="Grupos de endpoints">

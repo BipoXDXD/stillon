@@ -914,28 +914,17 @@ func lerAuditLogsProjeto(ctx context.Context, q *db.Queries, projectID uuid.UUID
 			return nil, fmt.Errorf("listar auditoria do projeto: %w", err)
 		}
 		for _, r := range linhas {
-			actorType := "system"
-			var actorEmail *string
-			switch {
-			case r.ApiKeyID != nil:
-				actorType = "api_key"
-			case r.UserID != nil:
-				actorType = "user"
-				if r.ActorEmail != "" {
-					em := r.ActorEmail
-					actorEmail = &em
-				}
-			}
+			e := storage.ProjectAuditEntryFromRow(r)
 			out = append(out, auditoriaProjeto{
-				ID:           r.ID,
-				Action:       r.Action,
-				Entity:       r.Entity,
-				EntityID:     r.EntityID,
-				ActorType:    actorType,
-				ActorEmail:   actorEmail,
-				APIKeyID:     r.ApiKeyID,
-				APIKeyPrefix: r.ApiKeyPrefix,
-				At:           r.At,
+				ID:           e.ID,
+				Action:       e.Action,
+				Entity:       e.Entity,
+				EntityID:     e.EntityID,
+				ActorType:    e.ActorType,
+				ActorEmail:   e.ActorEmail,
+				APIKeyID:     e.APIKeyID,
+				APIKeyPrefix: e.APIKeyPrefix,
+				At:           e.At,
 			})
 		}
 		if len(linhas) < int(pagina) {

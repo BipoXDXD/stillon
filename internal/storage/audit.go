@@ -134,32 +134,38 @@ func ListProjectAuditLogs(ctx context.Context, pool *pgxpool.Pool, scope tenancy
 		}
 		out = make([]ProjectAuditEntry, 0, len(rows))
 		for _, r := range rows {
-			actorType := "system"
-			var actorEmail *string
-			switch {
-			case r.ApiKeyID != nil:
-				actorType = "api_key"
-			case r.UserID != nil:
-				actorType = "user"
-				if r.ActorEmail != "" {
-					em := r.ActorEmail
-					actorEmail = &em
-				}
-			}
-			out = append(out, ProjectAuditEntry{
-				ID:           r.ID,
-				Action:       r.Action,
-				Entity:       r.Entity,
-				EntityID:     r.EntityID,
-				ActorType:    actorType,
-				ActorEmail:   actorEmail,
-				APIKeyID:     r.ApiKeyID,
-				APIKeyName:   r.ApiKeyName,
-				APIKeyPrefix: r.ApiKeyPrefix,
-				At:           r.At,
-			})
+			out = append(out, ProjectAuditEntryFromRow(r))
 		}
 		return nil
 	})
 	return out, hasMore, err
+}
+
+// ProjectAuditEntryFromRow converte uma linha de ListProjectAuditLogs resolvendo
+// actor_type e actor_email (nunca expõe ip_hash).
+func ProjectAuditEntryFromRow(r db.ListProjectAuditLogsRow) ProjectAuditEntry {
+	actorType := "system"
+	var actorEmail *string
+	switch {
+	case r.ApiKeyID != nil:
+		actorType = "api_key"
+	case r.UserID != nil:
+		actorType = "user"
+		if r.ActorEmail != "" {
+			em := r.ActorEmail
+			actorEmail = &em
+		}
+	}
+	return ProjectAuditEntry{
+		ID:           r.ID,
+		Action:       r.Action,
+		Entity:       r.Entity,
+		EntityID:     r.EntityID,
+		ActorType:    actorType,
+		ActorEmail:   actorEmail,
+		APIKeyID:     r.ApiKeyID,
+		APIKeyName:   r.ApiKeyName,
+		APIKeyPrefix: r.ApiKeyPrefix,
+		At:           r.At,
+	}
 }

@@ -44,6 +44,7 @@ const ROTULOS_DE_ACAO: Record<string, string> = {
   'channel.updated': 'Canal atualizado',
   'channel.deleted': 'Canal excluído',
   'channel.verification_resent': 'Verificação de canal reenviada',
+  'notification.failed': 'Falha na notificação',
   'status_page.created': 'Status page criada',
   'status_page.updated': 'Status page atualizada',
   'api_key.created': 'Chave de API criada',

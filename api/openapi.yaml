@@ -969,7 +969,7 @@ paths:
     post:
       tags: [Canais]
       summary: Criar canal de notificação (Discord, e-mail ou webhook HMAC)
-      security: [{ BearerJWT: [] }, { ProjectAPIKey: [] }]
+      security: [{ BearerJWT: [] }]
       parameters:
         - name: projectID
           in: path
@@ -981,7 +981,7 @@ paths:
     patch:
       tags: [Canais]
       summary: Pausar ou retomar canal de notificação
-      security: [{ BearerJWT: [] }, { ProjectAPIKey: [] }]
+      security: [{ BearerJWT: [] }]
       parameters:
         - name: projectID
           in: path
@@ -996,7 +996,7 @@ paths:
     delete:
       tags: [Canais]
       summary: Excluir canal de notificação
-      security: [{ BearerJWT: [] }, { ProjectAPIKey: [] }]
+      security: [{ BearerJWT: [] }]
       parameters:
         - name: projectID
           in: path
@@ -1012,7 +1012,7 @@ paths:
     post:
       tags: [Canais]
       summary: Reenviar verificação de canal de e-mail
-      security: [{ BearerJWT: [] }, { ProjectAPIKey: [] }]
+      security: [{ BearerJWT: [] }]
       parameters:
         - name: projectID
           in: path
@@ -1039,7 +1039,7 @@ paths:
     post:
       tags: [Status Pages]
       summary: Criar página de status
-      security: [{ BearerJWT: [] }, { ProjectAPIKey: [] }]
+      security: [{ BearerJWT: [] }]
       parameters:
         - name: projectID
           in: path
@@ -1051,7 +1051,7 @@ paths:
     patch:
       tags: [Status Pages]
       summary: Atualizar página de status
-      security: [{ BearerJWT: [] }, { ProjectAPIKey: [] }]
+      security: [{ BearerJWT: [] }]
       parameters:
         - name: projectID
           in: path
