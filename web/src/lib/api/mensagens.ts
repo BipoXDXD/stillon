@@ -108,6 +108,16 @@ const porCampo: Record<string, Record<string, string>> = {
     forbidden: 'Endereços internos (localhost, redes privadas) não podem ser monitorados.',
     invalid: 'Use uma URL http:// ou https:// completa.',
   },
+  dns_record_type: {
+    required: 'Escolha o tipo de registro DNS.',
+    invalid: 'Tipo de registro DNS inválido.',
+    forbidden: 'Só se aplica a monitores DNS.',
+  },
+  dns_expected: {
+    too_long: 'Até 255 caracteres.',
+    invalid: 'Sem caracteres de controle.',
+    forbidden: 'Só se aplica a monitores DNS.',
+  },
   headers: { forbidden: 'Há um header controlado pelo monitor (Host, Content-Length…).' },
   tags: {
     invalid: 'Use letras, números, hífen e sublinhado, separados por vírgula.',
@@ -176,6 +186,7 @@ const tiposDeErro: Record<string, string> = {
   body_limit: 'Resposta grande demais para conferir o conteúdo',
   content_mismatch: 'Conteúdo diferente do esperado',
   content_encoding: 'Resposta comprimida num formato que o StillOn não lê',
+  dns_mismatch: 'Registro DNS diferente do esperado',
   blocked: 'Destino bloqueado pela proteção de rede',
   heartbeat_late: 'Sem sinal no prazo',
   heartbeat_failed: 'A tarefa avisou falha',

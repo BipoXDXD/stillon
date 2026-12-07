@@ -36,7 +36,7 @@ function completar(s: string, ate = 0): string {
 
 function entrada(c: (typeof CASOS)[number]): ValoresDoAlvo {
   return {
-    name: 'API', url: 'https://api.exemplo.com/health', method: 'GET',
+    kind: 'http', name: 'API', url: 'https://api.exemplo.com/health', method: 'GET',
     intervaloEscolhido: '60', interval_sec: 60, timeout_ms: 10000,
     expected_status: 200, lentidao: 'padrao', degraded_threshold_ms: 2000,
     tls_warn_days: 14, enabled: true, modoHeaders: 'substituir',
@@ -44,6 +44,7 @@ function entrada(c: (typeof CASOS)[number]): ValoresDoAlvo {
     tagsTexto: '', modoDaRegra: c.modo,
     valorDaRegra: completar(c.valor, c.valorAte),
     ponteiroDaRegra: completar(c.ponteiro ?? '', c.ponteiroAte),
+    dns_record_type: 'A', dns_expected: '',
   }
 }
 

@@ -139,6 +139,7 @@ const SUFIXO_DA_COPIA = ' (cópia)'
 // Os DTOs de entrada do servidor (decodeJSON recusa o que não estiver aqui).
 // Criar e editar aceitam os mesmos nomes em cada recurso.
 const CAMPOS_DO_ALVO = [
+  'kind',
   'name',
   'url',
   'method',
@@ -152,6 +153,8 @@ const CAMPOS_DO_ALVO = [
   'tls_warn',
   'tls_warn_days',
   'content_rule',
+  'dns_record_type',
+  'dns_expected',
 ]
 const CAMPOS_DA_REGRA = { content_rule: ['mode', 'value', 'json_pointer'] }
 const CAMPOS_DO_HEARTBEAT = ['name', 'description', 'tags', 'schedule', 'grace_sec', 'enabled', 'ping_resumes']
@@ -164,7 +167,7 @@ const STATUS_DO_INCIDENTE = ['investigating', 'identified', 'monitoring', 'resol
 const STATUS_DA_MANUTENCAO = ['scheduled', 'in_progress', 'completed']
 // Os campos do PATCH em que null é 400, na ordem de recusouNulo no servidor. Nos
 // outros (tags, description, headers, degraded_threshold_ms), null limpa.
-const OBRIGATORIOS_DO_ALVO = ['name', 'url', 'method', 'interval_sec', 'timeout_ms', 'expected_status', 'enabled', 'tls_warn', 'tls_warn_days']
+const OBRIGATORIOS_DO_ALVO = ['kind', 'name', 'url', 'method', 'interval_sec', 'timeout_ms', 'expected_status', 'enabled', 'tls_warn', 'tls_warn_days']
 const OBRIGATORIOS_DO_HEARTBEAT = ['name', 'schedule', 'grace_sec', 'enabled', 'ping_resumes']
 const OBRIGATORIOS_DA_PAGINA = ['slug', 'title', 'published', 'allow_subscriptions', 'items']
 const PROVAS_DO_2FA = ['password', 'code', 'recovery_code']
@@ -697,24 +700,28 @@ export function criarApiFalsa() {
         if (corpo.tls_warn_days !== undefined && ![7, 14, 30].includes(corpo.tls_warn_days as number)) {
           return erro(400, 'validation_failed', [{ field: 'tls_warn_days', reason: 'invalid' }])
         }
+        const kind = (corpo.kind as 'http' | 'tcp' | 'dns' | undefined) ?? 'http'
         const alvo = {
           id: `alvo-${r.alvos.length + 1}`,
+          kind,
           name: String(corpo.name),
           url: String(corpo.url),
-          method: corpo.method as 'GET',
+          method: (corpo.method as 'GET' | 'HEAD' | 'POST' | undefined) ?? 'GET',
           interval_sec: Number(corpo.interval_sec),
           timeout_ms: Number(corpo.timeout_ms),
-          expected_status: Number(corpo.expected_status),
+          expected_status: Number(corpo.expected_status ?? 200),
           degraded_threshold_ms: corpo.degraded_threshold_ms === undefined ? 2000 : (corpo.degraded_threshold_ms as number | null),
           enabled: corpo.enabled !== false,
           header_names: Object.keys((corpo.headers as Json | undefined) ?? {}).sort(),
           tags: (corpo.tags as string[] | undefined) ?? [],
-          // Como o servidor: o aviso de certificado nasce ligado, e a leitura
-          // só existe depois da primeira sonda.
-          tls_warn: corpo.tls_warn !== false,
+          // Como o servidor: o aviso de certificado nasce ligado em HTTP, e a
+          // leitura só existe depois da primeira sonda.
+          tls_warn: typeof corpo.tls_warn === 'boolean' ? corpo.tls_warn : kind === 'http',
           tls_warn_days: typeof corpo.tls_warn_days === 'number' ? corpo.tls_warn_days : 14,
           tls: null,
           content_rule: regraDaResposta(corpo.content_rule),
+          dns_record_type: kind === 'dns' ? ((corpo.dns_record_type as 'A' | 'AAAA' | 'CNAME' | 'TXT' | 'MX') ?? 'A') : null,
+          dns_expected: kind === 'dns' && typeof corpo.dns_expected === 'string' && corpo.dns_expected.trim() ? corpo.dns_expected.trim() : null,
           created_at: agora().toISOString(),
         }
         r.alvos.push(alvo)
@@ -736,14 +743,29 @@ export function criarApiFalsa() {
         // B1 do Plano 10: trocar a origem da URL (esquema, host ou porta) sem
         // mandar headers apaga os headers; só o caminho, não.
         const outraOrigem =
-          typeof resto.url === 'string' && new URL(resto.url.trim()).origin !== new URL(a.url.trim()).origin
+          typeof resto.url === 'string' &&
+          (() => {
+            try {
+              return new URL(resto.url.trim()).origin !== new URL(a.url.trim()).origin
+            } catch {
+              return true
+            }
+          })()
         Object.assign(a, resto)
-        if (headers !== undefined) a.header_names = Object.keys((headers as Json | null) ?? {}).sort()
-        else if (outraOrigem) a.header_names = []
-        // Como mudouDeDestino no servidor: outra origem é outro certificado, e a
-        // leitura do anterior sai junto.
-        if (outraOrigem) a.tls = null
-        if (content_rule !== undefined) a.content_rule = regraDaResposta(content_rule)
+        if (a.kind !== 'http') {
+          a.header_names = []
+          a.content_rule = null
+          a.tls = null
+        } else {
+          if (headers !== undefined) a.header_names = Object.keys((headers as Json | null) ?? {}).sort()
+          else if (outraOrigem) a.header_names = []
+          if (outraOrigem) a.tls = null
+          if (content_rule !== undefined) a.content_rule = regraDaResposta(content_rule)
+        }
+        if (a.kind !== 'dns') {
+          a.dns_record_type = null
+          a.dns_expected = null
+        }
         return HttpResponse.json(a)
       }, CAMPOS_DA_REGRA)),
       rotaR('delete', '/targets/:id', ({ r, params }) => {

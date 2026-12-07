@@ -15,7 +15,7 @@ import { Confirmar } from '@/components/ui/dialogo'
 import { useAlvo, useChavesDoProjeto, useIncidentes, useSerie } from '@/lib/api/consultas'
 import { naoEncontrado } from '@/lib/api/http'
 import { mensagemDe, textoDoErroDeCheck } from '@/lib/api/mensagens'
-import type { Serie } from '@/lib/api/schemas'
+import type { Alvo, Serie } from '@/lib/api/schemas'
 import { ATRASO_DO_SINAL_MS, useAposUmTempo } from '@/lib/atraso'
 import { usePode } from '@/lib/permissoes'
 import { dataHora, fuso, milissegundos, porcento } from '@/lib/format'
@@ -23,7 +23,7 @@ import { NavegacaoDaLista } from '@/features/painel/NavegacaoDaLista'
 import { CertificadoDoAlvo } from './CertificadoDoAlvo'
 import { GraficoDeLatencia } from './GraficoDeLatencia'
 import { IncidentesRecentes } from './IncidentesRecentes'
-import { ehJanela, ORDEM_DAS_JANELAS, resumir, type Janela } from './serie'
+import { ehJanela, fasesDeLatencia, ORDEM_DAS_JANELAS, resumir, type Janela } from './serie'
 import { janelaCobertaPeloAviso, TopoDoDetalhe } from './TopoDoDetalhe'
 
 const NOMES: Record<Janela, string> = { '1h': '1 h', '6h': '6 h', '24h': '24 h', '7d': '7 dias', '30d': '30 dias', '90d': '90 dias' }
@@ -31,6 +31,35 @@ const OPCOES_DE_JANELA: readonly OpcaoSegmentada<Janela>[] = ORDEM_DAS_JANELAS.m
   valor: j,
   rotulo: NOMES[j],
 }))
+
+function subtituloDoAlvo(a: Alvo): string {
+  if (a.kind === 'tcp') return `TCP · ${a.url} · a cada ${a.interval_sec} s`
+  if (a.kind === 'dns') {
+    const esperado = a.dns_expected ? ` · esperado ${a.dns_expected}` : ''
+    return `DNS (${a.dns_record_type ?? 'A'}) · ${a.url}${esperado} · a cada ${a.interval_sec} s`
+  }
+  return `${a.method} ${a.url} · a cada ${a.interval_sec} s`
+}
+
+function BreakdownDeLatencia({ serie }: { serie: Serie }) {
+  if (serie.resolution !== 'raw') return null
+  const ultimoComFases = [...serie.items].reverse().find((c) => fasesDeLatencia(c).length > 0)
+  const fases = fasesDeLatencia(ultimoComFases)
+  if (fases.length === 0) return null
+  return (
+    <div aria-label="Breakdown de latência" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-suave">
+      <span className="font-semibold text-texto">Breakdown de latência:</span>
+      <span className="tabular-nums">
+        {fases.map((f, i) => (
+          <span key={f.rotulo}>
+            {i > 0 && ' · '}
+            {f.rotulo} {milissegundos(f.ms)}
+          </span>
+        ))}
+      </span>
+    </div>
+  )
+}
 
 function Resumo({ id, serie }: { id: string; serie: Serie }) {
   const r = resumir(serie)
@@ -217,9 +246,7 @@ function DetalheDoAlvo({ id }: { id: string }) {
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="min-w-0 space-y-1">
                 <Titulo aba={a.name}>{a.name}</Titulo>
-                <p className="text-meta break-all text-apagado">
-                  {a.method} {a.url} · a cada {a.interval_sec} s
-                </p>
+                <p className="text-meta break-all text-apagado">{subtituloDoAlvo(a)}</p>
                 <ListaDeTags tags={a.tags} />
               </div>
               {podeEditar && (
@@ -244,7 +271,7 @@ function DetalheDoAlvo({ id }: { id: string }) {
             aoSumir={() => void sumiu()}
             aoErrar={setErro}
           />
-          <CertificadoDoAlvo alvo={a} agora={new Date(alvo.dataUpdatedAt)} />
+          {a.kind === 'http' && <CertificadoDoAlvo alvo={a} agora={new Date(alvo.dataUpdatedAt)} />}
 
           <section
             className="space-y-4 rounded-padrao border border-borda bg-superficie p-4 sombra-nivel-1 sm:p-6"
@@ -284,6 +311,7 @@ function DetalheDoAlvo({ id }: { id: string }) {
                 // reprovaria o contraste do texto.
                 <div className="space-y-3" aria-busy={serie.isPlaceholderData}>
                   <Resumo id={idDoResumo} serie={s} />
+                  <BreakdownDeLatencia serie={s} />
                   <p className="text-sm text-suave">
                     {s.resolution === '1h'
                       ? 'Resolução por hora — os dados horários podem atrasar até cerca de 1h15.'

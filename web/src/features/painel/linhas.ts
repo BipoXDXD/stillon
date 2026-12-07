@@ -1,6 +1,6 @@
 import { estadoDoHeartbeat, inicioEmCurso, prazoVencido, tempoDeExecucao, textoDaEspera, textoDaTolerancia, textoDoHeartbeat } from '@/features/heartbeats/estado'
 import { textoDaCausa } from '@/lib/api/mensagens'
-import type { Heartbeat, HoraDoSpark, Incidente, ItemDoResumo } from '@/lib/api/schemas'
+import type { Heartbeat, HoraDoSpark, Incidente, ItemDoResumo, TipoDeAlvo } from '@/lib/api/schemas'
 import { estadoExibido, textoDoEstado, type EstadoExibido } from '@/lib/estado'
 import { duracao, haQuantoAteAgora, milissegundos } from '@/lib/format'
 import { assertUnreachable } from '@/lib/utils'
@@ -23,7 +23,7 @@ type LinhaComum = {
   incidenteHref: string | null
 }
 
-type LinhaHttp = LinhaComum & { tipo: 'http'; latenciaMs: number | null }
+type LinhaHttp = LinhaComum & { tipo: 'http'; protocolo: TipoDeAlvo; latenciaMs: number | null }
 
 type LinhaHeartbeat = LinhaComum & { tipo: 'heartbeat' }
 
@@ -34,6 +34,7 @@ export function linhaDoAlvo(it: ItemDoResumo, incidente: Incidente | undefined, 
   const estado = estadoExibido(it.state, it.enabled)
   return {
     tipo: 'http',
+    protocolo: it.kind,
     chave: `http:${it.id}`,
     nome: it.name,
     href: `${prefixo}/targets/${it.id}`,

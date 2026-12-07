@@ -100,6 +100,11 @@ function LinhaDaTabela({ linha, daLista, agora }: { linha: LinhaDeMonitor; daLis
           >
             {linha.nome}
           </Link>
+          {linha.tipo === 'http' && linha.protocolo !== 'http' && (
+            <span className="rounded-full bg-painel px-2 text-meta font-normal text-suave uppercase">
+              {linha.protocolo}
+            </span>
+          )}
         </span>
         {situacaoAbaixo && <span className="block pb-2 text-meta font-normal text-suave sm:hidden">{situacaoAbaixo}</span>}
       </th>
