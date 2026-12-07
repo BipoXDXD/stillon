@@ -412,6 +412,99 @@ func InPublicTx(ctx context.Context, b Beginner, slug string, fn func(*db.Querie
 	return tx.Commit(ctx)
 }
 
+// InPublicSubscribeTx roda fn no escopo de inscrição pública de uma status page
+// publicada (POST /p/{slug}/subscribe): abre app.public_slug e app.scope =
+// 'public_subscribe' para gravar apenas em status_page_subscribers e
+// status_page_subscriber_daily daquela página.
+func InPublicSubscribeTx(ctx context.Context, b Beginner, slug string, fn func(*db.Queries) error) error {
+	if slug == "" {
+		return ErrNoSlug
+	}
+	tx, err := b.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transação: %w", err)
+	}
+	defer tx.Rollback(ctx) // no-op depois de Commit
+
+	if _, err := tx.Exec(ctx,
+		`SELECT set_config('app.public_slug', $1, true), set_config('app.scope', 'public_subscribe', true)`, slug); err != nil {
+		return fmt.Errorf("definir escopo da RLS: %w", err)
+	}
+	if err := fn(db.New(tx)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// InSubscriberTokenTx roda fn no escopo do token de confirmação ou descadastro
+// de assinante de status page (GET /confirm/{token}, GET/POST /unsubscribe/{token}).
+func InSubscriberTokenTx(ctx context.Context, b Beginner, slug string, tokenHash []byte, fn func(*db.Queries) error) error {
+	if slug == "" {
+		return ErrNoSlug
+	}
+	if len(tokenHash) != sha256.Size {
+		return ErrNoToken
+	}
+	tx, err := b.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transação: %w", err)
+	}
+	defer tx.Rollback(ctx) // no-op depois de Commit
+
+	if _, err := tx.Exec(ctx,
+		`SELECT set_config('app.public_slug', $1, true), set_config('app.subscriber_token_hash', $2, true)`,
+		slug, hex.EncodeToString(tokenHash)); err != nil {
+		return fmt.Errorf("definir escopo da RLS: %w", err)
+	}
+	if err := fn(db.New(tx)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// InSubscriberConfirmTx roda fn no escopo do token de confirmação de assinante
+// (POST /p/{slug}/confirm/{token}), fornecendo contarAtivos para verificar a
+// cota da página sob trava advisory antes de confirmar.
+func InSubscriberConfirmTx(ctx context.Context, b Beginner, slug string, tokenHash []byte,
+	fn func(q *db.Queries, contarAtivos func(pageID uuid.UUID) (int64, error)) error) error {
+	if slug == "" {
+		return ErrNoSlug
+	}
+	if len(tokenHash) != sha256.Size {
+		return ErrNoToken
+	}
+	tx, err := b.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("abrir transação: %w", err)
+	}
+	defer tx.Rollback(ctx) // no-op depois de Commit
+
+	if _, err := tx.Exec(ctx,
+		`SELECT set_config('app.public_slug', $1, true), set_config('app.subscriber_token_hash', $2, true)`,
+		slug, hex.EncodeToString(tokenHash)); err != nil {
+		return fmt.Errorf("definir escopo da RLS: %w", err)
+	}
+	q := db.New(tx)
+	contarAtivos := func(pageID uuid.UUID) (int64, error) {
+		if _, err := tx.Exec(ctx,
+			`SELECT pg_advisory_xact_lock(hashtextextended('stillon.sp_subs:' || $1::uuid::text, 0))`, pageID); err != nil {
+			return 0, fmt.Errorf("travar assinantes da página: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.scope', 'public_subscribe', true)`); err != nil {
+			return 0, fmt.Errorf("abrir contagem de assinantes: %w", err)
+		}
+		n, err := q.CountActiveStatusPageSubscribers(ctx, pageID)
+		if _, errClear := tx.Exec(ctx, `SELECT set_config('app.scope', '', true)`); errClear != nil && err == nil {
+			return 0, fmt.Errorf("fechar contagem de assinantes: %w", errClear)
+		}
+		return n, err
+	}
+	if err := fn(q, contarAtivos); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 func inTx(ctx context.Context, b Beginner, setSQL, valor string, fn func(*db.Queries) error) error {
 	tx, err := b.Begin(ctx)
 	if err != nil {

@@ -295,12 +295,13 @@ type SessionFamilyProof struct {
 type StatusPage struct {
 	ID uuid.UUID
 	// Quem criou. NULL depois da exclusão da conta. Não concede acesso.
-	UserID    *uuid.UUID
-	Slug      string
-	Title     string
-	Published bool
-	CreatedAt time.Time
-	ProjectID uuid.UUID
+	UserID             *uuid.UUID
+	Slug               string
+	Title              string
+	Published          bool
+	CreatedAt          time.Time
+	ProjectID          uuid.UUID
+	AllowSubscriptions bool
 }
 
 type StatusPageItem struct {
@@ -308,6 +309,43 @@ type StatusPageItem struct {
 	TargetID     uuid.UUID
 	DisplayName  string
 	Position     int32
+	GroupName    string
+}
+
+type StatusPageSubscriber struct {
+	ID               uuid.UUID
+	StatusPageID     uuid.UUID
+	EmailEnc         []byte
+	EmailHash        []byte
+	ConfirmedAt      *time.Time
+	ConfirmTokenHash []byte
+	ConfirmExpiresAt *time.Time
+	UnsubTokenHash   []byte
+	UnsubTokenEnc    []byte
+	CreatedAt        time.Time
+}
+
+type StatusPageSubscriberDaily struct {
+	StatusPageID uuid.UUID
+	Day          time.Time
+	Sent         int32
+}
+
+type StatusPageSubscriberDelivery struct {
+	ID             uuid.UUID
+	StatusPageID   uuid.UUID
+	SubscriberID   uuid.UUID
+	IncidentID     *uuid.UUID
+	StatusUpdateID *uuid.UUID
+	EventKind      string
+	Subject        string
+	Body           string
+	Status         string
+	Attempts       int32
+	NextAttemptAt  time.Time
+	LastError      *string
+	SentAt         *time.Time
+	CreatedAt      time.Time
 }
 
 type StatusUpdate struct {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -27,6 +28,7 @@ var tabelasDoProjeto = []string{
 	"notif_channels", "notifications", "channel_health",
 	"notif_channel_tags", "notif_channel_targets", "notif_channel_heartbeats",
 	"status_pages", "status_page_items",
+	"status_page_subscribers", "status_page_subscriber_daily", "status_page_subscriber_deliveries",
 	"maintenance_windows", "maintenance_window_targets", "status_updates",
 	"project_invitations", "project_api_keys",
 }
@@ -137,17 +139,34 @@ func semearProjeto(t *testing.T, dono, projeto uuid.UUID, nome, slug string) rec
 	}
 	if slug != "" {
 		pagina := novoID()
+		assinante := novoID()
+		entrega := novoID()
 		passos = append(passos,
 			struct {
 				sql  string
 				args []any
-			}{`INSERT INTO status_pages (id, user_id, project_id, slug, title, published, created_at)
-			   VALUES ($1, $2, $3, $4, 'Status', true, $5)`, []any{pagina, dono, projeto, slug, agora}},
+			}{`INSERT INTO status_pages (id, user_id, project_id, slug, title, published, allow_subscriptions, created_at)
+			   VALUES ($1, $2, $3, $4, 'Status', true, true, $5)`, []any{pagina, dono, projeto, slug, agora}},
 			struct {
 				sql  string
 				args []any
-			}{`INSERT INTO status_page_items (status_page_id, target_id, display_name, position)
-			   VALUES ($1, $2, 'Serviço', 0)`, []any{pagina, r.alvo}},
+			}{`INSERT INTO status_page_items (status_page_id, target_id, display_name, group_name, position)
+			   VALUES ($1, $2, 'Serviço', 'Core', 0)`, []any{pagina, r.alvo}},
+			struct {
+				sql  string
+				args []any
+			}{`INSERT INTO status_page_subscribers (id, status_page_id, email_enc, email_hash, confirmed_at, confirm_token_hash, confirm_expires_at, unsub_token_hash, unsub_token_enc, created_at)
+			   VALUES ($1, $2, '\x010203', decode(md5($1::text) || md5($2::text), 'hex'), $3, decode(md5($2::text) || md5($1::text), 'hex'), $4, decode(md5('u' || $1::text) || md5($2::text), 'hex'), '\x040506', $3)`, []any{assinante, pagina, agora, agora.Add(24 * time.Hour)}},
+			struct {
+				sql  string
+				args []any
+			}{`INSERT INTO status_page_subscriber_daily (status_page_id, day, sent)
+			   VALUES ($1, $2::date, 1)`, []any{pagina, agora}},
+			struct {
+				sql  string
+				args []any
+			}{`INSERT INTO status_page_subscriber_deliveries (id, status_page_id, subscriber_id, incident_id, event_kind, subject, body, next_attempt_at, created_at)
+			   VALUES ($1, $2, $3, (SELECT id FROM incidents WHERE project_id = $4 LIMIT 1), 'incident_opened', 'Incidente aberto', 'Detalhes', $5, $5)`, []any{entrega, pagina, assinante, projeto, agora}},
 		)
 	}
 	for _, p := range passos {

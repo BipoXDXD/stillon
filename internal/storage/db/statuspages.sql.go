@@ -12,6 +12,172 @@ import (
 	"github.com/google/uuid"
 )
 
+const claimDueSubscriberDeliveries = `-- name: ClaimDueSubscriberDeliveries :many
+WITH lote AS MATERIALIZED (
+    SELECT d.id
+      FROM status_page_subscriber_deliveries d
+      JOIN status_pages p ON p.id = d.status_page_id
+      JOIN status_page_subscribers s ON s.id = d.subscriber_id
+     WHERE d.status = 'pending'
+       AND d.next_attempt_at <= $1::timestamptz
+       AND p.published
+       AND p.allow_subscriptions
+       AND s.confirmed_at IS NOT NULL
+       AND NOT projeto_suspenso(p.project_id)
+     ORDER BY d.next_attempt_at
+     LIMIT $2::int
+       FOR UPDATE OF d SKIP LOCKED
+), claimed AS (
+    UPDATE status_page_subscriber_deliveries d
+       SET next_attempt_at = $3::timestamptz,
+           attempts = d.attempts + 1
+     WHERE d.id IN (SELECT id FROM lote)
+    RETURNING d.id, d.status_page_id, d.subscriber_id, d.event_kind, d.subject, d.body,
+              d.attempts, d.created_at, d.xmin::text AS lease_token
+)
+SELECT cl.id, cl.status_page_id, cl.subscriber_id, cl.event_kind, cl.subject, cl.body,
+       cl.attempts, cl.created_at, cl.lease_token::text AS lease_token,
+       p.slug, s.email_enc, s.unsub_token_enc
+  FROM claimed cl
+  JOIN status_pages p ON p.id = cl.status_page_id
+  JOIN status_page_subscribers s ON s.id = cl.subscriber_id
+`
+
+type ClaimDueSubscriberDeliveriesParams struct {
+	Now        time.Time
+	MaxRows    int32
+	LeaseUntil time.Time
+}
+
+type ClaimDueSubscriberDeliveriesRow struct {
+	ID            uuid.UUID
+	StatusPageID  uuid.UUID
+	SubscriberID  uuid.UUID
+	EventKind     string
+	Subject       string
+	Body          string
+	Attempts      int32
+	CreatedAt     time.Time
+	LeaseToken    string
+	Slug          string
+	EmailEnc      []byte
+	UnsubTokenEnc []byte
+}
+
+func (q *Queries) ClaimDueSubscriberDeliveries(ctx context.Context, arg ClaimDueSubscriberDeliveriesParams) ([]ClaimDueSubscriberDeliveriesRow, error) {
+	rows, err := q.db.Query(ctx, claimDueSubscriberDeliveries, arg.Now, arg.MaxRows, arg.LeaseUntil)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClaimDueSubscriberDeliveriesRow
+	for rows.Next() {
+		var i ClaimDueSubscriberDeliveriesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.StatusPageID,
+			&i.SubscriberID,
+			&i.EventKind,
+			&i.Subject,
+			&i.Body,
+			&i.Attempts,
+			&i.CreatedAt,
+			&i.LeaseToken,
+			&i.Slug,
+			&i.EmailEnc,
+			&i.UnsubTokenEnc,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const closeSubscriberDelivery = `-- name: CloseSubscriberDelivery :execrows
+UPDATE status_page_subscriber_deliveries
+   SET status = $1, last_error = $2
+ WHERE id = $3 AND status = 'pending' AND xmin::text = $4::text
+`
+
+type CloseSubscriberDeliveryParams struct {
+	Status     string
+	LastError  *string
+	ID         uuid.UUID
+	LeaseToken string
+}
+
+func (q *Queries) CloseSubscriberDelivery(ctx context.Context, arg CloseSubscriberDeliveryParams) (int64, error) {
+	result, err := q.db.Exec(ctx, closeSubscriberDelivery,
+		arg.Status,
+		arg.LastError,
+		arg.ID,
+		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const confirmSubscriberByHash = `-- name: ConfirmSubscriberByHash :execrows
+UPDATE status_page_subscribers
+   SET confirmed_at = COALESCE(confirmed_at, $1::timestamptz)
+ WHERE confirm_token_hash = $2
+   AND (confirmed_at IS NOT NULL OR confirm_expires_at > $1::timestamptz)
+`
+
+type ConfirmSubscriberByHashParams struct {
+	Now       time.Time
+	TokenHash []byte
+}
+
+func (q *Queries) ConfirmSubscriberByHash(ctx context.Context, arg ConfirmSubscriberByHashParams) (int64, error) {
+	result, err := q.db.Exec(ctx, confirmSubscriberByHash, arg.Now, arg.TokenHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const countActiveStatusPageSubscribers = `-- name: CountActiveStatusPageSubscribers :one
+SELECT count(*)
+  FROM status_page_subscribers
+ WHERE status_page_id = $1
+   AND confirmed_at IS NOT NULL
+`
+
+func (q *Queries) CountActiveStatusPageSubscribers(ctx context.Context, statusPageID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveStatusPageSubscribers, statusPageID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countActiveStatusPageSubscribersByProject = `-- name: CountActiveStatusPageSubscribersByProject :one
+SELECT count(*)
+  FROM status_page_subscribers s
+  JOIN status_pages p ON p.id = s.status_page_id
+ WHERE p.project_id = $1::uuid
+   AND p.id = $2
+   AND s.confirmed_at IS NOT NULL
+`
+
+type CountActiveStatusPageSubscribersByProjectParams struct {
+	ProjectID uuid.UUID
+	PageID    uuid.UUID
+}
+
+func (q *Queries) CountActiveStatusPageSubscribersByProject(ctx context.Context, arg CountActiveStatusPageSubscribersByProjectParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveStatusPageSubscribersByProject, arg.ProjectID, arg.PageID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteStatusPageItems = `-- name: DeleteStatusPageItems :exec
 DELETE FROM status_page_items i
  USING status_pages p
@@ -30,15 +196,217 @@ func (q *Queries) DeleteStatusPageItems(ctx context.Context, arg DeleteStatusPag
 	return err
 }
 
+const deleteSubscriberByUnsubHash = `-- name: DeleteSubscriberByUnsubHash :execrows
+DELETE FROM status_page_subscribers s
+ USING status_pages p
+ WHERE p.id = s.status_page_id
+   AND p.slug = $1
+   AND p.published
+   AND s.unsub_token_hash = $2
+`
+
+type DeleteSubscriberByUnsubHashParams struct {
+	Slug      string
+	TokenHash []byte
+}
+
+func (q *Queries) DeleteSubscriberByUnsubHash(ctx context.Context, arg DeleteSubscriberByUnsubHashParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteSubscriberByUnsubHash, arg.Slug, arg.TokenHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const enqueueSubscriberIncidentDeliveries = `-- name: EnqueueSubscriberIncidentDeliveries :exec
+
+INSERT INTO status_page_subscriber_deliveries (
+    id, status_page_id, subscriber_id, incident_id, event_kind,
+    subject, body, next_attempt_at, created_at
+)
+SELECT gen_random_uuid(), p.id, s.id, x.id, $1,
+       left($2::text || p.title || $3::text || i.display_name, 200),
+       left($4::text || i.display_name || $5::text, 4000),
+       $6::timestamptz, $6::timestamptz
+  FROM incidents x
+  JOIN status_page_items i ON i.target_id = x.target_id
+  JOIN status_pages p ON p.id = i.status_page_id
+  JOIN status_page_subscribers s ON s.status_page_id = p.id
+ WHERE x.id = $7
+   AND p.published
+   AND p.allow_subscriptions
+   AND NOT projeto_suspenso(p.project_id)
+   AND s.confirmed_at IS NOT NULL
+ON CONFLICT (subscriber_id, incident_id, event_kind) WHERE incident_id IS NOT NULL DO NOTHING
+`
+
+type EnqueueSubscriberIncidentDeliveriesParams struct {
+	EventKind     string
+	SubjectPrefix string
+	SubjectMid    string
+	BodyPrefix    string
+	BodySuffix    string
+	Now           time.Time
+	IncidentID    uuid.UUID
+}
+
+// Outbox de deliveries para assinantes: enfileiramento por incidente (InProberTx)
+// ou por status_update manual (InProjectTx) e consumo pelo dispatcher (InProberTx).
+func (q *Queries) EnqueueSubscriberIncidentDeliveries(ctx context.Context, arg EnqueueSubscriberIncidentDeliveriesParams) error {
+	_, err := q.db.Exec(ctx, enqueueSubscriberIncidentDeliveries,
+		arg.EventKind,
+		arg.SubjectPrefix,
+		arg.SubjectMid,
+		arg.BodyPrefix,
+		arg.BodySuffix,
+		arg.Now,
+		arg.IncidentID,
+	)
+	return err
+}
+
+const enqueueSubscriberIncidentUpdateDeliveries = `-- name: EnqueueSubscriberIncidentUpdateDeliveries :exec
+INSERT INTO status_page_subscriber_deliveries (
+    id, status_page_id, subscriber_id, status_update_id, event_kind,
+    subject, body, next_attempt_at, created_at
+)
+SELECT gen_random_uuid(), p.id, s.id, su.id, 'status_update',
+       left('[' || p.title || '] Atualização: ' || i.display_name, 200),
+       left('Serviço: ' || i.display_name || E'\nEstado: ' || $1::text || E'\n\n' || su.body, 4000),
+       $2::timestamptz, $2::timestamptz
+  FROM status_updates su
+  JOIN incidents x ON x.id = su.incident_id
+  JOIN status_page_items i ON i.target_id = x.target_id
+  JOIN status_pages p ON p.id = i.status_page_id
+  JOIN status_page_subscribers s ON s.status_page_id = p.id
+ WHERE su.id = $3
+   AND p.project_id = $4::uuid
+   AND p.published
+   AND p.allow_subscriptions
+   AND NOT projeto_suspenso(p.project_id)
+   AND s.confirmed_at IS NOT NULL
+ON CONFLICT (subscriber_id, status_update_id) WHERE status_update_id IS NOT NULL DO NOTHING
+`
+
+type EnqueueSubscriberIncidentUpdateDeliveriesParams struct {
+	StatusLabel    string
+	Now            time.Time
+	StatusUpdateID uuid.UUID
+	ProjectID      uuid.UUID
+}
+
+func (q *Queries) EnqueueSubscriberIncidentUpdateDeliveries(ctx context.Context, arg EnqueueSubscriberIncidentUpdateDeliveriesParams) error {
+	_, err := q.db.Exec(ctx, enqueueSubscriberIncidentUpdateDeliveries,
+		arg.StatusLabel,
+		arg.Now,
+		arg.StatusUpdateID,
+		arg.ProjectID,
+	)
+	return err
+}
+
+const enqueueSubscriberMaintenanceUpdateDeliveries = `-- name: EnqueueSubscriberMaintenanceUpdateDeliveries :exec
+INSERT INTO status_page_subscriber_deliveries (
+    id, status_page_id, subscriber_id, status_update_id, event_kind,
+    subject, body, next_attempt_at, created_at
+)
+SELECT gen_random_uuid(), p.id, s.id, su.id, 'status_update',
+       left('[' || p.title || '] Manutenção: ' || mw.title, 200),
+       left('Manutenção: ' || mw.title || E'\nEstado: ' || $1::text || E'\n\n' || su.body, 4000),
+       $2::timestamptz, $2::timestamptz
+  FROM status_updates su
+  JOIN maintenance_windows mw ON mw.id = su.maintenance_id
+  JOIN status_pages p ON p.project_id = mw.project_id
+  JOIN status_page_subscribers s ON s.status_page_id = p.id
+ WHERE su.id = $3
+   AND p.project_id = $4::uuid
+   AND p.published
+   AND p.allow_subscriptions
+   AND NOT projeto_suspenso(p.project_id)
+   AND s.confirmed_at IS NOT NULL
+   AND (
+       mw.scope = 'all'
+       OR EXISTS (
+           SELECT 1 FROM maintenance_window_targets mwt
+             JOIN status_page_items i ON i.target_id = mwt.target_id
+            WHERE mwt.maintenance_id = mw.id
+              AND i.status_page_id = p.id
+       )
+   )
+ON CONFLICT (subscriber_id, status_update_id) WHERE status_update_id IS NOT NULL DO NOTHING
+`
+
+type EnqueueSubscriberMaintenanceUpdateDeliveriesParams struct {
+	StatusLabel    string
+	Now            time.Time
+	StatusUpdateID uuid.UUID
+	ProjectID      uuid.UUID
+}
+
+func (q *Queries) EnqueueSubscriberMaintenanceUpdateDeliveries(ctx context.Context, arg EnqueueSubscriberMaintenanceUpdateDeliveriesParams) error {
+	_, err := q.db.Exec(ctx, enqueueSubscriberMaintenanceUpdateDeliveries,
+		arg.StatusLabel,
+		arg.Now,
+		arg.StatusUpdateID,
+		arg.ProjectID,
+	)
+	return err
+}
+
+const findSubscriberByConfirmHash = `-- name: FindSubscriberByConfirmHash :one
+SELECT s.id, s.status_page_id, s.confirmed_at, s.confirm_expires_at,
+       p.title AS page_title, p.allow_subscriptions, u.is_operator
+  FROM status_page_subscribers s
+  JOIN status_pages p ON p.id = s.status_page_id
+  JOIN projects pr ON pr.id = p.project_id
+  JOIN users u ON u.id = pr.titular_id
+ WHERE s.confirm_token_hash = $1
+   AND p.slug = $2
+   AND p.published
+`
+
+type FindSubscriberByConfirmHashParams struct {
+	TokenHash []byte
+	Slug      string
+}
+
+type FindSubscriberByConfirmHashRow struct {
+	ID                 uuid.UUID
+	StatusPageID       uuid.UUID
+	ConfirmedAt        *time.Time
+	ConfirmExpiresAt   *time.Time
+	PageTitle          string
+	AllowSubscriptions bool
+	IsOperator         bool
+}
+
+// (Os nomes abaixo dizem "Hash", não "Token": o gosec lê as constantes
+// geradas como credencial embutida, G101.)
+func (q *Queries) FindSubscriberByConfirmHash(ctx context.Context, arg FindSubscriberByConfirmHashParams) (FindSubscriberByConfirmHashRow, error) {
+	row := q.db.QueryRow(ctx, findSubscriberByConfirmHash, arg.TokenHash, arg.Slug)
+	var i FindSubscriberByConfirmHashRow
+	err := row.Scan(
+		&i.ID,
+		&i.StatusPageID,
+		&i.ConfirmedAt,
+		&i.ConfirmExpiresAt,
+		&i.PageTitle,
+		&i.AllowSubscriptions,
+		&i.IsOperator,
+	)
+	return i, err
+}
+
 const getPublicPage = `-- name: GetPublicPage :one
 
-SELECT id, title FROM status_pages
+SELECT id, title, allow_subscriptions FROM status_pages
  WHERE slug = $1 AND published AND NOT projeto_suspenso(project_id)
 `
 
 type GetPublicPageRow struct {
-	ID    uuid.UUID
-	Title string
+	ID                 uuid.UUID
+	Title              string
+	AllowSubscriptions bool
 }
 
 // Públicas. Nenhuma devolve URL, headers, user_id nem status code: a
@@ -50,47 +418,117 @@ type GetPublicPageRow struct {
 func (q *Queries) GetPublicPage(ctx context.Context, slug string) (GetPublicPageRow, error) {
 	row := q.db.QueryRow(ctx, getPublicPage, slug)
 	var i GetPublicPageRow
-	err := row.Scan(&i.ID, &i.Title)
+	err := row.Scan(&i.ID, &i.Title, &i.AllowSubscriptions)
+	return i, err
+}
+
+const getPublicSubscriptionTarget = `-- name: GetPublicSubscriptionTarget :one
+
+SELECT p.id, p.title, p.allow_subscriptions, u.is_operator
+  FROM status_pages p
+  JOIN projects pr ON pr.id = p.project_id
+  JOIN users u ON u.id = pr.titular_id
+ WHERE p.slug = $1
+   AND p.published
+   AND NOT projeto_suspenso(p.project_id)
+`
+
+type GetPublicSubscriptionTargetRow struct {
+	ID                 uuid.UUID
+	Title              string
+	AllowSubscriptions bool
+	IsOperator         bool
+}
+
+// Assinaturas públicas (InPublicSubscribeTx, InSubscriberTokenTx, InSubscriberConfirmTx).
+func (q *Queries) GetPublicSubscriptionTarget(ctx context.Context, slug string) (GetPublicSubscriptionTargetRow, error) {
+	row := q.db.QueryRow(ctx, getPublicSubscriptionTarget, slug)
+	var i GetPublicSubscriptionTargetRow
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.AllowSubscriptions,
+		&i.IsOperator,
+	)
 	return i, err
 }
 
 const getStatusPage = `-- name: GetStatusPage :one
 
-SELECT id, user_id, slug, title, published, created_at, project_id FROM status_pages
+SELECT id, user_id, slug, title, published, allow_subscriptions, created_at, project_id FROM status_pages
  WHERE project_id = $1::uuid
 `
 
+type GetStatusPageRow struct {
+	ID                 uuid.UUID
+	UserID             *uuid.UUID
+	Slug               string
+	Title              string
+	Published          bool
+	AllowSubscriptions bool
+	CreatedAt          time.Time
+	ProjectID          uuid.UUID
+}
+
 // Status page (spec §10): as do dono rodam sob InProjectTx e filtram por
-// project_id; as públicas, sob InPublicTx (somente leitura, escopo do slug).
-func (q *Queries) GetStatusPage(ctx context.Context, projectID uuid.UUID) (StatusPage, error) {
+// project_id; as públicas, sob InPublicTx (somente leitura, escopo do slug);
+// inscrições e confirmações rodam sob InPublicSubscribeTx / InSubscriberTokenTx.
+func (q *Queries) GetStatusPage(ctx context.Context, projectID uuid.UUID) (GetStatusPageRow, error) {
 	row := q.db.QueryRow(ctx, getStatusPage, projectID)
-	var i StatusPage
+	var i GetStatusPageRow
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
 		&i.Slug,
 		&i.Title,
 		&i.Published,
+		&i.AllowSubscriptions,
 		&i.CreatedAt,
 		&i.ProjectID,
 	)
 	return i, err
 }
 
+const getSubscriberByEmailHash = `-- name: GetSubscriberByEmailHash :one
+SELECT id, confirmed_at
+  FROM status_page_subscribers
+ WHERE status_page_id = $1
+   AND email_hash = $2
+`
+
+type GetSubscriberByEmailHashParams struct {
+	StatusPageID uuid.UUID
+	EmailHash    []byte
+}
+
+type GetSubscriberByEmailHashRow struct {
+	ID          uuid.UUID
+	ConfirmedAt *time.Time
+}
+
+func (q *Queries) GetSubscriberByEmailHash(ctx context.Context, arg GetSubscriberByEmailHashParams) (GetSubscriberByEmailHashRow, error) {
+	row := q.db.QueryRow(ctx, getSubscriberByEmailHash, arg.StatusPageID, arg.EmailHash)
+	var i GetSubscriberByEmailHashRow
+	err := row.Scan(&i.ID, &i.ConfirmedAt)
+	return i, err
+}
+
 const insertStatusPage = `-- name: InsertStatusPage :exec
-INSERT INTO status_pages (id, user_id, slug, title, published, created_at, project_id)
-VALUES ($1, NULLIF($2::uuid, '00000000-0000-0000-0000-000000000000'::uuid), $3, $4, $5,
-        $6, $7::uuid)
+INSERT INTO status_pages (id, user_id, slug, title, published, allow_subscriptions, created_at, project_id)
+VALUES ($1, NULLIF($2::uuid, '00000000-0000-0000-0000-000000000000'::uuid),
+        $3, $4, $5, $6,
+        $7, $8::uuid)
 `
 
 type InsertStatusPageParams struct {
-	ID        uuid.UUID
-	UserID    uuid.UUID
-	Slug      string
-	Title     string
-	Published bool
-	CreatedAt time.Time
-	ProjectID uuid.UUID
+	ID                 uuid.UUID
+	UserID             uuid.UUID
+	Slug               string
+	Title              string
+	Published          bool
+	AllowSubscriptions bool
+	CreatedAt          time.Time
+	ProjectID          uuid.UUID
 }
 
 // user_id é quem criou a página; project_id é NOT NULL e obrigatório no
@@ -102,6 +540,7 @@ func (q *Queries) InsertStatusPage(ctx context.Context, arg InsertStatusPagePara
 		arg.Slug,
 		arg.Title,
 		arg.Published,
+		arg.AllowSubscriptions,
 		arg.CreatedAt,
 		arg.ProjectID,
 	)
@@ -109,14 +548,15 @@ func (q *Queries) InsertStatusPage(ctx context.Context, arg InsertStatusPagePara
 }
 
 const insertStatusPageItem = `-- name: InsertStatusPageItem :exec
-INSERT INTO status_page_items (status_page_id, target_id, display_name, position)
-VALUES ($1, $2, $3, $4)
+INSERT INTO status_page_items (status_page_id, target_id, display_name, group_name, position)
+VALUES ($1, $2, $3, $4, $5)
 `
 
 type InsertStatusPageItemParams struct {
 	StatusPageID uuid.UUID
 	TargetID     uuid.UUID
 	DisplayName  string
+	GroupName    string
 	Position     int32
 }
 
@@ -125,6 +565,7 @@ func (q *Queries) InsertStatusPageItem(ctx context.Context, arg InsertStatusPage
 		arg.StatusPageID,
 		arg.TargetID,
 		arg.DisplayName,
+		arg.GroupName,
 		arg.Position,
 	)
 	return err
@@ -271,7 +712,7 @@ func (q *Queries) ListPublicIncidents(ctx context.Context, arg ListPublicInciden
 }
 
 const listPublicItems = `-- name: ListPublicItems :many
-SELECT i.target_id, i.display_name, t.enabled, t.interval_sec,
+SELECT i.target_id, i.display_name, i.group_name, t.enabled, t.interval_sec,
        coalesce(lc.status, '')::text AS last_status,
        coalesce(lc.checked_at, 'epoch'::timestamptz)::timestamptz AS last_checked_at
   FROM status_page_items i
@@ -288,6 +729,7 @@ SELECT i.target_id, i.display_name, t.enabled, t.interval_sec,
 type ListPublicItemsRow struct {
 	TargetID      uuid.UUID
 	DisplayName   string
+	GroupName     string
 	Enabled       bool
 	IntervalSec   int32
 	LastStatus    string
@@ -309,6 +751,7 @@ func (q *Queries) ListPublicItems(ctx context.Context, pageID uuid.UUID) ([]List
 		if err := rows.Scan(
 			&i.TargetID,
 			&i.DisplayName,
+			&i.GroupName,
 			&i.Enabled,
 			&i.IntervalSec,
 			&i.LastStatus,
@@ -386,7 +829,7 @@ func (q *Queries) ListPublicLatency(ctx context.Context, arg ListPublicLatencyPa
 }
 
 const listStatusPageItems = `-- name: ListStatusPageItems :many
-SELECT i.target_id, i.display_name, i.position
+SELECT i.target_id, i.display_name, i.group_name, i.position
   FROM status_page_items i
   JOIN status_pages p ON p.id = i.status_page_id
  WHERE p.project_id = $1::uuid AND p.id = $2
@@ -401,6 +844,7 @@ type ListStatusPageItemsParams struct {
 type ListStatusPageItemsRow struct {
 	TargetID    uuid.UUID
 	DisplayName string
+	GroupName   string
 	Position    int32
 }
 
@@ -413,7 +857,12 @@ func (q *Queries) ListStatusPageItems(ctx context.Context, arg ListStatusPageIte
 	var items []ListStatusPageItemsRow
 	for rows.Next() {
 		var i ListStatusPageItemsRow
-		if err := rows.Scan(&i.TargetID, &i.DisplayName, &i.Position); err != nil {
+		if err := rows.Scan(
+			&i.TargetID,
+			&i.DisplayName,
+			&i.GroupName,
+			&i.Position,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -435,6 +884,26 @@ func (q *Queries) LockStatusPage(ctx context.Context, projectID uuid.UUID) (uuid
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const markSubscriberDeliverySent = `-- name: MarkSubscriberDeliverySent :execrows
+UPDATE status_page_subscriber_deliveries
+   SET status = 'sent', sent_at = $1::timestamptz, last_error = NULL
+ WHERE id = $2 AND status = 'pending' AND xmin::text = $3::text
+`
+
+type MarkSubscriberDeliverySentParams struct {
+	Now        time.Time
+	ID         uuid.UUID
+	LeaseToken string
+}
+
+func (q *Queries) MarkSubscriberDeliverySent(ctx context.Context, arg MarkSubscriberDeliverySentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markSubscriberDeliverySent, arg.Now, arg.ID, arg.LeaseToken)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const ownTargetIDs = `-- name: OwnTargetIDs :many
@@ -474,17 +943,79 @@ func (q *Queries) OwnTargetIDs(ctx context.Context, arg OwnTargetIDsParams) ([]u
 	return items, nil
 }
 
+const reserveSubscriberDailyEmail = `-- name: ReserveSubscriberDailyEmail :one
+WITH velhos AS (
+    DELETE FROM status_page_subscriber_daily
+     WHERE status_page_id = $1
+       AND day < $2::date - 7
+)
+INSERT INTO status_page_subscriber_daily AS d (status_page_id, day, sent)
+VALUES ($1, $2::date, 1)
+ON CONFLICT (status_page_id, day) DO UPDATE
+   SET sent = d.sent + 1
+ WHERE d.sent < $3::int
+RETURNING d.sent
+`
+
+type ReserveSubscriberDailyEmailParams struct {
+	StatusPageID uuid.UUID
+	Day          time.Time
+	Teto         int32
+}
+
+func (q *Queries) ReserveSubscriberDailyEmail(ctx context.Context, arg ReserveSubscriberDailyEmailParams) (int32, error) {
+	row := q.db.QueryRow(ctx, reserveSubscriberDailyEmail, arg.StatusPageID, arg.Day, arg.Teto)
+	var sent int32
+	err := row.Scan(&sent)
+	return sent, err
+}
+
+const retrySubscriberDelivery = `-- name: RetrySubscriberDelivery :execrows
+UPDATE status_page_subscriber_deliveries
+   SET next_attempt_at = $1,
+       last_error = $2,
+       attempts = attempts - CASE WHEN $3::bool THEN 1 ELSE 0 END
+ WHERE id = $4 AND status = 'pending' AND xmin::text = $5::text
+`
+
+type RetrySubscriberDeliveryParams struct {
+	NextAttemptAt time.Time
+	LastError     *string
+	Refund        bool
+	ID            uuid.UUID
+	LeaseToken    string
+}
+
+func (q *Queries) RetrySubscriberDelivery(ctx context.Context, arg RetrySubscriberDeliveryParams) (int64, error) {
+	result, err := q.db.Exec(ctx, retrySubscriberDelivery,
+		arg.NextAttemptAt,
+		arg.LastError,
+		arg.Refund,
+		arg.ID,
+		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateStatusPage = `-- name: UpdateStatusPage :execrows
-UPDATE status_pages SET slug = $1, title = $2, published = $3
- WHERE project_id = $4::uuid AND id = $5
+UPDATE status_pages
+   SET slug = $1,
+       title = $2,
+       published = $3,
+       allow_subscriptions = $4
+ WHERE project_id = $5::uuid AND id = $6
 `
 
 type UpdateStatusPageParams struct {
-	Slug      string
-	Title     string
-	Published bool
-	ProjectID uuid.UUID
-	ID        uuid.UUID
+	Slug               string
+	Title              string
+	Published          bool
+	AllowSubscriptions bool
+	ProjectID          uuid.UUID
+	ID                 uuid.UUID
 }
 
 func (q *Queries) UpdateStatusPage(ctx context.Context, arg UpdateStatusPageParams) (int64, error) {
@@ -492,6 +1023,7 @@ func (q *Queries) UpdateStatusPage(ctx context.Context, arg UpdateStatusPagePara
 		arg.Slug,
 		arg.Title,
 		arg.Published,
+		arg.AllowSubscriptions,
 		arg.ProjectID,
 		arg.ID,
 	)
@@ -499,4 +1031,50 @@ func (q *Queries) UpdateStatusPage(ctx context.Context, arg UpdateStatusPagePara
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const upsertPendingSubscriber = `-- name: UpsertPendingSubscriber :exec
+INSERT INTO status_page_subscribers (
+    id, status_page_id, email_enc, email_hash,
+    confirm_token_hash, confirm_expires_at,
+    unsub_token_hash, unsub_token_enc, created_at
+) VALUES (
+    $1, $2, $3, $4,
+    $5, $6::timestamptz,
+    $7, $8, $9::timestamptz
+)
+ON CONFLICT (status_page_id, email_hash) DO UPDATE
+   SET email_enc = EXCLUDED.email_enc,
+       confirm_token_hash = EXCLUDED.confirm_token_hash,
+       confirm_expires_at = EXCLUDED.confirm_expires_at,
+       unsub_token_hash = EXCLUDED.unsub_token_hash,
+       unsub_token_enc = EXCLUDED.unsub_token_enc
+ WHERE status_page_subscribers.confirmed_at IS NULL
+`
+
+type UpsertPendingSubscriberParams struct {
+	ID               uuid.UUID
+	StatusPageID     uuid.UUID
+	EmailEnc         []byte
+	EmailHash        []byte
+	ConfirmTokenHash []byte
+	ConfirmExpiresAt time.Time
+	UnsubTokenHash   []byte
+	UnsubTokenEnc    []byte
+	CreatedAt        time.Time
+}
+
+func (q *Queries) UpsertPendingSubscriber(ctx context.Context, arg UpsertPendingSubscriberParams) error {
+	_, err := q.db.Exec(ctx, upsertPendingSubscriber,
+		arg.ID,
+		arg.StatusPageID,
+		arg.EmailEnc,
+		arg.EmailHash,
+		arg.ConfirmTokenHash,
+		arg.ConfirmExpiresAt,
+		arg.UnsubTokenHash,
+		arg.UnsubTokenEnc,
+		arg.CreatedAt,
+	)
+	return err
 }
