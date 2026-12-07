@@ -179,7 +179,7 @@ func TestChangePasswordKeepsCurrentRevokesOthers(t *testing.T) {
 	}
 
 	var auditadas int
-	if err := a.pool.QueryRow(context.Background(),
+	if err := testdb.Admin(t).QueryRow(context.Background(),
 		`SELECT count(*) FROM audit_log WHERE user_id = $1 AND action = 'user.password_changed' AND ip_hash IS NOT NULL`,
 		a.userID).Scan(&auditadas); err != nil {
 		t.Fatal(err)
@@ -297,7 +297,7 @@ func TestChangePasswordAcceptsARecoveryCode(t *testing.T) {
 	if err := testdb.Admin(t).QueryRow(ctx, `SELECT count(*) FROM totp_recovery_codes WHERE user_id = $1`, a.userID).Scan(&restantes); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE user_id = $1 AND action = 'totp.recovery_used'`, a.userID).Scan(&usos); err != nil {
+	if err := testdb.Admin(t).QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE user_id = $1 AND action = 'totp.recovery_used'`, a.userID).Scan(&usos); err != nil {
 		t.Fatal(err)
 	}
 	if restantes != 9 || usos != 1 {

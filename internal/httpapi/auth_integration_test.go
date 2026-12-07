@@ -1086,7 +1086,7 @@ func TestPasswordChangeBehindFlyAuditsTheClient(t *testing.T) {
 	}
 
 	var gravado []byte
-	if err := a.pool.QueryRow(context.Background(),
+	if err := testdb.Admin(t).QueryRow(context.Background(),
 		`SELECT ip_hash FROM audit_log WHERE user_id = $1 AND action = 'user.password_changed'`,
 		a.userID).Scan(&gravado); err != nil {
 		t.Fatal(err)

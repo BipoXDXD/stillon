@@ -265,10 +265,10 @@ type registroDeLimpeza struct {
 	at               time.Time
 }
 
-// registrosDeLimpeza lê audit_log direto: a tabela não tem RLS nem rota.
-func registrosDeLimpeza(t *testing.T, a *api) []registroDeLimpeza {
+// registrosDeLimpeza lê audit_log como admin do teste para conferir a trilha gravada.
+func registrosDeLimpeza(t *testing.T, _ *api) []registroDeLimpeza {
 	t.Helper()
-	rows, err := a.pool.Query(context.Background(),
+	rows, err := testdb.Admin(t).Query(context.Background(),
 		`SELECT user_id, entity, entity_id, ip_hash IS NULL, at FROM audit_log
 		  WHERE action = 'heartbeat.events_cleared' ORDER BY at, id`)
 	if err != nil {

@@ -122,7 +122,7 @@ func (s *Service) Ack(ctx context.Context, scope tenancy.ProjectScope, id uuid.U
 			return err
 		}
 		out = lista[0]
-		return nil
+		return storage.RecordProjectAudit(ctx, q, atual, s.clk.Now(), "incident.acknowledged", "incident", id)
 	})
 	return out, err
 }

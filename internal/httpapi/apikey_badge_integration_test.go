@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"time"
 
 	"github.com/BipoXDXD/stillon/internal/apikeys"
 	"github.com/BipoXDXD/stillon/internal/storage/testdb"
@@ -83,7 +84,7 @@ func TestAPIKeysSecurityScopesAndCSRF_Integration(t *testing.T) {
 	projB := testdb.ProjetoPadrao(t, outro).String()
 
 	// Seed a target in projA so read endpoints have data.
-	alvoID, _ := incidentesDe(t, a, a.userID, dono, 1)
+	alvoID, incIDs := incidentesDe(t, a, a.userID, dono, 1)
 
 	readID, readToken := criarChaveViaAPI(t, a, projA, dono, "Leitura CI", "read")
 	_, writeToken := criarChaveViaAPI(t, a, projA, dono, "Escrita CI", "write")
@@ -98,6 +99,8 @@ func TestAPIKeysSecurityScopesAndCSRF_Integration(t *testing.T) {
 	for _, getPath := range []string{
 		"/api/v1/projects/" + projA + "/targets",
 		"/api/v1/projects/" + projA + "/targets/summary",
+		"/api/v1/projects/" + projA + "/sla-summary",
+		"/api/v1/projects/" + projA + "/maintenances",
 		"/api/v1/projects/" + projA + "/heartbeats",
 		"/api/v1/projects/" + projA + "/heartbeats/cron-preview?expr=0+3+*+*+*&timezone=UTC",
 		"/api/v1/projects/" + projA + "/incidents",
@@ -118,10 +121,43 @@ func TestAPIKeysSecurityScopesAndCSRF_Integration(t *testing.T) {
 		t.Fatalf("POST target com chave read deu %d, queria 403: %s", st, corpo)
 	}
 
-	// Write key mutates targets without CSRF header when no Cookie header is sent.
+	// Write key mutates targets, maintenances, and updates without CSRF header when no Cookie header is sent.
 	esperarVagaNoLimite(a)
 	if st, corpo := pedirComHeader(t, a, http.MethodPost, "/api/v1/projects/"+projA+"/targets", writeToken, "", false, alvoValido); st != http.StatusCreated {
 		t.Fatalf("POST target com API key sem cookie nem CSRF header deu %d, queria 201: %s", st, corpo)
+	}
+	esperarVagaNoLimite(a)
+	mwBody := map[string]any{
+		"title":      "Manut API Key",
+		"message":    "Janela via chave.",
+		"starts_at":  a.clk.Now().Add(time.Hour),
+		"ends_at":    a.clk.Now().Add(2 * time.Hour),
+		"scope":      "all",
+	}
+	stMW, corpoMW := pedirComHeader(t, a, http.MethodPost, "/api/v1/projects/"+projA+"/maintenances", writeToken, "", false, mwBody)
+	if stMW != http.StatusCreated {
+		t.Fatalf("POST maintenances com API key write deu %d, queria 201: %s", stMW, corpoMW)
+	}
+	mwID, _ := decodificar(t, corpoMW)["id"].(string)
+	esperarVagaNoLimite(a)
+	if st, corpo := pedirComHeader(t, a, http.MethodPost, "/api/v1/projects/"+projA+"/maintenances/"+mwID+"/updates", writeToken, "", false, map[string]any{"status": "in_progress", "body": "Em andamento via key."}); st != http.StatusCreated {
+		t.Fatalf("POST maintenances/updates com API key write deu %d, queria 201: %s", st, corpo)
+	}
+	esperarVagaNoLimite(a)
+	if st, corpo := pedirComHeader(t, a, http.MethodPost, "/api/v1/projects/"+projA+"/incidents/"+incIDs[0]+"/updates", writeToken, "", false, map[string]any{"status": "investigating", "body": "Investigando via key."}); st != http.StatusCreated {
+		t.Fatalf("POST incidents/updates com API key write deu %d, queria 201: %s", st, corpo)
+	}
+	esperarVagaNoLimite(a)
+	if st, corpo := lerCru(t, a, http.MethodPost, "/api/v1/projects/"+projA+"/maintenances", readToken, mwBody); st != http.StatusForbidden {
+		t.Fatalf("POST maintenances com chave read deu %d, queria 403: %s", st, corpo)
+	}
+	esperarVagaNoLimite(a)
+	if st, corpo := lerCru(t, a, http.MethodDelete, "/api/v1/projects/"+projA+"/maintenances/"+mwID, readToken, nil); st != http.StatusForbidden {
+		t.Fatalf("DELETE maintenances com chave read deu %d, queria 403: %s", st, corpo)
+	}
+	esperarVagaNoLimite(a)
+	if st, corpo := pedirComHeader(t, a, http.MethodDelete, "/api/v1/projects/"+projA+"/maintenances/"+mwID, writeToken, "", false, nil); st != http.StatusNoContent {
+		t.Fatalf("DELETE maintenances com chave write deu %d, queria 204: %s", st, corpo)
 	}
 
 	// Write key WITH Cookie header and without X-Requested-With must be blocked by CSRF (403).
@@ -136,7 +172,7 @@ func TestAPIKeysSecurityScopesAndCSRF_Integration(t *testing.T) {
 		t.Fatalf("POST status-pages com chave write deu %d, queria 403: %s", st, corpo)
 	}
 
-	// API Key must NEVER access account, sessions, project root, members, invitations, or api-keys CRUD.
+	// API Key must NEVER access account, sessions, project root, members, invitations, api-keys CRUD, or audit-logs.
 	for _, tc := range []struct {
 		metodo, caminho string
 	}{
@@ -149,6 +185,7 @@ func TestAPIKeysSecurityScopesAndCSRF_Integration(t *testing.T) {
 		{http.MethodGet, "/api/v1/projects/" + projA + "/api-keys"},
 		{http.MethodPost, "/api/v1/projects/" + projA + "/api-keys"},
 		{http.MethodDelete, "/api/v1/projects/" + projA + "/api-keys/" + readID},
+		{http.MethodGet, "/api/v1/projects/" + projA + "/audit-logs"},
 	} {
 		esperarVagaNoLimite(a)
 		if st, corpo := pedirComHeader(t, a, tc.metodo, tc.caminho, writeToken, "", false, map[string]any{"name": "x", "scope": "read"}); st != http.StatusUnauthorized {

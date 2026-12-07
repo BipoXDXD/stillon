@@ -44,7 +44,7 @@ func NewService(pool *pgxpool.Pool, clk clock.Clock, opcoes ...Opcao) *Service {
 // atualizações manuais.
 func (s *Service) List(ctx context.Context, scope tenancy.ProjectScope) ([]Maintenance, error) {
 	var out []Maintenance
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermRead); err != nil {
 			return err
 		}
@@ -131,7 +131,7 @@ func (s *Service) Create(ctx context.Context, scope tenancy.ProjectScope, in Inp
 	now := s.clk.Now()
 	var out Maintenance
 	var slug string
-	err = storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err = storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
 		}
@@ -186,6 +186,9 @@ func (s *Service) Create(ctx context.Context, scope tenancy.ProjectScope, in Inp
 				return err
 			}
 		}
+		if err := storage.RecordProjectAudit(ctx, q, atual, now, "maintenance.created", "maintenance_window", id); err != nil {
+			return err
+		}
 		targetIDs := append([]uuid.UUID(nil), in.TargetIDs...)
 		if targetIDs == nil {
 			targetIDs = []uuid.UUID{}
@@ -212,7 +215,7 @@ func (s *Service) Create(ctx context.Context, scope tenancy.ProjectScope, in Inp
 // Delete (PermEditMonitors) remove uma janela de manutenção do projeto.
 func (s *Service) Delete(ctx context.Context, scope tenancy.ProjectScope, id uuid.UUID) error {
 	var slug string
-	err := storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err := storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
 		}
@@ -233,7 +236,7 @@ func (s *Service) Delete(ctx context.Context, scope tenancy.ProjectScope, id uui
 		if n == 0 {
 			return ErrNotFound
 		}
-		return nil
+		return storage.RecordProjectAudit(ctx, q, atual, s.clk.Now(), "maintenance.deleted", "maintenance_window", id)
 	})
 	if err == nil && slug != "" && s.aoInvalidarPagina != nil {
 		s.aoInvalidarPagina(slug)
@@ -254,7 +257,7 @@ func (s *Service) AddMaintenanceUpdate(ctx context.Context, scope tenancy.Projec
 	now := s.clk.Now()
 	var out StatusUpdate
 	var slug string
-	err = storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err = storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
 		}
@@ -293,6 +296,9 @@ func (s *Service) AddMaintenanceUpdate(ctx context.Context, scope tenancy.Projec
 				return err
 			}
 		}
+		if err := storage.RecordProjectAudit(ctx, q, atual, now, "status_update.created", "status_update", id); err != nil {
+			return err
+		}
 		out = toStatusUpdate(row)
 		return nil
 	})
@@ -315,7 +321,7 @@ func (s *Service) AddIncidentUpdate(ctx context.Context, scope tenancy.ProjectSc
 	now := s.clk.Now()
 	var out StatusUpdate
 	var slug string
-	err = storage.InProjectTx(ctx, s.pool, scope.UserID, scope.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err = storage.InProjectScopeTx(ctx, s.pool, scope, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermEditMonitors); err != nil {
 			return err
 		}
@@ -353,6 +359,9 @@ func (s *Service) AddIncidentUpdate(ctx context.Context, scope tenancy.ProjectSc
 			if err != nil {
 				return err
 			}
+		}
+		if err := storage.RecordProjectAudit(ctx, q, atual, now, "status_update.created", "status_update", id); err != nil {
+			return err
 		}
 		out = toStatusUpdate(row)
 		return nil

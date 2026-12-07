@@ -101,7 +101,7 @@ func temPendente(t *testing.T, a *api) bool {
 func eventosDe(t *testing.T, a *api, acao string) int {
 	t.Helper()
 	var n int
-	if err := a.pool.QueryRow(context.Background(),
+	if err := testdb.Admin(t).QueryRow(context.Background(),
 		`SELECT count(*) FROM audit_log WHERE user_id = $1 AND action = $2`, a.userID, acao).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,7 @@ func TestRotateConfirmReplacesCodesAndOtherSessions(t *testing.T) {
 	}
 
 	var rotacoes int
-	if err := a.pool.QueryRow(context.Background(),
+	if err := testdb.Admin(t).QueryRow(context.Background(),
 		`SELECT count(*) FROM audit_log WHERE user_id = $1 AND action = 'totp.rotated'`, a.userID).Scan(&rotacoes); err != nil {
 		t.Fatal(err)
 	}

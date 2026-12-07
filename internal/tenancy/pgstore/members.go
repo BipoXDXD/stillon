@@ -73,7 +73,7 @@ func (s *Store) ChangeRole(ctx context.Context, actorID, projectID, targetID uui
 			}
 			out = alvo
 			out.Role = to
-			return nil
+			return storage.RecordProjectAudit(ctx, q, sc, time.Now().UTC(), "member.role_changed", "member", targetID)
 		})
 	if err != nil {
 		return tenancy.MemberView{}, err
@@ -123,7 +123,7 @@ func (s *Store) RemoveMember(ctx context.Context, actorID, projectID, targetID u
 				// acima ainda existe.
 				return fmt.Errorf("remover membro: %d linhas apagadas, queria 1", n)
 			}
-			return nil
+			return storage.RecordProjectAudit(ctx, q, sc, time.Now().UTC(), "member.removed", "member", targetID)
 		})
 }
 
@@ -148,7 +148,7 @@ func (s *Store) Rename(ctx context.Context, actorID, projectID uuid.UUID, name s
 			ID: l.ID, Name: l.Name, IsDefault: l.IsDefault, Role: sc.Role, CreatedAt: l.CreatedAt,
 			Limites: tenancy.LimitesDe(operador),
 		}
-		return nil
+		return storage.RecordProjectAudit(ctx, q, sc, time.Now().UTC(), "project.renamed", "project", projectID)
 	})
 	if err != nil {
 		return tenancy.ProjectSummary{}, err

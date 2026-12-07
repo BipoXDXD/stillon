@@ -11,6 +11,7 @@ import (
 
 	"github.com/BipoXDXD/stillon/internal/auth"
 	"github.com/BipoXDXD/stillon/internal/config"
+	"github.com/BipoXDXD/stillon/internal/storage/testdb"
 )
 
 // O contador de provas por família das rotas autenticadas:
@@ -59,7 +60,7 @@ func codigoErradoPara(t *testing.T, a *api, segredo string) string {
 func eventosDaFamilia(t *testing.T, a *api, acao string, familia uuid.UUID) int {
 	t.Helper()
 	var n int
-	if err := a.pool.QueryRow(context.Background(),
+	if err := testdb.Admin(t).QueryRow(context.Background(),
 		`SELECT count(*) FROM audit_log WHERE user_id = $1 AND action = $2 AND entity = 'session_family' AND entity_id = $3`,
 		a.userID, acao, familia).Scan(&n); err != nil {
 		t.Fatal(err)

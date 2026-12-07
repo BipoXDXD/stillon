@@ -56,7 +56,7 @@ func calcularJanelasSLA(agora time.Time) (slaJanelas, error) {
 	}, nil
 }
 
-// SLASummary calcula o resumo de SLA do projeto corrente sob InProjectTx
+// SLASummary calcula o resumo de SLA do projeto corrente sob InProjectScopeTx
 // (PermRead), combinando rollups horários e checks brutos via rollupcut.
 func (s *Service) SLASummary(ctx context.Context, sc tenancy.ProjectScope) (ProjectSLASummary, error) {
 	j, err := calcularJanelasSLA(s.clk.Now())
@@ -65,7 +65,7 @@ func (s *Service) SLASummary(ctx context.Context, sc tenancy.ProjectScope) (Proj
 	}
 
 	var out ProjectSLASummary
-	err = storage.InProjectTx(ctx, s.pool, sc.UserID, sc.ProjectID, func(q *db.Queries, atual tenancy.ProjectScope) error {
+	err = storage.InProjectScopeTx(ctx, s.pool, sc, func(q *db.Queries, atual tenancy.ProjectScope) error {
 		if err := atual.Require(tenancy.PermRead); err != nil {
 			return err
 		}

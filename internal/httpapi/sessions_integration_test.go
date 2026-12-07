@@ -329,7 +329,7 @@ func TestRevokeSessionTwiceIs404(t *testing.T) {
 		t.Error("a sessão encerrada ainda renova")
 	}
 	var n int
-	if err := a.pool.QueryRow(context.Background(),
+	if err := testdb.Admin(t).QueryRow(context.Background(),
 		`SELECT count(*) FROM audit_log WHERE action = 'session.revoked' AND entity = 'session_family' AND entity_id = $1 AND ip_hash IS NOT NULL`,
 		s.FamilyID).Scan(&n); err != nil {
 		t.Fatal(err)

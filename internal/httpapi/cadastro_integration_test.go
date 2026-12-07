@@ -27,6 +27,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/httpapi"
 	"github.com/BipoXDXD/stillon/internal/legal"
 	"github.com/BipoXDXD/stillon/internal/storage"
+	"github.com/BipoXDXD/stillon/internal/storage/testdb"
 	"github.com/BipoXDXD/stillon/internal/turnstile"
 	"github.com/BipoXDXD/stillon/internal/turnstile/turnstiletest"
 )
@@ -323,7 +324,7 @@ func TestConfirmarContaTravadaDa429(t *testing.T) {
 			http.StatusUnauthorized, apierr.CodeInvalidCredentials)
 	}
 	var ipDaTrava []byte
-	if err := a.pool.QueryRow(context.Background(), `SELECT a.ip_hash FROM audit_log a JOIN users u ON u.id = a.user_id
+	if err := testdb.Admin(t).QueryRow(context.Background(), `SELECT a.ip_hash FROM audit_log a JOIN users u ON u.id = a.user_id
 		WHERE u.email = $1 AND a.action = 'user.locked'`, email).Scan(&ipDaTrava); err != nil {
 		t.Fatalf("auditoria user.locked: %v", err)
 	}

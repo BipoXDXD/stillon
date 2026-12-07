@@ -18,6 +18,7 @@ var nomesDoPainel = map[string]tenancy.Permission{
 	"manage_channels":    tenancy.PermManageChannels,
 	"manage_status_page": tenancy.PermManageStatusPage,
 	"invite_basic":       tenancy.PermInviteBasic,
+	"view_audit":         tenancy.PermViewAudit,
 	"manage_members":     tenancy.PermManageMembers,
 	"manage_project":     tenancy.PermManageProject,
 }

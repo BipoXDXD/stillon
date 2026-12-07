@@ -58,6 +58,7 @@ const (
 	segredoWebhookAlheio   = "whsec_alheio_segredo_9999"
 	emailAssinanteAtivo    = "assinante.ativo@terceiro.com"
 	emailAssinantePendente = "assinante.pendente@terceiro.com"
+	auditAlheioIDStr       = "00000000-0000-4000-8000-00000000a1e0"
 
 	// O vínculo Discord da dona e o de outra conta. Saem o DiscordID e o nome
 	// dela; o servidor, o cargo, a falha e o vínculo alheio, nunca.
@@ -143,11 +144,13 @@ func montar(t *testing.T) cenario {
 	tokenHash := crypto.HashToken("token-de-sessao-segredo")
 	testdb.FamiliaSintetica(t, dona, agora.Add(-time.Minute), agora.Add(time.Hour), tokenHash, ipHash)
 
-	// Auditoria com ip_hash.
+	// Auditoria da conta com ip_hash.
 	entidade := "target"
-	if err := db.New(pool).InsertAuditEntry(ctx, db.InsertAuditEntryParams{
-		ID: novoID(t), UserID: &dona, Action: "target.create", Entity: &entidade, EntityID: &dona,
-		IpHash: ipHash, At: agora.Add(-time.Minute),
+	if err := storage.InUserTx(ctx, pool, dona, func(q *db.Queries) error {
+		return q.InsertAuditEntry(ctx, db.InsertAuditEntryParams{
+			ID: novoID(t), UserID: &dona, Action: "target.create", Entity: &entidade, EntityID: &dona,
+			IpHash: ipHash, At: agora.Add(-time.Minute),
+		})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -279,8 +282,9 @@ func montar(t *testing.T) cenario {
 		}); err != nil {
 			return err
 		}
+		chaveAtivaID := novoID(t)
 		if _, err := q.InsertChaveProjeto(ctx, db.InsertChaveProjetoParams{
-			ID: novoID(t), ProjectID: c.padrao, Name: "Deploy CI", Prefix: tokenChaveAtiva[:apikeys.PrefixLen],
+			ID: chaveAtivaID, ProjectID: c.padrao, Name: "Deploy CI", Prefix: tokenChaveAtiva[:apikeys.PrefixLen],
 			KeyHash: hashChaveAtiva[:], Scope: string(apikeys.ScopeWrite), CreatedBy: dona, CreatedAt: agora.Add(-2 * time.Hour),
 		}); err != nil {
 			return err
@@ -291,10 +295,24 @@ func montar(t *testing.T) cenario {
 		}); err != nil {
 			return err
 		}
-		_, err := q.RevokeChaveProjeto(ctx, db.RevokeChaveProjetoParams{
+		if _, err := q.RevokeChaveProjeto(ctx, db.RevokeChaveProjetoParams{
 			Now: agora.Add(-time.Hour), ProjectID: c.padrao, ID: revogadaID,
+		}); err != nil {
+			return err
+		}
+		entTarget, entMaint := "target", "maintenance"
+		if err := q.InsertAuditEntry(ctx, db.InsertAuditEntryParams{
+			ID: novoID(t), UserID: &dona, ProjectID: &c.padrao, Action: "target.created",
+			Entity: &entTarget, EntityID: &alvo,
+			IpHash: []byte{9, 9, 9}, At: agora.Add(-20 * time.Minute),
+		}); err != nil {
+			return err
+		}
+		return q.InsertAuditEntry(ctx, db.InsertAuditEntryParams{
+			ID: novoID(t), ProjectID: &c.padrao, ApiKeyID: &chaveAtivaID, Action: "maintenance.created",
+			Entity: &entMaint, EntityID: &manutID,
+			IpHash: []byte{8, 8, 8}, At: agora.Add(-10 * time.Minute),
 		})
-		return err
 	})
 	if err != nil {
 		t.Fatalf("semear o Projeto padrão: %v", err)
@@ -354,11 +372,17 @@ func montar(t *testing.T) cenario {
 		}); err != nil {
 			return err
 		}
-		_, err := q.InsertChaveProjeto(ctx, db.InsertChaveProjetoParams{
+		if _, err := q.InsertChaveProjeto(ctx, db.InsertChaveProjetoParams{
 			ID: novoID(t), ProjectID: c.alheio, Name: nomeChaveAlheia, Prefix: "stillon_pk_alh",
 			KeyHash: hashAlheia[:], Scope: string(apikeys.ScopeRead), CreatedBy: outro, CreatedAt: agora.Add(-time.Hour),
+		}); err != nil {
+			return err
+		}
+		entAlheio := "target"
+		return q.InsertAuditEntry(ctx, db.InsertAuditEntryParams{
+			ID: uuid.MustParse(auditAlheioIDStr), UserID: &outro, ProjectID: &c.alheio, Action: "target.created",
+			Entity: &entAlheio, EntityID: &manutAlheiaID, At: agora.Add(-15 * time.Minute),
 		})
-		return err
 	})
 	if err != nil {
 		t.Fatalf("semear projeto alheio: %v", err)
@@ -576,7 +600,6 @@ func TestExportacaoNaoVazaSegredoNemProjetoAlheio(t *testing.T) {
 
 func TestExportacaoIncluiManutencoesUpdatesEChavesAPI(t *testing.T) {
 	c := montar(t)
-	topo := decodificar(t, exportar(t, c))
 	var projetos []struct {
 		ID           uuid.UUID `json:"id"`
 		Maintenances []struct {
@@ -611,13 +634,26 @@ func TestExportacaoIncluiManutencoesUpdatesEChavesAPI(t *testing.T) {
 				HeartbeatIDs []uuid.UUID `json:"heartbeat_ids"`
 			} `json:"routing"`
 		} `json:"channels"`
+		AuditLogs []struct {
+			ID           uuid.UUID `json:"id"`
+			Action       string    `json:"action"`
+			Entity       string    `json:"entity"`
+			ActorType    string    `json:"actor_type"`
+			ActorEmail   string    `json:"actor_email,omitempty"`
+			APIKeyPrefix string    `json:"api_key_prefix,omitempty"`
+		} `json:"audit_logs"`
 	}
+	bruto := exportar(t, c)
+	if bytes.Contains(bruto, []byte(`"ip_hash"`)) || bytes.Contains(bruto, []byte(auditAlheioIDStr)) {
+		t.Fatalf("exportação vazou ip_hash ou audit_log alheio: %s", string(bruto))
+	}
+	topo := decodificar(t, bruto)
 	if err := json.Unmarshal(topo["projects"], &projetos); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range projetos {
-		if p.Maintenances == nil || p.StatusUpdates == nil || p.APIKeys == nil {
-			t.Fatalf("slices nil no projeto %s: maint=%v updates=%v keys=%v", p.ID, p.Maintenances == nil, p.StatusUpdates == nil, p.APIKeys == nil)
+		if p.Maintenances == nil || p.StatusUpdates == nil || p.APIKeys == nil || p.AuditLogs == nil {
+			t.Fatalf("slices nil no projeto %s: maint=%v updates=%v keys=%v audit=%v", p.ID, p.Maintenances == nil, p.StatusUpdates == nil, p.APIKeys == nil, p.AuditLogs == nil)
 		}
 		if p.ID != c.padrao {
 			continue
@@ -658,6 +694,15 @@ func TestExportacaoIncluiManutencoesUpdatesEChavesAPI(t *testing.T) {
 		}
 		if !discordVisto {
 			t.Error("canal discord não encontrado em projects[0].channels")
+		}
+		if len(p.AuditLogs) != 2 {
+			t.Fatalf("audit_logs = %d, queria 2 (usuário + api_key): %+v", len(p.AuditLogs), p.AuditLogs)
+		}
+		if p.AuditLogs[0].ActorType != "api_key" || p.AuditLogs[0].APIKeyPrefix != tokenChaveAtiva[:apikeys.PrefixLen] {
+			t.Errorf("primeiro audit_log inesperado: %+v", p.AuditLogs[0])
+		}
+		if p.AuditLogs[1].ActorType != "user" || p.AuditLogs[1].ActorEmail == "" {
+			t.Errorf("segundo audit_log inesperado: %+v", p.AuditLogs[1])
 		}
 	}
 }
@@ -752,9 +797,10 @@ func TestExportacaoDegradaHeaderQueNaoDecifra(t *testing.T) {
 func TestExportacaoRegistraNaAuditoria(t *testing.T) {
 	c := montar(t)
 	exportar(t, c)
+	admin := testdb.Admin(t)
 	var n int
 	var em time.Time
-	if err := c.pool.QueryRow(context.Background(), `SELECT count(*), max(at) FROM audit_log
+	if err := admin.QueryRow(context.Background(), `SELECT count(*), max(at) FROM audit_log
 		WHERE user_id = $1 AND action = 'account.exported'`, c.dona).Scan(&n, &em); err != nil {
 		t.Fatal(err)
 	}
@@ -763,7 +809,7 @@ func TestExportacaoRegistraNaAuditoria(t *testing.T) {
 	}
 	// O ip_hash da origem fica no registro, como nas outras auditorias da conta.
 	var ip []byte
-	if err := c.pool.QueryRow(context.Background(), `SELECT ip_hash FROM audit_log
+	if err := admin.QueryRow(context.Background(), `SELECT ip_hash FROM audit_log
 		WHERE user_id = $1 AND action = 'account.exported'`, c.dona).Scan(&ip); err != nil {
 		t.Fatal(err)
 	}

@@ -182,6 +182,9 @@ func (s *Service) Create(ctx context.Context, scope tenancy.ProjectScope, name, 
 		if err != nil {
 			return fmt.Errorf("gravar chave de API: %w", err)
 		}
+		if err := storage.RecordProjectAudit(ctx, q, atual, row.CreatedAt, "api_key.created", "api_key", row.ID); err != nil {
+			return err
+		}
 		out = APIKey{
 			ID:         row.ID,
 			ProjectID:  row.ProjectID,
@@ -246,7 +249,7 @@ func (s *Service) Revoke(ctx context.Context, scope tenancy.ProjectScope, id uui
 		if n == 0 {
 			return ErrNotFound
 		}
-		return nil
+		return storage.RecordProjectAudit(ctx, q, atual, s.clk.Now(), "api_key.revoked", "api_key", id)
 	})
 }
 

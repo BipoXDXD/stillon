@@ -15,6 +15,7 @@ import (
 	"github.com/BipoXDXD/stillon/internal/apierr"
 	"github.com/BipoXDXD/stillon/internal/crypto"
 	"github.com/BipoXDXD/stillon/internal/httpapi"
+	"github.com/BipoXDXD/stillon/internal/storage/testdb"
 )
 
 const rotaDeExportacao = "/api/v1/me/export"
@@ -54,7 +55,7 @@ func TestExportarPelaAPIAnexoSemCache(t *testing.T) {
 		t.Errorf("account.id = %s (%v), queria a conta do token %s", topo.Account.ID, err, a.userID)
 	}
 	var n int
-	if err := a.pool.QueryRow(context.Background(),
+	if err := testdb.Admin(t).QueryRow(context.Background(),
 		`SELECT count(*) FROM audit_log WHERE user_id = $1 AND action = 'account.exported'`, a.userID).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +128,7 @@ func TestExportarAuditaOIPHashDaOrigem(t *testing.T) {
 		t.Fatalf("exportação: %d %s", status, corpo)
 	}
 	var ip []byte
-	if err := a.pool.QueryRow(context.Background(), `SELECT ip_hash FROM audit_log
+	if err := testdb.Admin(t).QueryRow(context.Background(), `SELECT ip_hash FROM audit_log
 		WHERE user_id = $1 AND action = 'account.exported'`, a.userID).Scan(&ip); err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +151,7 @@ func TestExportarHeadNaoGastaBaldeNemAudita(t *testing.T) {
 		}
 	}
 	var n int
-	if err := a.pool.QueryRow(context.Background(),
+	if err := testdb.Admin(t).QueryRow(context.Background(),
 		`SELECT count(*) FROM audit_log WHERE user_id = $1 AND action = 'account.exported'`, a.userID).Scan(&n); err != nil {
 		t.Fatal(err)
 	}

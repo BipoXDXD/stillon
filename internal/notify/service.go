@@ -244,7 +244,10 @@ func (s *ChannelService) Create(ctx context.Context, scope tenancy.ProjectScope,
 			return err
 		}
 		p.UserID, p.ProjectID = atual.UserID, atual.ProjectID
-		return q.InsertChannel(ctx, p)
+		if err := q.InsertChannel(ctx, p); err != nil {
+			return err
+		}
+		return storage.RecordProjectAudit(ctx, q, atual, now, "channel.created", "notif_channel", id)
 	})
 	if err != nil {
 		return Channel{}, err
@@ -410,7 +413,7 @@ func (s *ChannelService) Delete(ctx context.Context, scope tenancy.ProjectScope,
 		if n == 0 {
 			return ErrNotFound
 		}
-		return nil
+		return storage.RecordProjectAudit(ctx, q, atual, s.clk.Now(), "channel.deleted", "notif_channel", id)
 	})
 }
 
@@ -445,7 +448,7 @@ func (s *ChannelService) SetEnabled(ctx context.Context, scope tenancy.ProjectSc
 			return err
 		}
 		out = s.toChannel(db.ListChannelsRow(r), routing)
-		return nil
+		return storage.RecordProjectAudit(ctx, q, atual, s.clk.Now(), "channel.updated", "notif_channel", id)
 	})
 	return out, err
 }
@@ -508,7 +511,7 @@ func (s *ChannelService) ResendVerification(ctx context.Context, scope tenancy.P
 			// Verificado ou apagado entre a leitura e aqui.
 			return ErrNotPending
 		}
-		return nil
+		return storage.RecordProjectAudit(ctx, q, atual, s.clk.Now(), "channel.verification_resent", "notif_channel", id)
 	})
 }
 

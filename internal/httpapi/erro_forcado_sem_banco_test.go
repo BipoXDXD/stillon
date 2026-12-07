@@ -164,8 +164,10 @@ func TestBancoForaNaoVazaNadaEmNenhumaRota(t *testing.T) {
 
 	esperados := map[string]respostaSemBanco{
 		"GET /healthz": {status: http.StatusOK},
-		// Configuração pública do formulário: não consulta o banco.
+		// Configuração pública e docs embutidas: não consultam o banco.
 		"GET /api/v1/auth/signup-config": {status: http.StatusOK},
+		"GET /api/docs":                  {status: http.StatusOK},
+		"GET /api/openapi.yaml":          {status: http.StatusOK},
 		"GET /readyz":                    {status: http.StatusServiceUnavailable, codigo: "unavailable"},
 		"GET /badge/{slug}":              {status: http.StatusServiceUnavailable, pagina: true},
 		"GET /p/{slug}":                  {status: http.StatusServiceUnavailable, pagina: true},
