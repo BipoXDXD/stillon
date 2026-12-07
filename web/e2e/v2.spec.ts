@@ -458,9 +458,18 @@ test('v2 jornada 4: API keys (read, 200 GET, 403 POST, revogar -> 401) e badge /
     const respBadge = await request.get(`/badge/${slug}.svg`)
     expect(respBadge.status()).toBe(200)
     expect(respBadge.headers()['content-type']).toMatch(/^image\/svg\+xml\b/)
+    expect(respBadge.headers()['cross-origin-resource-policy']).toBe('cross-origin')
     const svgTexto = await respBadge.text()
     expect(svgTexto).toContain('<svg')
     expect(svgTexto).toContain('StillOn')
+
+    const respOG = await request.get('/og-stillon.png')
+    expect(respOG.status()).toBe(200)
+    expect(respOG.headers()['cross-origin-resource-policy']).toBe('cross-origin')
+
+    const respBadge404 = await request.get('/badge/inexistente.svg')
+    expect(respBadge404.status()).toBe(404)
+    expect(respBadge404.headers()['cross-origin-resource-policy']).toBe('same-origin')
 
     await controlePositivo(page, 'v2 jornada 4: api keys e badge svg')
   } finally {
