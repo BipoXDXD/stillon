@@ -127,6 +127,7 @@ function NovoCanal({ aoCriar }: { aoCriar: (c: CanalCriado) => void }) {
   })
   const [erro, setErro] = useState<string | null>(null)
   const tipo = useWatch({ control: f.control, name: 'kind' })
+  const registroTipo = f.register('kind', { onChange: () => setErro(null) })
   // getFieldState, e não formState.errors: o tipo do erro de uma união não tem
   // `url` nem `email` em comum, e a leitura por nome já vem tipada.
   const erroDe = (campo: 'url' | 'email') => f.getFieldState(campo, f.formState).error?.message
@@ -153,13 +154,13 @@ function NovoCanal({ aoCriar }: { aoCriar: (c: CanalCriado) => void }) {
       <fieldset>
         <legend className="mb-2 text-sm font-semibold">Tipo</legend>
         <div className="flex flex-wrap gap-x-6">
-          <Opcao value="discord" {...f.register('kind')}>
+          <Opcao value="discord" {...registroTipo}>
             Discord
           </Opcao>
-          <Opcao value="webhook" {...f.register('kind')}>
+          <Opcao value="webhook" {...registroTipo}>
             Webhook (HMAC)
           </Opcao>
-          <Opcao value="email" {...f.register('kind')}>
+          <Opcao value="email" {...registroTipo}>
             E-mail
           </Opcao>
         </div>
@@ -180,7 +181,7 @@ function NovoCanal({ aoCriar }: { aoCriar: (c: CanalCriado) => void }) {
           key="webhook"
           rotulo="URL do webhook"
           erro={erroDe('url')}
-          ajuda="Enviamos um ping webhook.test agora. Os envios levam os headers X-StillOn-Timestamp e X-StillOn-Signature (HMAC-SHA256 de &quot;<timestamp>.<corpo>&quot;)."
+          ajuda="Use uma URL https:// pública. Enviamos um ping webhook.test agora; os envios levam os headers X-StillOn-Timestamp e X-StillOn-Signature (HMAC-SHA256)."
         >
           {(a) => <Entrada {...a} type="url" placeholder="https://api.exemplo.com/webhooks/stillon" {...f.register('url')} />}
         </Campo>
@@ -427,26 +428,25 @@ export function PaginaCanais() {
           <div className="space-y-4">
             <div className="space-y-1">
               <p className="text-meta text-suave">Segredo HMAC-SHA256</p>
-              <div className="flex items-start gap-2">
-                <code className="min-w-0 flex-1 rounded-padrao bg-painel p-2 text-meta break-all select-all">
-                  {segredoCriado}
-                </code>
-                <Botao
-                  tipo="secundario"
-                  tamanho="pequeno"
-                  aria-label="Copiar segredo do webhook"
-                  onClick={() => copiar(segredoCriado)}
-                >
-                  {copiado ? 'Copiado' : 'Copiar'}
-                </Botao>
-              </div>
+              <code className="block min-w-0 rounded-padrao bg-painel p-2 text-meta break-all select-all">
+                {segredoCriado}
+              </code>
             </div>
             <p className="text-sm text-suave">
               Calcule o HMAC-SHA256 sobre <code>&lt;X-StillOn-Timestamp&gt;.&lt;corpo&gt;</code> e compare com{' '}
               <code>X-StillOn-Signature</code> (formato <code>sha256=&lt;hex&gt;</code>).
             </p>
-            <div className="flex justify-end">
-              <Botao onClick={() => setSegredoCriado(null)}>Já guardei</Botao>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Botao tipo="secundario" onClick={() => setSegredoCriado(null)}>
+                Já guardei
+              </Botao>
+              <Botao
+                tipo="primario"
+                aria-label="Copiar segredo do webhook"
+                onClick={() => copiar(segredoCriado)}
+              >
+                {copiado ? 'Copiado' : 'Copiar'}
+              </Botao>
             </div>
           </div>
         )}

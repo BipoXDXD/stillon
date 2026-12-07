@@ -34,11 +34,13 @@ export function CertificadoDoAlvo({ alvo, agora }: Props) {
         </span>
         <span>{certificado.texto}</span>
       </p>
-      <p className="text-meta text-apagado">
-        {alvo.tls_warn
-          ? `Antecedência do aviso TLS: ${alvo.tls_warn_days} dias.`
-          : 'Aviso de certificado TLS desativado.'}
-      </p>
+      {certificado.forma !== 'nao-se-aplica' && (
+        <p className="text-meta text-apagado">
+          {alvo.tls_warn
+            ? `Antecedência do aviso TLS: ${alvo.tls_warn_days} dias.`
+            : 'Aviso de certificado TLS desativado.'}
+        </p>
+      )}
     </div>
   )
 }

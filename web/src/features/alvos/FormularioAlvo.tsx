@@ -218,9 +218,9 @@ export function FormularioAlvo({
         {/* min-h-12, e não 11: com a seção aberta, o conteúdo encosta no
             summary, e o hit-test do Chromium arredonda o ponto da borda de
             baixo (a 21,5 px do centro) para o pixel do conteúdo. */}
-        <summary className="flex min-h-12 cursor-pointer items-center font-semibold">
+        <summary className="flex min-h-12 cursor-pointer flex-wrap items-center gap-x-2 py-2 font-semibold">
           Avançado
-          <span className="ml-2 text-sm font-normal text-suave">método, timeout, status, lentidão, TLS, headers e conteúdo</span>
+          <span className="text-sm font-normal text-suave">método, timeout, status, lentidão, TLS, headers e conteúdo</span>
         </summary>
         <div className="space-y-6 pt-4">
           <div className="grid gap-4 sm:grid-cols-3">
@@ -275,7 +275,7 @@ export function FormularioAlvo({
           <Campo
             rotulo="Antecedência do aviso TLS"
             erro={e.tls_warn_days?.message}
-            ajuda="Quantos dias antes do vencimento o certificado entra em alerta."
+            ajuda="Para URLs https:// com domínio: quantos dias antes do vencimento o certificado entra em alerta."
           >
             {(a) => (
               <Selecao {...a} {...f.register('tls_warn_days', numero)}>

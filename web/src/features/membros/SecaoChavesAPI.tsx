@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Copy, Eye, KeyRound, Plus, ShieldCheck } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useApiDoProjeto, useProjeto } from '@/app/projeto'
 import { EstadoDaConsulta, Esqueleto } from '@/components/EstadoDaConsulta'
 import { Selo } from '@/components/SeloDeEstado'
@@ -11,6 +11,7 @@ import { Campo, Entrada, Opcao } from '@/components/ui/campo'
 import { useCopiar } from '@/components/ui/copiar'
 import { Confirmar, Dialogo } from '@/components/ui/dialogo'
 import { useChavesAPI, useChavesDoProjeto } from '@/lib/api/consultas'
+import { naoEncontrado } from '@/lib/api/http'
 import { errosDosCampos } from '@/lib/api/erros-de-campo'
 import { mensagemDe } from '@/lib/api/mensagens'
 import type { ChaveAPI, ChaveAPICriada, EscopoChaveAPI } from '@/lib/api/schemas'
@@ -37,6 +38,7 @@ export function SecaoChavesAPI() {
   const [revogando, setRevogando] = useState<ChaveAPI | null>(null)
   const [confirmandoRevogacao, setConfirmandoRevogacao] = useState(false)
   const [ocupadoRevogar, setOcupadoRevogar] = useState(false)
+  const botaoNovaChaveRef = useRef<HTMLButtonElement>(null)
 
   const { copiado: idCopiado, copiar: copiarId } = useCopiar({
     ok: 'ID do projeto copiado.',
@@ -57,7 +59,13 @@ export function SecaoChavesAPI() {
       await qc.invalidateQueries({ queryKey: chave.chavesAPI })
       avisar(`Chave "${revogando.name}" revogada.`)
     } catch (e) {
-      avisar(mensagemDe(e), 'erro')
+      setConfirmandoRevogacao(false)
+      if (naoEncontrado(e)) {
+        await qc.invalidateQueries({ queryKey: chave.chavesAPI })
+        avisar('Esta chave já havia sido revogada.')
+      } else {
+        avisar(mensagemDe(e), 'erro')
+      }
     } finally {
       setOcupadoRevogar(false)
     }
@@ -78,13 +86,13 @@ export function SecaoChavesAPI() {
             Use um Bearer token para consultar ou gerenciar recursos deste projeto via API, CLI ou Terraform.
           </p>
         </div>
-        <Botao tipo="primario" onClick={() => setCriando(true)}>
+        <Botao ref={botaoNovaChaveRef} tipo="primario" onClick={() => setCriando(true)}>
           <Plus aria-hidden="true" className="size-4" />
           Nova chave
         </Botao>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-padrao border border-borda bg-fundo p-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-padrao bg-painel p-3">
         <div className="min-w-0 space-y-1">
           <p className="text-meta font-semibold text-suave">ID do projeto</p>
           <code className="block break-all font-mono text-sm">{projectId}</code>
@@ -108,7 +116,7 @@ export function SecaoChavesAPI() {
               Por segurança, este token completo não será exibido novamente depois que você fechar este aviso.
             </p>
           </div>
-          <code className="block break-all rounded-padrao border border-borda bg-superficie p-3 font-mono text-sm">
+          <code className="block break-all rounded-padrao bg-superficie p-3 font-mono text-sm">
             {recemCriada.token}
           </code>
           <div className="flex flex-wrap gap-2">
@@ -149,7 +157,7 @@ export function SecaoChavesAPI() {
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-meta text-suave">
-                      <code className="rounded-padrao border border-borda bg-fundo px-2 py-1 font-mono">
+                      <code className="rounded-padrao bg-painel px-2 py-1 font-mono">
                         {k.prefix}…
                       </code>
                       <span>Criada em {dataPorExtenso(k.created_at)}</span>
@@ -191,6 +199,7 @@ export function SecaoChavesAPI() {
         descricao="Qualquer script ou integração usando este token perderá acesso imediatamente. Essa ação não pode ser desfeita."
         acao="Revogar chave"
         ocupado={ocupadoRevogar}
+        reserva={botaoNovaChaveRef}
         aoConfirmar={confirmarRevogar}
       />
     </section>

@@ -355,7 +355,8 @@ export function PaginaStatusPage() {
         {(d) => {
           const pagina = d.items[0] ?? null
           const badgeUrl = pagina ? urlDoBadge(pagina.public_url, pagina.slug) : ''
-          const markdownBadge = pagina ? `[![Status ${pagina.title}](${badgeUrl})](${pagina.public_url})` : ''
+          const tituloMd = pagina ? pagina.title.replaceAll('[', '\\[').replaceAll(']', '\\]') : ''
+          const markdownBadge = pagina ? `[![Status ${tituloMd}](${badgeUrl})](${pagina.public_url})` : ''
           return (
             <>
               {pagina && (
@@ -384,9 +385,9 @@ export function PaginaStatusPage() {
                     <div className="mt-4 space-y-3 border-t border-borda pt-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-sm font-semibold">Badge SVG para README</p>
-                        <img src={`/badge/${pagina.slug}.svg`} alt={`Badge de status de ${pagina.title}`} />
+                        <img src={`/badge/${pagina.slug}.svg`} alt={`Badge de status de ${pagina.title}`} className="h-5" />
                       </div>
-                      <code className="block break-all rounded-padrao border border-borda bg-fundo p-2 font-mono text-meta">
+                      <code className="block break-all rounded-padrao bg-painel p-2 font-mono text-meta">
                         {markdownBadge}
                       </code>
                       <div className="flex flex-wrap gap-2">
