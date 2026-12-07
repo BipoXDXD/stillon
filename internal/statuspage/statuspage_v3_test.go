@@ -1,11 +1,15 @@
 package statuspage
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/BipoXDXD/stillon/internal/notify"
 )
 
 func TestValidateGroupName(t *testing.T) {
@@ -92,5 +96,17 @@ func TestSubscriberTokenRoundTrip(t *testing.T) {
 	}
 	if _, ok := parseSubscriberTokenHash("invalido"); ok {
 		t.Error("token inválido foi aceito")
+	}
+}
+
+func TestMotivoEnvioSanitizesErrors(t *testing.T) {
+	if got := motivoEnvio(&notify.SendError{Reason: notify.ReasonRateLimited}); got != notify.ReasonRateLimited {
+		t.Errorf("motivoEnvio(SendError) = %q, queria %q", got, notify.ReasonRateLimited)
+	}
+	if got := motivoEnvio(context.DeadlineExceeded); got != notify.ReasonTimeout {
+		t.Errorf("motivoEnvio(DeadlineExceeded) = %q, queria %q", got, notify.ReasonTimeout)
+	}
+	if got := motivoEnvio(errors.New("raw provider body with victim@example.com")); got != notify.ReasonUnknown {
+		t.Errorf("motivoEnvio(raw) = %q, queria %q", got, notify.ReasonUnknown)
 	}
 }

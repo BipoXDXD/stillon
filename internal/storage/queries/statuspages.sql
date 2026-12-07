@@ -188,6 +188,18 @@ ON CONFLICT (status_page_id, day) DO UPDATE
  WHERE d.sent < sqlc.arg(teto)::int
 RETURNING d.sent;
 
+-- name: ReleaseSubscriberDailyEmail :exec
+UPDATE status_page_subscriber_daily
+   SET sent = GREATEST(sent - 1, 0)
+ WHERE status_page_id = sqlc.arg(status_page_id)
+   AND day = sqlc.arg(day)::date;
+
+-- name: DeleteUnconfirmedSubscriberByConfirmHash :exec
+DELETE FROM status_page_subscribers
+ WHERE status_page_id = sqlc.arg(status_page_id)
+   AND confirm_token_hash = sqlc.arg(token_hash)
+   AND confirmed_at IS NULL;
+
 -- name: GetSubscriberByEmailHash :one
 SELECT id, confirmed_at
   FROM status_page_subscribers

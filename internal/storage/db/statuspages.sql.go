@@ -218,6 +218,23 @@ func (q *Queries) DeleteSubscriberByUnsubHash(ctx context.Context, arg DeleteSub
 	return result.RowsAffected(), nil
 }
 
+const deleteUnconfirmedSubscriberByConfirmHash = `-- name: DeleteUnconfirmedSubscriberByConfirmHash :exec
+DELETE FROM status_page_subscribers
+ WHERE status_page_id = $1
+   AND confirm_token_hash = $2
+   AND confirmed_at IS NULL
+`
+
+type DeleteUnconfirmedSubscriberByConfirmHashParams struct {
+	StatusPageID uuid.UUID
+	TokenHash    []byte
+}
+
+func (q *Queries) DeleteUnconfirmedSubscriberByConfirmHash(ctx context.Context, arg DeleteUnconfirmedSubscriberByConfirmHashParams) error {
+	_, err := q.db.Exec(ctx, deleteUnconfirmedSubscriberByConfirmHash, arg.StatusPageID, arg.TokenHash)
+	return err
+}
+
 const enqueueSubscriberIncidentDeliveries = `-- name: EnqueueSubscriberIncidentDeliveries :exec
 
 INSERT INTO status_page_subscriber_deliveries (
@@ -941,6 +958,23 @@ func (q *Queries) OwnTargetIDs(ctx context.Context, arg OwnTargetIDsParams) ([]u
 		return nil, err
 	}
 	return items, nil
+}
+
+const releaseSubscriberDailyEmail = `-- name: ReleaseSubscriberDailyEmail :exec
+UPDATE status_page_subscriber_daily
+   SET sent = GREATEST(sent - 1, 0)
+ WHERE status_page_id = $1
+   AND day = $2::date
+`
+
+type ReleaseSubscriberDailyEmailParams struct {
+	StatusPageID uuid.UUID
+	Day          time.Time
+}
+
+func (q *Queries) ReleaseSubscriberDailyEmail(ctx context.Context, arg ReleaseSubscriberDailyEmailParams) error {
+	_, err := q.db.Exec(ctx, releaseSubscriberDailyEmail, arg.StatusPageID, arg.Day)
+	return err
 }
 
 const reserveSubscriberDailyEmail = `-- name: ReserveSubscriberDailyEmail :one

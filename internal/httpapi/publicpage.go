@@ -561,7 +561,7 @@ func (h *PublicPageHandlers) Subscribe(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, statuspage.ErrDailySubscribeLimit):
 		h.renderFeedback(w, http.StatusTooManyRequests, "Limite diário atingido",
 			"Esta página atingiu o limite diário de solicitações. Tente novamente amanhã.", "/p/"+slug, false)
-	case errors.Is(err, statuspage.ErrEmailUnavailable), errors.Is(err, statuspage.ErrDeliveryFailed):
+	case errors.Is(err, statuspage.ErrEmailUnavailable):
 		pagina(w, http.StatusServiceUnavailable, paginaIndisponivel)
 	default:
 		slog.Error("assinar status page", "erro", err, "trace_id", observability.TraceID(r.Context()))

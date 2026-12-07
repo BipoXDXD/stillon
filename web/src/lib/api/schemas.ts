@@ -495,7 +495,7 @@ export const PaginaDeStatus = z.object({
 })
 export type PaginaDeStatus = z.infer<typeof PaginaDeStatus>
 
-export const ListaDePaginas = z.object({ items: z.array(PaginaDeStatus) })
+export const ListaDePaginas = z.object({ items: z.array(PaginaDeStatus), email_enabled: z.boolean().default(true) })
 
 export const Sessao = z.object({
   id,

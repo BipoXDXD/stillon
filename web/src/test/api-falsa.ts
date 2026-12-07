@@ -1091,7 +1091,7 @@ export function criarApiFalsa() {
         return paginar(todas, request)
       }),
 
-      rotaR('get', '/status-pages', ({ r }) => HttpResponse.json({ items: r.paginas })),
+      rotaR('get', '/status-pages', ({ r }) => HttpResponse.json({ items: r.paginas, email_enabled: st.emailHabilitado })),
       criarRecurso('/status-pages', estrita(CAMPOS_DA_PAGINA, ({ r, corpo }) => {
         if (r.paginas.length > 0) return erro(409, 'status_page_exists')
         const itens = ((corpo.items as { target_id: string; display_name: string; group_name?: string }[]) ?? []).map((it) => ({

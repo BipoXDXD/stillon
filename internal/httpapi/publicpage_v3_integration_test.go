@@ -36,12 +36,16 @@ type assinaturasMailerFalso struct {
 	confirmLinks []string
 	confirmPages []string
 	confirmTos   []string
+	confirmErr   error
 	updates      []entregaAssinanteGravada
 }
 
 func (m *assinaturasMailerFalso) SendStatusPageConfirmation(_ context.Context, to crypto.Secret, pageTitle, confirmLink string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.confirmErr != nil {
+		return m.confirmErr
+	}
 	m.confirmTos = append(m.confirmTos, string(to.Reveal()))
 	m.confirmPages = append(m.confirmPages, pageTitle)
 	m.confirmLinks = append(m.confirmLinks, confirmLink)
@@ -461,5 +465,57 @@ func TestPublicPageSubscribeDailyCapReturns429(t *testing.T) {
 	r3, body3 := postForm(t, a.srv.URL+"/p/tetodiario/subscribe", url.Values{"email": {"u3@exemplo.com"}})
 	if r3.StatusCode != http.StatusTooManyRequests || !strings.Contains(body3, "Limite diário atingido") {
 		t.Errorf("3º pedido no dia = %d (%s), queria 429 Limite diário atingido", r3.StatusCode, body3)
+	}
+}
+
+func TestPublicPageSubscribeMailerFailureIsNeutralAndRefundsDailyQuota(t *testing.T) {
+	a, mailer, _ := novaAPIComAssinaturas(t, 1)
+	tok := tokenDe(t, a, a.userID)
+	proj := testdb.ProjetoPadrao(t, a.userID)
+	base := "/api/v1/projects/" + proj.String()
+
+	// Listagem vazia já informa email_enabled para a tela de criação.
+	var lista struct {
+		Items        []any `json:"items"`
+		EmailEnabled bool  `json:"email_enabled"`
+	}
+	lerCorpo(t, chamar(t, a, http.MethodGet, base+"/status-pages", tok, nil), &lista)
+	if len(lista.Items) != 0 || lista.EmailEnabled {
+		t.Fatalf("listagem vazia inesperada: %+v (em teste, Resend inicia desligado)", lista)
+	}
+
+	resp := chamar(t, a, http.MethodPost, base+"/status-pages", tok, map[string]any{
+		"slug":                "neutro",
+		"title":               "Neutro",
+		"published":           true,
+		"allow_subscriptions": true,
+		"items":               []map[string]any{},
+	})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("criar página = %d", resp.StatusCode)
+	}
+
+	// Falha no mailer retorna 200 neutro (sem oráculo 503) e devolve a vaga do teto diário (1).
+	mailer.mu.Lock()
+	mailer.confirmErr = &notify.SendError{Reason: notify.ReasonUnavailable}
+	mailer.mu.Unlock()
+
+	rFail, bodyFail := postForm(t, a.srv.URL+"/p/neutro/subscribe", url.Values{"email": {"falhou@exemplo.com"}})
+	if rFail.StatusCode != http.StatusOK || !strings.Contains(bodyFail, "Se o endereço puder receber mensagens") {
+		t.Fatalf("falha no mailer devolveu %d (%s), queria 200 neutro", rFail.StatusCode, bodyFail)
+	}
+
+	// Recuperado o mailer, a única vaga diária (teto=1) ainda está disponível.
+	mailer.mu.Lock()
+	mailer.confirmErr = nil
+	mailer.mu.Unlock()
+
+	rOK, bodyOK := postForm(t, a.srv.URL+"/p/neutro/subscribe", url.Values{"email": {"passou@exemplo.com"}})
+	if rOK.StatusCode != http.StatusOK || !strings.Contains(bodyOK, "Se o endereço puder receber mensagens") {
+		t.Fatalf("2º pedido após compensação devolveu %d (%s), queria 200", rOK.StatusCode, bodyOK)
+	}
+	if mailer.confirmCount() != 1 {
+		t.Errorf("confirmCount = %d, queria 1", mailer.confirmCount())
 	}
 }

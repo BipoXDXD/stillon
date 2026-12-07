@@ -102,7 +102,7 @@ func (h *StatusPageHandlers) List(w http.ResponseWriter, r *http.Request) {
 	default:
 		items = append(items, h.toResponse(p))
 	}
-	apierr.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	apierr.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "email_enabled": h.emailEnabled})
 }
 
 func (h *StatusPageHandlers) Create(w http.ResponseWriter, r *http.Request) {

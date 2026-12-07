@@ -90,7 +90,7 @@ export function sugerirSlug(titulo: string): string {
     .replace(/-+$/, '')
 }
 
-function Formulario({ pagina, alvos }: { pagina: PaginaDeStatus | null; alvos: Alvo[] }) {
+function Formulario({ pagina, alvos, emailEnabled }: { pagina: PaginaDeStatus | null; alvos: Alvo[]; emailEnabled: boolean }) {
   const noProjeto = useRotaDoProjeto()
   const api = useApiDoProjeto()
   const chave = useChavesDoProjeto()
@@ -119,7 +119,7 @@ function Formulario({ pagina, alvos }: { pagina: PaginaDeStatus | null; alvos: A
   const tituloAtual = useWatch({ control: f.control, name: 'title' })
   const usados = new Set(escolhidos.map((i) => i.target_id))
   const livres = alvos.filter((a) => !usados.has(a.id))
-  const emailDesligado = pagina !== null && !pagina.email_enabled
+  const emailDesligado = !(pagina?.email_enabled ?? emailEnabled)
   // O "Tirar" some com a linha, e o foco iria ao <body>. Vai ao "Tirar"
   // que ocupou o lugar (o da linha de baixo), ou ao da última linha, ou ao
   // seletor de acrescentar, ou ao título da tela. Um efeito a cada render:
@@ -475,7 +475,7 @@ export function PaginaStatusPage() {
               <EstadoDaConsulta consulta={alvos}>
                 {(a) => (
                   <>
-                    <Formulario key={pagina?.id ?? 'nova'} pagina={pagina} alvos={a.items} />
+                    <Formulario key={pagina?.id ?? 'nova'} pagina={pagina} alvos={a.items} emailEnabled={d.email_enabled} />
                     <SecaoManutencoes alvos={a.items} />
                   </>
                 )}

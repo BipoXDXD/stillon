@@ -34,7 +34,6 @@ var (
 	ErrDailySubscribeLimit    = errors.New("limite diário de assinaturas atingido")
 	ErrSubscriberLimitReached = errors.New("limite de assinantes da página atingido")
 	ErrInvalidSubscriberToken = errors.New("link de assinatura inválido ou expirado")
-	ErrDeliveryFailed         = errors.New("falha ao enviar e-mail de confirmação")
 )
 
 // SubscriptionMailer envia o link de confirmação double opt-in ao assinante.
@@ -70,6 +69,8 @@ func (s *Service) Subscribe(ctx context.Context, slug, rawEmail string) error {
 	emailHash := crypto.HashIP(s.emailHashKey, email)
 	var envio struct {
 		necessario  bool
+		pageID      uuid.UUID
+		confirmHash []byte
 		titulo      string
 		confirmLink string
 	}
@@ -150,6 +151,8 @@ func (s *Service) Subscribe(ctx context.Context, slug, rawEmail string) error {
 		}
 
 		envio.necessario = true
+		envio.pageID = target.ID
+		envio.confirmHash = confirmHash
 		envio.titulo = target.Title
 		envio.confirmLink = strings.TrimSuffix(s.baseURL, "/") + "/p/" + slug + "/confirm/" + confirmToken
 		return nil
@@ -164,10 +167,38 @@ func (s *Service) Subscribe(ctx context.Context, slug, rawEmail string) error {
 	sendCtx, cancel := context.WithTimeout(ctx, subscribeSendTimeout)
 	defer cancel()
 	if err := s.mailer.SendStatusPageConfirmation(sendCtx, crypto.Secret(email), envio.titulo, envio.confirmLink); err != nil {
-		slog.Warn("e-mail de confirmação de status page falhou", "slug", slug, "erro", err)
-		return ErrDeliveryFailed
+		slog.Warn("e-mail de confirmação de status page falhou", "slug", slug, "motivo", motivoEnvio(err))
+		// Compensa a reserva diária e o token pendente sem devolver 503,
+		// mantendo a resposta neutra contra oráculo de e-mails já confirmados.
+		compCtx, compCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer compCancel()
+		if compErr := storage.InPublicSubscribeTx(compCtx, s.pool, slug, func(q *db.Queries) error {
+			if err := q.ReleaseSubscriberDailyEmail(compCtx, db.ReleaseSubscriberDailyEmailParams{
+				StatusPageID: envio.pageID,
+				Day:          now.UTC(),
+			}); err != nil {
+				return err
+			}
+			return q.DeleteUnconfirmedSubscriberByConfirmHash(compCtx, db.DeleteUnconfirmedSubscriberByConfirmHashParams{
+				StatusPageID: envio.pageID,
+				TokenHash:    envio.confirmHash,
+			})
+		}); compErr != nil {
+			slog.Warn("compensar reserva de assinatura após falha de envio", "slug", slug, "erro", compErr)
+		}
 	}
 	return nil
+}
+
+func motivoEnvio(err error) notify.Reason {
+	var se *notify.SendError
+	if errors.As(err, &se) {
+		return se.Reason
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return notify.ReasonTimeout
+	}
+	return notify.ReasonUnknown
 }
 
 // CheckConfirmToken consulta o estado do token de confirmação sem jamais

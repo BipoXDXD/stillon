@@ -516,6 +516,19 @@ describe('status page', () => {
     await r.usuario.click(screen.getByRole('button', { name: 'Copiar URL summary.json' }))
     expect(await navigator.clipboard.readText()).toBe('http://localhost:5173/p/minha/summary.json')
   }, 15_000)
+
+  it('mostra aviso de Resend desligado também durante a criação da status page', async () => {
+    const r = await renderizarPainel('/status-pages')
+    r.falsa.estado.emailHabilitado = false
+    r.falsa.estado.alvos = [alvo()]
+    await r.cliente.refetchQueries()
+
+    expect(
+      await screen.findByText(
+        'O envio de e-mail (Resend) está desligado neste servidor; novas assinaturas não funcionarão até configurar o Resend.',
+      ),
+    ).toBeInTheDocument()
+  })
 })
 
 function salva(p: Partial<{ items: { target_id: string; display_name: string; group_name?: string }[]; allow_subscriptions: boolean; active_subscriber_count: number; email_enabled: boolean; published: boolean }> = {}) {
