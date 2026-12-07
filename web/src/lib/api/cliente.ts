@@ -22,6 +22,7 @@ import {
   ListaDeCanais,
   ListaDeChavesAPI,
   ListaDeConvites,
+  ListaDeEntregasDeCanal,
   ListaDeEventos,
   ListaDeHeartbeats,
   ListaDeIncidentes,
@@ -43,6 +44,7 @@ import {
   PreviaDaExclusao,
   Serie,
   type EscopoChaveAPI,
+  type EventoDeRoteamento,
   type RegraDeConteudo,
 } from './schemas'
 import type { Sessao } from './sessao'
@@ -101,6 +103,21 @@ export type EntradaCanal =
   | { kind: 'discord'; url: string }
   | { kind: 'email'; email: string }
   | { kind: 'webhook'; url: string }
+
+export type EntradaRoteamentoCanal = {
+  scope: 'all' | 'filtered'
+  events: EventoDeRoteamento[]
+  tags: string[]
+  target_ids: string[]
+  heartbeat_ids: string[]
+}
+
+export type FiltroEntregasCanal = {
+  status?: 'pending' | 'sent' | 'failed' | 'cancelled'
+  event?: 'opened' | 'resolved' | 'reminder' | 'tls_expiring'
+  cursor?: string
+  limit?: number
+}
 
 export type EntradaPagina = {
   slug: string
@@ -236,6 +253,16 @@ function criarApiDoProjeto(get: Get, pedir: Pedir, projeto: string) {
     // mesmo PATCH; a resposta é o canal no formato da lista.
     pausarCanal: (id: string, enabled: boolean) =>
       pedir({ metodo: 'PATCH', caminho: prefixo + caminho`/channels/${id}`, corpo: { enabled } }, Canal),
+    alterarRoteamentoDoCanal: (id: string, e: EntradaRoteamentoCanal) =>
+      pedir({ metodo: 'PATCH', caminho: prefixo + caminho`/channels/${id}/routing`, corpo: e }, Canal),
+    entregasDoCanal: (id: string, f: FiltroEntregasCanal = {}, sinal?: AbortSignal) =>
+      get(
+        prefixo +
+          caminho`/channels/${id}/deliveries` +
+          consulta({ status: f.status, event: f.event, cursor: f.cursor, limit: f.limit ?? LIMITE_DO_LOG }),
+        ListaDeEntregasDeCanal,
+        sinal,
+      ),
 
     paginas: (sinal?: AbortSignal) => get(prefixo + '/status-pages', ListaDePaginas, sinal),
     criarPagina: (e: EntradaPagina) => pedir({ metodo: 'POST', caminho: prefixo + '/status-pages', corpo: e }, PaginaDeStatus),

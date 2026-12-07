@@ -19,10 +19,12 @@ import { EstadoVazio } from '@/components/ui/estado-vazio'
 import { useCanais, useChavesDoProjeto } from '@/lib/api/consultas'
 import { ApiError } from '@/lib/api/http'
 import { mensagemDe, mensagemDoCampo, textoDoErroDeCanal } from '@/lib/api/mensagens'
-import type { Canal, CanalCriado } from '@/lib/api/schemas'
-import { dataHora } from '@/lib/format'
+import type { Canal, CanalCriado, EventoDeRoteamento } from '@/lib/api/schemas'
+import { dataHora, plural } from '@/lib/format'
 import { usePode } from '@/lib/permissoes'
 import { assertUnreachable, cn } from '@/lib/utils'
+import { DialogoDeEntregas } from './DialogoDeEntregas'
+import { DialogoDeRoteamento } from './DialogoDeRoteamento'
 
 // 'desconhecido' é um tipo que uma versão posterior do servidor criou: a linha
 // aparece, sem as ações que só fazem sentido para um tipo conhecido.
@@ -47,6 +49,27 @@ function rotuloDoTipo(kind: Canal['kind']): string {
 // assim, o dono precisa saber qual está apagando.
 function nomeDoCanal(c: Canal): string {
   return c.hint.trim() === '' ? `criado em ${dataHora(c.created_at)}` : c.hint
+}
+
+const rotuloEventoCurto: Record<EventoDeRoteamento, string> = {
+  opened: 'Abertura',
+  resolved: 'Resolução',
+  tls_expiring: 'TLS',
+}
+
+function resumoDoRoteamento(r: Canal['routing']): string {
+  const partes: string[] = []
+  if (r.scope === 'all') {
+    partes.push('Todos os monitores')
+  } else {
+    const filtros: string[] = []
+    if (r.tags.length > 0) filtros.push(plural(r.tags.length, 'tag', 'tags'))
+    if (r.target_ids.length > 0) filtros.push(plural(r.target_ids.length, 'alvo', 'alvos'))
+    if (r.heartbeat_ids.length > 0) filtros.push(plural(r.heartbeat_ids.length, 'heartbeat', 'heartbeats'))
+    partes.push(filtros.length > 0 ? `Filtrado (${filtros.join(', ')})` : 'Filtrado (nenhum monitor)')
+  }
+  const eventos = r.events.map((ev) => rotuloEventoCurto[ev]).join(', ')
+  return `${partes[0]} · ${eventos}`
 }
 
 // Estado da verificação com forma, cor e texto.
@@ -208,6 +231,8 @@ export function PaginaCanais() {
   const [criando, setCriando] = useState(false)
   const [segredoCriado, setSegredoCriado] = useState<string | null>(null)
   const [apagar, setApagar] = useState<Canal | null>(null)
+  const [roteamentoDe, setRoteamentoDe] = useState<Canal | null>(null)
+  const [entregasDe, setEntregasDe] = useState<Canal | null>(null)
   const [erro, setErro] = useState<string | null>(null)
   const { copiado, copiar } = useCopiar({
     ok: 'Segredo copiado.',
@@ -345,6 +370,7 @@ export function PaginaCanais() {
                       {rotuloDoTipo(c.kind)} <span className="font-normal text-suave">{nomeDoCanal(c)}</span>
                     </p>
                     <EstadoDoCanal canal={c} />
+                    <p className="text-sm text-suave">{resumoDoRoteamento(c.routing)}</p>
                     {c.last_error && c.last_failure_at && (
                       <p className="text-sm text-suave">
                         {c.status === 'failing' ? 'Falha' : 'Última falha'}: {textoDoErroDeCanal(c.last_error)}, em{' '}
@@ -352,47 +378,67 @@ export function PaginaCanais() {
                       </p>
                     )}
                   </div>
-                  {podeGerir && (
-                    <div className="flex flex-wrap gap-2">
-                      {c.kind !== 'desconhecido' && (c.status === 'pending' || c.status === 'expired') && (
+                  <div className="flex flex-wrap gap-2">
+                    <Botao
+                      tipo="secundario"
+                      tamanho="pequeno"
+                      onClick={() => setEntregasDe(c)}
+                      aria-label={`Ver histórico de entregas do canal ${nomeDoCanal(c)}`}
+                    >
+                      Entregas
+                    </Botao>
+                    {podeGerir && (
+                      <>
+                        {c.kind !== 'desconhecido' && (
+                          <Botao
+                            tipo="secundario"
+                            tamanho="pequeno"
+                            onClick={() => setRoteamentoDe(c)}
+                            aria-label={`Configurar roteamento do canal ${nomeDoCanal(c)}`}
+                          >
+                            Roteamento
+                          </Botao>
+                        )}
+                        {c.kind !== 'desconhecido' && (c.status === 'pending' || c.status === 'expired') && (
+                          <Botao
+                            tipo="secundario"
+                            tamanho="pequeno"
+                            disabled={reenviando.has(c.id)}
+                            onClick={() => void reenviar(c)}
+                            aria-label={`Reenviar verificação do canal ${nomeDoCanal(c)}`}
+                          >
+                            Reenviar verificação
+                          </Botao>
+                        )}
+                        {/* Um botão só, que muda de texto: o foco devolvido pelo
+                            Confirmar ("Pausar") cai no mesmo elemento, agora "Retomar". */}
                         <Botao
                           tipo="secundario"
                           tamanho="pequeno"
-                          disabled={reenviando.has(c.id)}
-                          onClick={() => void reenviar(c)}
-                          aria-label={`Reenviar verificação do canal ${nomeDoCanal(c)}`}
+                          // aria-disabled, e não disabled: o Retomar não abre
+                          // diálogo, e o botão desabilitado perderia o foco para o
+                          // <body>. A guarda contra o clique duplo é a de alternar().
+                          aria-disabled={alternando.has(c.id) || undefined}
+                          onClick={() => {
+                            if (emVoo.current.has(c.id)) return
+                            if (c.enabled) setPausar(c)
+                            else void alternar(c)
+                          }}
+                          aria-label={`${c.enabled ? 'Pausar' : 'Retomar'} o canal ${nomeDoCanal(c)}`}
                         >
-                          Reenviar verificação
+                          {c.enabled ? 'Pausar' : 'Retomar'}
                         </Botao>
-                      )}
-                      {/* Um botão só, que muda de texto: o foco devolvido pelo
-                          Confirmar ("Pausar") cai no mesmo elemento, agora "Retomar". */}
-                      <Botao
-                        tipo="secundario"
-                        tamanho="pequeno"
-                        // aria-disabled, e não disabled: o Retomar não abre
-                        // diálogo, e o botão desabilitado perderia o foco para o
-                        // <body>. A guarda contra o clique duplo é a de alternar().
-                        aria-disabled={alternando.has(c.id) || undefined}
-                        onClick={() => {
-                          if (emVoo.current.has(c.id)) return
-                          if (c.enabled) setPausar(c)
-                          else void alternar(c)
-                        }}
-                        aria-label={`${c.enabled ? 'Pausar' : 'Retomar'} o canal ${nomeDoCanal(c)}`}
-                      >
-                        {c.enabled ? 'Pausar' : 'Retomar'}
-                      </Botao>
-                      <Botao
-                        tipo="terciario"
-                        tamanho="pequeno"
-                        onClick={() => setApagar(c)}
-                        aria-label={`Apagar o canal ${nomeDoCanal(c)}`}
-                      >
-                        Apagar
-                      </Botao>
-                    </div>
-                  )}
+                        <Botao
+                          tipo="terciario"
+                          tamanho="pequeno"
+                          onClick={() => setApagar(c)}
+                          aria-label={`Apagar o canal ${nomeDoCanal(c)}`}
+                        >
+                          Apagar
+                        </Botao>
+                      </>
+                    )}
+                  </div>
                 </li>
               ))}
             </ul>
@@ -468,6 +514,20 @@ export function PaginaCanais() {
         acao="Apagar canal"
         ocupado={apagando}
         aoConfirmar={() => void confirmarApagar()}
+      />
+      <DialogoDeRoteamento
+        canal={roteamentoDe}
+        nome={roteamentoDe ? nomeDoCanal(roteamentoDe) : ''}
+        aoFechar={() => setRoteamentoDe(null)}
+        aoSalvar={() => {
+          setRoteamentoDe(null)
+          void recarregar()
+        }}
+      />
+      <DialogoDeEntregas
+        canal={entregasDe}
+        nome={entregasDe ? nomeDoCanal(entregasDe) : ''}
+        aoFechar={() => setEntregasDe(null)}
       />
     </div>
   )

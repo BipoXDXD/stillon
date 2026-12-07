@@ -7,6 +7,7 @@ import type {
   ChaveAPI,
   Check,
   Convite,
+  EntregaDeCanal,
   EventoDeHeartbeat,
   Heartbeat,
   Hora,
@@ -217,6 +218,7 @@ function novosRecursos() {
     eventos: [] as Entrada<typeof EventoDeHeartbeat>[],
     incidentesDeHeartbeat: [] as Entrada<typeof IncidenteDeHeartbeat>[],
     canais: [] as Entrada<typeof Canal>[],
+    entregasPorCanal: new Map<string, Entrada<typeof EntregaDeCanal>[]>(),
     paginas: [] as Entrada<typeof PaginaDeStatus>[],
     manutencoes: [] as Entrada<typeof Manutencao>[],
     chavesAPI: [] as Entrada<typeof ChaveAPI>[],
@@ -1002,6 +1004,13 @@ export function criarApiFalsa() {
           created_at: agora().toISOString(),
           last_error: null,
           last_failure_at: null,
+          routing: {
+            scope: 'all' as const,
+            events: ['opened' as const, 'resolved' as const, 'tls_expiring' as const],
+            tags: [] as string[],
+            target_ids: [] as string[],
+            heartbeat_ids: [] as string[],
+          },
         }
         r.canais.push(c)
         return HttpResponse.json(webhook ? { ...c, signing_secret: `whsec_${'a'.repeat(24)}` } : c, { status: 201 })
@@ -1036,6 +1045,49 @@ export function criarApiFalsa() {
         if (!c) return erro(404, 'not_found')
         c.enabled = corpo.enabled
         return HttpResponse.json(c)
+      }),
+      rotaR('patch', '/channels/:id/routing', estrita(['scope', 'events', 'tags', 'target_ids', 'heartbeat_ids'], ({ r, params, corpo }) => {
+        const scope = corpo.scope
+        if (scope !== 'all' && scope !== 'filtered') {
+          return erro(400, 'validation_failed', [{ field: 'scope', reason: scope ? 'invalid' : 'required' }])
+        }
+        const events = Array.isArray(corpo.events) ? corpo.events.filter((e): e is 'opened' | 'resolved' | 'tls_expiring' =>
+          e === 'opened' || e === 'resolved' || e === 'tls_expiring') : []
+        if (events.length === 0) {
+          return erro(400, 'validation_failed', [{ field: 'events', reason: Array.isArray(corpo.events) && corpo.events.length > 0 ? 'invalid' : 'required' }])
+        }
+        const c = r.canais.find((x) => x.id === params.id)
+        if (!c) return erro(404, 'not_found')
+        const tags = scope === 'filtered' && Array.isArray(corpo.tags)
+          ? [...new Set(corpo.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean))].sort()
+          : []
+        const targetIds = scope === 'filtered' && Array.isArray(corpo.target_ids)
+          ? [...new Set(corpo.target_ids.map(String))]
+          : []
+        const heartbeatIds = scope === 'filtered' && Array.isArray(corpo.heartbeat_ids)
+          ? [...new Set(corpo.heartbeat_ids.map(String))]
+          : []
+        if (targetIds.some((id) => !r.alvos.some((a) => a.id === id))) {
+          return erro(400, 'validation_failed', [{ field: 'target_ids', reason: 'invalid' }])
+        }
+        if (heartbeatIds.some((id) => !r.heartbeats.some((h) => h.id === id))) {
+          return erro(400, 'validation_failed', [{ field: 'heartbeat_ids', reason: 'invalid' }])
+        }
+        c.routing = { scope, events, tags, target_ids: targetIds, heartbeat_ids: heartbeatIds }
+        return HttpResponse.json(c)
+      })),
+      rotaR('get', '/channels/:id/deliveries', ({ r, params, request }) => {
+        const c = r.canais.find((x) => x.id === params.id)
+        if (!c) return erro(404, 'not_found')
+        const q = new URL(request.url).searchParams
+        const status = q.get('status') ?? ''
+        const event = q.get('event') ?? ''
+        const todas = (r.entregasPorCanal.get(c.id) ?? []).filter((e) => {
+          if (status !== '' && e.status !== status) return false
+          if (event !== '' && e.event !== event) return false
+          return true
+        })
+        return paginar(todas, request)
       }),
 
       rotaR('get', '/status-pages', ({ r }) => HttpResponse.json({ items: r.paginas })),

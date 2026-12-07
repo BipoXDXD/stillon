@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Canal } from '@/lib/api/schemas'
 import { dataHora } from '@/lib/format'
 import { PROJETO_PADRAO, type ErroForcado } from '@/test/api-falsa'
-import { canal } from '@/test/fixtures'
+import { alvo, canal, entregaDeCanal, heartbeat } from '@/test/fixtures'
 import { renderizarPainel } from '@/test/renderizar'
 import { servidor } from '@/test/setup'
 
@@ -756,5 +756,118 @@ describe('canais: webhook assinado', () => {
 
     expect(await screen.findByText('hooks.exemplo.com/…')).toBeInTheDocument()
     expect(screen.queryByText(/token=segredo/)).not.toBeInTheDocument()
+  })
+})
+
+describe('canais: roteamento seletivo', () => {
+  it('permite alternar entre Todos os monitores e Filtrados, configurar tags/alvos/heartbeats/eventos e salvar', async () => {
+    const r = await renderizarPainel('/channels')
+    r.falsa.estado.alvos = [
+      alvo({ id: 'alvo-1', name: 'API Pagamentos' }),
+      alvo({ id: 'alvo-2', name: 'Site Institucional' }),
+    ]
+    r.falsa.estado.heartbeats = [heartbeat({ id: 'hb-1', name: 'Backup Diário' })]
+    r.falsa.estado.canais = [canal()]
+    await r.cliente.refetchQueries()
+
+    expect(await screen.findByText('Todos os monitores · Abertura, Resolução, TLS')).toBeInTheDocument()
+
+    await r.usuario.click(screen.getByRole('button', { name: 'Configurar roteamento do canal discord.com/…/abcd' }))
+    const dialogo = await screen.findByRole('dialog', { name: 'Roteamento de alertas' })
+
+    // Desmarca TLS vencendo.
+    await r.usuario.click(within(dialogo).getByLabelText('Certificado TLS vencendo'))
+    // Muda escopo para Filtrados.
+    await r.usuario.click(within(dialogo).getByLabelText('Filtrados'))
+    await r.usuario.type(within(dialogo).getByLabelText('Tags'), 'Prod, api')
+    await r.usuario.click(within(dialogo).getByLabelText('API Pagamentos'))
+    await r.usuario.click(within(dialogo).getByLabelText('Backup Diário'))
+    await r.usuario.click(within(dialogo).getByRole('button', { name: 'Salvar roteamento' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Roteamento de alertas' })).not.toBeInTheDocument())
+    expect(r.falsa.corpos('PATCH /projects/:projectId/channels/:id/routing')[0]).toEqual({
+      scope: 'filtered',
+      events: ['opened', 'resolved'],
+      tags: ['api', 'prod'],
+      target_ids: ['alvo-1'],
+      heartbeat_ids: ['hb-1'],
+    })
+    expect(await screen.findByText('Filtrado (2 tags, 1 alvo, 1 heartbeat) · Abertura, Resolução')).toBeInTheDocument()
+  })
+
+  it('exige ao menos um evento antes de enviar', async () => {
+    const r = await renderizarPainel('/channels')
+    r.falsa.estado.canais = [canal()]
+    await r.cliente.refetchQueries()
+
+    await r.usuario.click(await screen.findByRole('button', { name: 'Configurar roteamento do canal discord.com/…/abcd' }))
+    const dialogo = await screen.findByRole('dialog', { name: 'Roteamento de alertas' })
+
+    await r.usuario.click(within(dialogo).getByLabelText('Abertura de incidente'))
+    await r.usuario.click(within(dialogo).getByLabelText('Resolução de incidente'))
+    await r.usuario.click(within(dialogo).getByLabelText('Certificado TLS vencendo'))
+    await r.usuario.click(within(dialogo).getByRole('button', { name: 'Salvar roteamento' }))
+
+    expect(await within(dialogo).findByRole('alert')).toHaveTextContent('Escolha ao menos um evento para este canal.')
+    expect(r.falsa.corpos('PATCH /projects/:projectId/channels/:id/routing')).toHaveLength(0)
+  })
+
+  it('viewer não vê botão Roteamento, mas pode abrir histórico de Entregas', async () => {
+    await renderizarPainel('/channels', {
+      antes: (falsa) => {
+        falsa.estado.projetos[0]!.projeto.role = 'viewer'
+        falsa.estado.canais = [canal()]
+      },
+    })
+    expect(await screen.findByRole('button', { name: 'Ver histórico de entregas do canal discord.com/…/abcd' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Configurar roteamento/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('canais: histórico de entregas', () => {
+  it('exibe carregamento, estado vazio, erro com tentar novamente, filtros e paginação', async () => {
+    const r = await renderizarPainel('/channels')
+    r.falsa.estado.canais = [canal()]
+    await r.cliente.refetchQueries()
+
+    // 1. Estado vazio.
+    await r.usuario.click(await screen.findByRole('button', { name: 'Ver histórico de entregas do canal discord.com/…/abcd' }))
+    const dialogo = await screen.findByRole('dialog', { name: 'Histórico de entregas' })
+    expect(await within(dialogo).findByText('Nenhuma entrega encontrada.')).toBeInTheDocument()
+
+    // 2. Estado de erro com retry.
+    r.falsa.estado.forcar.set('GET /projects/:projectId/channels/:id/deliveries', { status: 500, code: 'internal_error' })
+    await r.cliente.resetQueries({ queryKey: ['projeto', PROJETO_PADRAO, 'channels', 'canal-1', 'deliveries'] })
+    expect(await within(dialogo).findByRole('alert')).toBeInTheDocument()
+
+    r.falsa.estado.forcar.delete('GET /projects/:projectId/channels/:id/deliveries')
+    const entregas = Array.from({ length: 21 }, (_, idx) =>
+      entregaDeCanal({
+        id: `ent-${idx + 1}`,
+        target_name: `Alvo ${idx + 1}`,
+        event: idx === 0 ? 'resolved' : 'opened',
+        status: idx === 0 ? 'failed' : 'sent',
+        attempts: idx === 0 ? 3 : 1,
+        last_error: idx === 0 ? 'timeout' : null,
+        sent_at: idx === 0 ? null : '2026-09-24T11:55:02Z',
+      }),
+    )
+    r.falsa.estado.entregasPorCanal.set('canal-1', entregas)
+    await r.usuario.click(within(dialogo).getByRole('button', { name: 'Tentar novamente' }))
+
+    expect(await within(dialogo).findByText('Alvo 1')).toBeInTheDocument()
+    expect(within(dialogo).getByText('Tempo esgotado')).toBeInTheDocument()
+    expect(within(dialogo).getByText('3 tentativas')).toBeInTheDocument()
+
+    // 3. Paginação (Carregar mais -> traz item 21).
+    await r.usuario.click(within(dialogo).getByRole('button', { name: 'Carregar mais' }))
+    expect(await within(dialogo).findByText('Alvo 21')).toBeInTheDocument()
+
+    // 4. Filtro por status.
+    await r.usuario.selectOptions(within(dialogo).getByLabelText('Status'), 'failed')
+    await waitFor(() => {
+      expect(within(dialogo).getByText('Alvo 1')).toBeInTheDocument()
+      expect(within(dialogo).queryByText('Alvo 2')).not.toBeInTheDocument()
+    })
   })
 })
