@@ -11,20 +11,21 @@ Consolidar o **StillOn** (<https://stillon.tech>) na v4 fechando quatro frentes 
    - *Escolha:* trabalhar com worktrees dedicadas sob `StillOn-wt/` (`v4-f1-discord-d4`, `v4-f2-canal-slack`, `v4-f3-ergonomia-polimento`, `v4-f4-fechamento-docs-e2e`), sem uso de `git stash` compartilhado, com `git add <caminho>` explícito por arquivo e turno coordenado para qualquer carga pesada (Testcontainers, `make e2e` ou `capturas.config.ts`), rodando no máximo um comando pesado por vez com `-p 1`.
    - *Descartado:* rodar Testcontainers/Playwright em paralelo entre frentes (causa saturação de CPU/RAM em 16 GB e falsos timeouts em `httpapi` e Argon2id).
 
-2. **Discord D.4 — Exposição opcional das variáveis de vinculação no Coolify (Frente 1):**
+2. **Discord D.4 — Exposição opcional das variáveis de vinculação no Coolify (Frente 1, PR `#523`):**
    - *Escolha:* rebasear a entrega `feat/discord-d4` sobre a `main` v3 preservando integralmente v2/v3, expondo as 6 variáveis (`DISCORD_BOT_TOKEN`, `DISCORD_GUILD_ID`, `DISCORD_INVITE_URL`, `DISCORD_OAUTH_CLIENT_ID`, `DISCORD_OAUTH_CLIENT_SECRET`, `DISCORD_VERIFIED_ROLE_ID`) em `deploy/coolify/app.json` com expansão opcional de default vazio (`${VAR:-}`) e coerência verificada em `internal/config/infra_fixada_test.go` e `internal/config/manifestos_coolify_test.go`.
    - *Benefício:* o deploy contínuo (`Coolify release`) continua saudável com a vinculação Discord desligada até a ativação guiada com os segredos do Bitwarden e MFA.
    - *Descartado:* exigir `${VAR:?}` obrigatória no manifesto antes da ativação em produção (quebraria o boot do container em `stillon.tech`).
 
-3. **Canal de notificação Slack via Incoming Webhook (Frente 2):**
+3. **Canal de notificação Slack via Incoming Webhook (Frente 2, PR `#524`):**
    - *Escolha:* adicionar `KindSlack = "slack"` na tabela `notif_channels` (`00068_canal_slack.sql`, ampliando `notif_channels_kind_check`), reutilizando a mesma fila transacional no Postgres (`notifications`), políticas de cadência do Discord (`30 min` curto / `6 h` longo) e o fluxo de roteamento seletivo e entregas paginadas da v3.
    - *Segurança específica do Slack (`internal/notify/slack.go`):*
      - URL validada com corte `maxSlackURL = 512`, `https` obrigatório, sem credenciais (`u.User == nil`), sem porta explícita, sem `?`/`#`/`Opaque`, caminho estrito `^/services/[A-Za-z0-9]{1,32}/[A-Za-z0-9]{1,32}/[A-Za-z0-9]{16,128}$` e reconstrução literal da origem `"https://hooks.slack.com"`.
      - Cliente HTTP via `safedial.NewClient(0)` com `semSeguirRedirect`, `User-Agent` próprio e drenagem controlada do corpo; URL/token nunca aparecem em erro, log, resposta de API (`hint` exibe apenas `"slack …" + últimos 4 chars` do penúltimo segmento `B...`, nunca o token final) ou exportação LGPD (`DestinoExportavel`).
      - Escape explícito de mrkdwn (`escaparTextoSlack`: `&` → `&amp;`, `<` → `&lt;`, `>` → `&gt;`) e `unfurl_links: false` / `unfurl_media: false` no payload JSON, neutralizando `<!channel>`, `<!here>`, `<!everyone>`, `<!subteam^...>` e `<url|label>`.
    - *Descartado:* OAuth Slack App completo com tokens de bot e refresh (exigiria gestão de scopes/instalações fora do modelo simples de webhook por canal e aumentaria a superfície de segredos).
+   - *CI (`e2e`):* elevado `timeout-minutes: 30` no job `e2e` de `.github/workflows/ci.yml` para comportar a execução serial das suítes E2E acumuladas até a v4 sem estourar o teto do runner.
 
-4. **Clonar Alvo (`POST /api/v1/projects/{projectID}/targets/{id}/clone`) + Polimento 400px e `sistema.test.ts` (Frente 3):**
+4. **Clonar Alvo (`POST /api/v1/projects/{projectID}/targets/{id}/clone`) + Polimento 400px e `sistema.test.ts` (Frente 3, PR `#525`):**
    - *Escolha (Backend):* seguir fielmente o padrão de `heartbeat.Service.Clone`:
      - Em `internal/targets/service.go`, `Clone` exige `tenancy.PermEditMonitors` dentro de `storage.InProjectScopeTx`, carrega o alvo e suas tags, re-sela `HeadersEnc` com o **novo `target_id` como AAD** (`OpenHeaders` + `SealHeaders`, garantindo isolamento criptográfico por linha), trunca o nome para respeitar `maxNameRunes` + `CloneSuffix` (`" (cópia)"`), aplica as mesmas guardas de cota do titular, `CONTENT_RULES_PER_HOST` e intervalo mínimo do plano (`recusarAlvoAcimaDosTetos`), insere o alvo limpo (sem checks, incidentes ou leitura TLS prévia, `next_run_at = now`) e registra `target.cloned` no `audit_log` do projeto.
      - Rota `POST /api/v1/projects/{projectID}/targets/{id}/clone` atrás de `noProjetoRecurso(criacao(...))` (aceita sessão humana e API Key `write`; `read` recebe `403`, `viewer` recebe `403`, cross-project recebe `404`), retornando `201 Created` com `targetResponse` sem valores de headers.
