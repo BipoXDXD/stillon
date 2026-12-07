@@ -9,6 +9,7 @@ import { faixaDaPagina } from './faixa'
 export type ItemDaPrevia = {
   readonly id: string
   readonly nome: string
+  readonly grupo?: string
   readonly estado: EstadoAlvo | null
   readonly ativo: boolean
 }
@@ -25,6 +26,26 @@ const VISUAL_DA_FAIXA: Record<EstadoAlvo, { Icone: LucideIcon; fundo: string; co
   degraded: { Icone: Triangle, fundo: 'bg-degradado-100', cor: 'text-degradado', secundario: 'text-degradado-700' },
   down: { Icone: X, fundo: 'bg-fora-100', cor: 'text-fora', secundario: 'text-fora-700' },
   unknown: { Icone: CircleDashed, fundo: 'bg-sem-dados-100', cor: 'text-sem-dados', secundario: 'text-sem-dados-700' },
+}
+
+function agruparItens(itens: readonly ItemDaPrevia[]) {
+  const ordem: { grupo: string; itens: ItemDaPrevia[] }[] = []
+  const mapa = new Map<string, number>()
+  for (const it of itens) {
+    const chave = (it.grupo ?? '').trim()
+    let pos = mapa.get(chave)
+    if (pos === undefined) {
+      pos = ordem.length
+      mapa.set(chave, pos)
+      ordem.push({ grupo: chave, itens: [] })
+    }
+    ordem[pos]!.itens.push(it)
+  }
+  const mostrarTitulos = ordem.length > 1 || (ordem.length === 1 && ordem[0]!.grupo !== '')
+  return ordem.map((g) => ({
+    titulo: mostrarTitulos ? g.grupo || 'Outros' : '',
+    itens: g.itens,
+  }))
 }
 
 // Prévia da página pública: o papel rebaixado (sem borda externa), o
@@ -47,6 +68,7 @@ export function PreviaDaPagina({
     itens.map((it) => ({ nome: it.nome || '—', estado: it.ativo && it.estado ? it.estado : 'unknown' })),
   )
   const { Icone, fundo, cor, secundario } = VISUAL_DA_FAIXA[faixa.estado]
+  const grupos = agruparItens(itens)
   return (
     <section aria-labelledby="titulo-previa" className="space-y-4 rounded-padrao bg-painel p-4 sm:p-6">
       <h2 id="titulo-previa" className="rotulo-de-grupo font-sans text-apagado">
@@ -69,23 +91,28 @@ export function PreviaDaPagina({
           <p className="text-sm text-suave">Não foi possível carregar o estado dos alvos.</p>
         </div>
       )}
-      <ul className="space-y-3">
-        {itens.map((it) => (
-          <li key={it.id} className="space-y-3 rounded-padrao border border-borda bg-superficie p-4 sombra-nivel-1">
-            <div className="flex items-start justify-between gap-4">
-              {/* <p>, e não <span>: o overflow-wrap do index.css quebra o
-                  nome de 100 caracteres sem espaço (e2e/a11y.spec.ts). */}
-              <p className="min-w-0 font-semibold">{it.nome || '—'}</p>
-              {it.estado ? (
-                <SeloDeEstado estado={estadoExibido(it.estado, it.ativo)} />
-              ) : (
-                <span className="text-suave">—</span>
-              )}
-            </div>
-            <div aria-hidden="true" className="h-8 rounded-padrao border border-dashed border-borda-controle" />
-          </li>
-        ))}
-      </ul>
+      {grupos.map((g, gi) => (
+        <div key={g.titulo || gi} className="space-y-3">
+          {g.titulo && <h3 className="font-display text-lg font-semibold">{g.titulo}</h3>}
+          <ul className="space-y-3">
+            {g.itens.map((it) => (
+              <li key={it.id} className="space-y-3 rounded-padrao border border-borda bg-superficie p-4 sombra-nivel-1">
+                <div className="flex items-start justify-between gap-4">
+                  {/* <p>, e não <span>: o overflow-wrap do index.css quebra o
+                      nome de 100 caracteres sem espaço (e2e/a11y.spec.ts). */}
+                  <p className="min-w-0 font-semibold">{it.nome || '—'}</p>
+                  {it.estado ? (
+                    <SeloDeEstado estado={estadoExibido(it.estado, it.ativo)} />
+                  ) : (
+                    <span className="text-suave">—</span>
+                  )}
+                </div>
+                <div aria-hidden="true" className="h-8 rounded-padrao border border-dashed border-borda-controle" />
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
       <p className="text-sm text-suave">As barras dos últimos 90 dias e o histórico de incidentes aparecem na página publicada.</p>
     </section>
   )

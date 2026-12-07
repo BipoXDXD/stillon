@@ -110,8 +110,8 @@ describe('status page: contratos públicos complementares', () => {
     await r.usuario.click(screen.getByRole('button', { name: 'Criar status page' }))
     await screen.findByRole('button', { name: 'Salvar' })
     expect(r.falsa.corpos(POST)[0]).toEqual({
-      title: 'Minha empresa', slug: 'empresa', published: true,
-      items: [{ target_id: 'alvo-1', display_name: 'Serviço público' }],
+      title: 'Minha empresa', slug: 'empresa', published: true, allow_subscriptions: false,
+      items: [{ target_id: 'alvo-1', display_name: 'Serviço público', group_name: '' }],
     })
     expect(screen.getByRole('link', { name: 'Abrir' })).toHaveAttribute('href', 'http://localhost:5173/p/empresa')
   })

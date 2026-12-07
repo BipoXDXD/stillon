@@ -468,32 +468,17 @@ export type CanalCriado = z.infer<typeof CanalCriado>
 
 export const ListaDeCanais = z.object({ items: z.array(Canal) })
 
-export const StatusDaEntrega = z.union([z.enum(['pending', 'sent', 'failed', 'cancelled']), desconhecido])
-export type StatusDaEntrega = z.infer<typeof StatusDaEntrega>
-
-export const EventoDaEntrega = z.union([z.enum(['opened', 'resolved', 'reminder', 'tls_expiring']), desconhecido])
-export type EventoDaEntrega = z.infer<typeof EventoDaEntrega>
-
-export const EntregaDeCanal = z.object({
-  id,
-  incident_id: id.nullable(),
-  target_name: z.string(),
-  event: EventoDaEntrega,
-  status: StatusDaEntrega,
-  attempts: z.number().int(),
-  last_error: z.string().nullable(),
-  created_at: instante,
-  sent_at: instante.nullable(),
-})
-export type EntregaDeCanal = z.infer<typeof EntregaDeCanal>
-
 export const ListaDeEntregasDeCanal = z.object({
   items: z.array(EntregaDeCanal),
   next_cursor: z.string().optional(),
 })
 export type ListaDeEntregasDeCanal = z.infer<typeof ListaDeEntregasDeCanal>
 
-export const ItemDaPagina = z.object({ target_id: id, display_name: z.string() })
+export const ItemDaPagina = z.object({
+  target_id: id,
+  display_name: z.string(),
+  group_name: z.string().default(''),
+})
 export type ItemDaPagina = z.infer<typeof ItemDaPagina>
 
 export const PaginaDeStatus = z.object({
@@ -501,6 +486,9 @@ export const PaginaDeStatus = z.object({
   slug: z.string(),
   title: z.string(),
   published: z.boolean(),
+  allow_subscriptions: z.boolean().default(false),
+  active_subscriber_count: z.number().int().nonnegative().default(0),
+  email_enabled: z.boolean().default(true),
   items: z.array(ItemDaPagina),
   public_url: urlPublica,
   created_at: instante,

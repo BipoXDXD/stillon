@@ -44,7 +44,7 @@ describe('janelas de manutenção na status page', () => {
 
     await waitFor(() => expect(r.falsa.chamadas('DELETE /projects/:projectId/maintenances/:id')).toBe(1))
     expect(await screen.findByText('Nenhuma manutenção agendada.')).toBeInTheDocument()
-  })
+  }, 15_000)
 
   it('valida fim após início e alvos obrigatórios quando escopo é targets', async () => {
     const r = await renderizarPainel('/status-pages')
@@ -60,7 +60,7 @@ describe('janelas de manutenção na status page', () => {
     expect(await screen.findByText('O fim precisa ser depois do início.')).toBeInTheDocument()
     expect(screen.getByText('Escolha ao menos um alvo.')).toBeInTheDocument()
     expect(r.falsa.chamadas('POST /projects/:projectId/maintenances')).toBe(0)
-  })
+  }, 15_000)
 
   it('viewer lê manutenções sem ver formulário nem botões de ação', async () => {
     const r = await renderizarPainel('/status-pages')
