@@ -2,8 +2,9 @@
 
 Monitor de disponibilidade de serviços HTTP e heartbeats de tarefas agendadas: sonda cada alvo no
 intervalo que você define, recebe pings periódicos, abre e fecha incidentes sozinho, avisa pelo
-Discord e por e-mail, e publica uma página de status sem JavaScript. Um binário Go com o painel
-React embutido e um Postgres. Ao vivo e com cadastro gratuito em <https://stillon.tech>.
+Discord, por e-mail e por webhook genérico assinado (HMAC-SHA256), e publica uma página de status
+sem JavaScript com janelas de manutenção e badges SVG. Um binário Go com o painel React embutido e
+um Postgres. Ao vivo e com cadastro gratuito em <https://stillon.tech>.
 
 [![ci](https://github.com/BipoXDXD/stillon/actions/workflows/ci.yml/badge.svg)](https://github.com/BipoXDXD/stillon/actions/workflows/ci.yml)
 ![Go 1.26](https://img.shields.io/badge/Go-1.26-00ADD8)
@@ -65,7 +66,16 @@ independente do e-mail usado para entrar na conta.
 - **E-mail:** escolha E-mail e informe o endereço que receberá os avisos. Abra o link
   recebido e clique em **Confirmar**. O link vale por 24 horas; abrir a página sozinho
   não confirma o canal. Se vencer, use **Reenviar verificação** no painel.
-  Apenas canais verificados e ativos recebem os avisos de incidentes.
+- **Webhook (HMAC):** escolha **Webhook (HMAC)** e informe a URL de destino (em produção,
+  com `PUBLIC_BASE_URL` em `https`, o canal exige `https://`; o envio usa `safedial`
+  anti-SSRF na resolução DNS e na conexão, sem seguir redirecionamentos). Ao cadastrar, o
+  StillOn envia um ping `webhook.test` e exibe **uma única vez** o segredo `whsec_...`
+  (guardado cifrado com `crypto.Box`); só marca **Verificado** se o destino aceitar o ping.
+  Os envios vão em JSON com os cabeçalhos `X-StillOn-Timestamp`, `X-StillOn-Signature`
+  (`sha256=<hex>` do HMAC-SHA256 sobre `<X-StillOn-Timestamp>.<corpo>`) e `X-StillOn-Event`
+  (`webhook.test`, `incident.opened`, `incident.resolved`).
+
+Apenas canais verificados e ativos recebem os avisos de incidentes.
 
 ### Habilitar e-mail na demonstração local
 
@@ -100,8 +110,11 @@ para repassá-los ao contêiner. [Cadastro público no runbook](docs/deploy/vps.
 
 ## O que faz
 
-- **Sonda** alvos HTTP (GET, HEAD ou POST) de 30 s a 24 h, com headers cifrados, status
-  esperado, limite de latência para "degradado" e até 8 tags para agrupar e filtrar.
+- **Landing page pública** em `/`: apresenta os recursos, uma prévia do painel e as cotas do
+  plano gratuito, com atalhos para entrar ou criar conta quando o cadastro público está ligado.
+- **Sonda** alvos HTTP (GET, HEAD ou POST) de 30 s a 24 h (piso de 5 min no plano gratuito), com
+  headers cifrados, status esperado, limite de latência para "degradado" e até 8 tags para agrupar e
+  filtrar.
   Opcionalmente, uma **regra de conteúdo** (`content_rule`) julga os primeiros 64 KiB do corpo:
   `contains` e `not_contains` procuram um texto, e `json_equals` compara o escalar apontado por um
   ponteiro JSON (RFC 6901, como `/status`) com um valor. O `json_equals` compara o texto do
@@ -115,17 +128,25 @@ para repassá-los ao contêiner. [Cadastro público no runbook](docs/deploy/vps.
   …, em N dias", ou a data em que venceu), "não se aplica" para `http` ou IP literal e "aguardando a
   primeira sonda" antes da primeira leitura. Atrás de um balanceador com réplicas de certificados
   diferentes, a sonda guarda o pior certificado visto. Na API do alvo, `tls` traz `not_after` e
-  `observed_at` (ou `null` sem leitura), e `tls_warn` é aceito no cadastro e no `PATCH` (padrão `true`).
+  `observed_at` (ou `null` sem leitura), `tls_warn` é aceito no cadastro e no `PATCH` (padrão
+  `true`), e `tls_warn_days` configura a antecedência do aviso em `7`, `14` (padrão) ou `30` dias.
 - **Incidentes** abrem depois de falhas seguidas e fecham depois de sucessos seguidos, com
   histórico por alvo.
-- **Notificações** pelo Discord e por e-mail (Resend), com entrega confiável: saem de uma fila
-  no próprio Postgres e sobrevivem a um restart. A entrega é pelo menos uma vez: um timeout
-  depois do envio pode duplicar o aviso, porque perder um alerta é pior que receber dois. As
-  retentativas têm teto (6) e espera crescente; no e-mail, a `Idempotency-Key` faz o Resend
-  descartar a repetição, e no Discord o aviso pode chegar em dobro. Enquanto o incidente segue aberto e sem
-  reconhecimento, cada canal recebe lembretes (Discord a cada 30 min e e-mail a cada 2 h nas
-  primeiras 6 h; depois, a cada 6 h e 24 h). Reconhecer no painel interrompe os lembretes; o
+- **Notificações** pelo Discord, por e-mail (Resend) e por webhook genérico assinado (HMAC-SHA256),
+  com entrega confiável: saem de uma fila no próprio Postgres e sobrevivem a um restart. A entrega é
+  pelo menos uma vez: um timeout depois do envio pode duplicar o aviso, porque perder um alerta é
+  pior que receber dois. As retentativas têm teto (6) e espera crescente; no e-mail, a
+  `Idempotency-Key` faz o Resend descartar a repetição, e no Discord e no webhook o aviso pode
+  chegar em dobro. Enquanto o incidente segue aberto e sem reconhecimento, Discord e e-mail recebem
+  lembretes (Discord a cada 30 min e e-mail a cada 2 h nas primeiras 6 h; depois, a cada 6 h e
+  24 h; webhooks não recebem lembretes repetidos). Reconhecer no painel interrompe os lembretes; o
   aviso de que o alvo voltou sai do mesmo jeito.
+- **Janelas de manutenção programada e updates manuais** (`POST /api/v1/projects/{projectID}/maintenances`,
+  `/incidents/{id}/updates` e `/maintenances/{id}/updates`): cobrem o projeto inteiro (`scope: "all"`)
+  ou alvos escolhidos (`scope: "targets"`), até 10 janelas ativas ou futuras por projeto gratuito
+  (100 para operador). Durante a janela, o sondador continua gravando checks e métricas, mas suprime
+  a abertura de incidentes e os avisos. Os updates manuais formam uma timeline pública de estado em
+  incidentes e manutenções.
 - **Heartbeats** para tarefas agendadas: a tarefa avisa por `POST` numa URL própria, com período e
   tolerância ou expressão cron com fuso explícito, sinais de início e falha, código de saída, tempo
   de execução, tags e log dos últimos eventos. O cadastro mostra os próximos disparos do cron antes
@@ -149,11 +170,28 @@ para repassá-los ao contêiner. [Cadastro público no runbook](docs/deploy/vps.
   backup.sh; curl -fsS -m 10 --retry 3 -X POST https://stillon.tech/ping/SEU-TOKEN/$?   # 0 é sucesso, o resto é falha
   ```
 - **Página de status pública** em `/p/{slug}`, com os alvos que você escolher (tarefas de
-  heartbeat não entram), uptime de 90 dias e os incidentes recentes.
-- **Painel** com a frase de estado e os problemas primeiro, uma tabela só para alvos e tarefas
-  com filtros por tag, estado e busca e ordem por gravidade, nome, menor tempo no ar ou maior
-  latência (filtros e ordem ficam na URL), avisos de canais, navegação adaptada ao celular,
-  gráfico de latência, 2FA (TOTP), sessões e troca de senha. Capturas na seção [Telas](#telas).
+  heartbeat não entram), uptime de 90 dias, incidentes recentes, janelas de manutenção programadas ou
+  em andamento e a timeline manual de updates em HTML puro sem JavaScript.
+- **Badges SVG públicos** em `GET /badge/{slug}.svg` (padrão `?metric=status` e opção
+  `?metric=uptime` de 90 dias), exclusivamente para status pages publicadas (rascunho ou
+  inexistente responde `404`), com cache de 60 s (`public, max-age=60`), CSP
+  `default-src 'none'; sandbox` e `Cross-Origin-Resource-Policy: cross-origin` no `200 OK` para
+  incorporação em READMEs e sites externos.
+- **API Keys por projeto** (`Authorization: Bearer stillon_pk_...`, escopos `read` e `write`, até
+  5 chaves ativas por projeto no plano gratuito): geridas em **Membros** (apenas por `owner` em
+  sessão humana), exibem o token completo uma única vez e ficam salvas só como hash SHA-256 no
+  Postgres. Atuam estritamente nos recursos operacionais do projeto da chave (`targets`,
+  `incidents` e `ack`, `heartbeats`, `channels`, `status-pages` — sem acesso a `/me`, sessões,
+  membros, convites, CRUD de API Keys, `sla-summary`, `maintenances` ou `updates`, que exigem
+  sessão humana) e, quando usadas sem cookie de sessão, dispensam `X-Requested-With: stillon`.
+- **Painel** com a frase de estado e os problemas primeiro, **onboarding guiado** em 3 passos
+  (dispensável) para projetos sem monitores, **faixa de resumo SLA** (`24h`/`7d`/`30d` e latência
+  `P50`/`P95` de 24 h via `GET /api/v1/projects/{projectID}/sla-summary`), uma tabela só para alvos
+  e tarefas com filtros por tag, estado e busca e ordem por gravidade, nome, menor tempo no ar ou
+  maior latência (filtros e ordem ficam na URL), avisos de canais, navegação adaptada ao celular,
+  gráfico de latência, 2FA (TOTP), sessões, troca de senha, múltiplos projetos com papéis
+  (`owner`, `manager`, `member`, `viewer`) e exportação completa dos dados (LGPD). Capturas na
+  seção [Telas](#telas).
 
 ## Telas
 
@@ -195,7 +233,7 @@ flowchart LR
   sond -- "SELECT … FOR UPDATE SKIP LOCKED" --> pg
   sond --> det --> pg
   disp -- "fila de notificações" --> pg
-  disp --> ext["Discord / Resend"]
+  disp --> ext["Discord / Resend / Webhook"]
   man --> pg
 ```
 
@@ -347,7 +385,8 @@ tem as convenções). Todo erro, inclusive rota ou método inexistente sob `/api
   Plano 10, do teto de concorrência do Argon2id (com `Retry-After: 2`).
 - Mutação exige o cabeçalho `X-Requested-With: stillon`, com esse valor literal
   sensível a caixa. O valor é público; a defesa contra CSRF depende também de
-  CORS/preflight e cookies. Outro valor recebe 403.
+  CORS/preflight e cookies. Outro valor recebe 403 (a única exceção é chamada programática com
+  `Authorization: Bearer stillon_pk_...` sem cabeçalho `Cookie`).
 
 - Nos `PATCH` de alvo, heartbeat e página de status, campo ausente fica como está. `null` em campo
   obrigatório é `400 validation_failed`, com cada campo em `fields` como `required`, sem gravar nada,
@@ -442,11 +481,10 @@ atual.
 
 ## O que ficou de fora, e por quê
 
-- **Vários usuários, times e planos**: dobraria o prazo sem somar sinal técnico novo. É um
-  sistema de um dono; a RLS isola por usuário mesmo assim.
+- **Slack e Telegram**: os canais entregues (Discord, e-mail e webhook genérico assinado com
+  HMAC-SHA256) já cobrem avisos humanos e integrações automáticas.
 - **Sondas TCP, ICMP e DNS, e de várias regiões**: HTTP já exercita o pipeline inteiro; várias
   regiões exigem infraestrutura distribuída.
-- **Slack, Telegram, webhook genérico**: dois canais já provam a abstração de notificação.
 - **SSE ou WebSocket no painel**: o painel consulta de tempos em tempos, e isso basta.
 - **Domínio próprio na status page**: verificação de DNS é escopo próprio.
 - **Réplica, failover e PITR do Postgres**: um nó com o dump diário conferido e cifrado, mais o
@@ -454,9 +492,6 @@ atual.
   dia de checks.
 - **Métricas raspadas em produção**: exigiriam um coletor na VPS; em produção,
   `METRICS_ADDR=off`.
-- **Cotas por usuário no sondador e no despacho**: o cadastro público sai desligado, e enquanto
-  só o operador cria contas (pelo CLI), quem as esgotaria é uma conta que o próprio dono criou.
-  Volta à mesa antes de ligar o cadastro em produção.
 
 Os motivos completos estão na [spec](docs/superpowers/specs/2026-09-22-stillon-design.md) (§2.2)
 e no histórico dos planos (abaixo).

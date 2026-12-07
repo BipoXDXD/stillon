@@ -45,7 +45,7 @@ Lições da execução guiada (2026-09-28):
 - Configuração do Mac sem segredo (ex.: `~/.ssh/config`), o Claude escreve; o dono roda o que
   pede passphrase, `sudo` ou painel.
 
-## Orientação atual (2026-11-05)
+## Orientação atual (2026-12-06)
 
 O dono trabalha no **Mac** (MacBook Air): a hospedagem e o desenvolvimento partem dele. A suíte Go
 passa no macOS (PR #64).
@@ -62,25 +62,15 @@ push na `main` termina com sucesso, confere o SHA exato e envia as imagens à VP
 - **`[skip ci]` não publica.** Commit sem o `ci` da `main` não é publicado. Serve para
   documentação (entra com `gh pr merge --admin`); um PR com código nunca leva `[skip ci]`.
 - O environment `production` do GitHub guarda as chaves do release (`COOLIFY_RELEASE_*`).
-- A `main` tem ruleset (PR obrigatório e checks). Migrations vão até a 00059 (`project_id NOT NULL`, guarda só por projeto); a 00015 segue vaga para sempre porque `storage.Migrate` recusa número menor que o aplicado. Rotas de recursos vivem só sob `/api/v1/projects/{projectID}/...` (sem rotas legadas nem `ProjetoPadrao`).
+- A `main` tem ruleset (PR obrigatório e checks). Migrations vão até a 00063 (`00060` retenção de incidentes, `00061` manutenções e status updates, `00062` webhook genérico e `tls_warn_days`, `00063` API keys por projeto); a 00015 segue vaga para sempre porque `storage.Migrate` recusa número menor que o aplicado. Rotas de recursos vivem só sob `/api/v1/projects/{projectID}/...` (sem rotas legadas nem `ProjetoPadrao`).
+
+**StillOn v2 e arrumação pós-v2 (2026-12-06).** A v2 foi entregue na `main` e publicada em produção (PRs `#511`–`#515`, visual Cohere Clean em [`DESIGN.md`](DESIGN.md)): landing page `/`, onboarding guiado + resumo SLA (`GET /api/v1/projects/{projectID}/sla-summary`), janelas de manutenção programada + timeline de updates manuais na `/p/{slug}` sem JS, webhook genérico assinado (HMAC-SHA256) + `tls_warn_days` (`7`/`14`/`30`), API Keys por projeto (`Bearer stillon_pk_...`, escopos `read`/`write`, até 5 por projeto) e badges SVG públicos (`/badge/{slug}.svg` e `?metric=uptime`). A arrumação pós-v2 ([spec](docs/superpowers/specs/2026-12-06-pos-v2-arrumacao-design.md) e [plano](docs/superpowers/plans/2026-12-06-pos-v2-arrumacao.md)) fecha `Cross-Origin-Resource-Policy: cross-origin` exclusivamente em `200 OK` de `/badge/{slug}.svg` e `/og-stillon.png`, exportação LGPD completa (`maintenances`, `status_updates` e `api_keys` sem segredos), E2E real v2 + a11y + crítica de design, atualização documental e limpeza local de branches mergeadas.
 
 **Cadastro público ativado em produção (2026-12-05).** O fluxo `/signup` foi ligado em produção após o Passo 7 no commit de infraestrutura `8743e97c`, usando remetente `StillOn <avisos@stillon.tech>` no domínio raiz `stillon.tech` (caixa no Zoho e envio pelo Resend), Cloudflare Turnstile em modo Managed e textos legais na versão `2026-12-05` com operador `Return to Monkey Corporation` (`contact@stillon.tech`).
 
 **VPS (conferido na API da Hostinger em 2026-11-05).** A produção tem Coolify, está paga até
 2027-10-17 e sem renovação automática. A anterior foi cancelada de propósito e venceu em 2026-10-25:
 não perguntar sobre a renovação dela.
-
-**Redesign** (direção C, "Editorial claro", Fraunces + Inter, primária índigo,
-[spec](docs/superpowers/specs/2026-10-14-redesign-painel-design.md)): concluído (PRs 1 a 8 na `main`, o
-último é o #141). Painel antigo na tag `painel-antes-do-redesign` e em
-`docs/design/painel-antes/`.
-
-**Esperam decisão do dono** (lista completa, com o que decidir em cada uma, na
-[continuidade de 2026-11-05](docs/superpowers/reports/2026-11-05-continuacao.md)): detalhes de
-design do redesign, ligar o 2FA e mover o login para o Bitwarden, D1–D3 da
-[vinculação Discord](docs/superpowers/plans/2026-10-05-vinculacao-discord.md), os segredos da VPS
-no nível do repositório, o acesso SSH a partir deste Mac e o `stash@{0}` local
-(volume externo do compose). Não confundir planejamento aprovado com código pronto.
 
 O `checar-vps.sh` não roda nativo no Mac (o `stillon-entrada` fixa um `PATH` de Ubuntu e o tar do
 deploy é `amd64`): localmente, ele roda num Ubuntu descartável com o socket do Docker e
