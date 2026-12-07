@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"testing"
@@ -151,14 +152,14 @@ func TestRoutingFanoutAndDeliveriesInDB(t *testing.T) {
 			[]any{alvoB, b.outro, projetoB, agora}},
 		{`INSERT INTO target_tags (target_id, tag) VALUES ($1, 'critico')`, []any{alvo1}},
 		{`INSERT INTO heartbeats (id, user_id, project_id, name, ping_token_hash, period_sec, grace_sec, enabled, created_at, deadline_at, description, ping_resumes)
-		  VALUES ($1, $2, $3, 'Cron Pagamentos', '\x010203', 3600, 300, true, $4, $4, '', false)`,
-			[]any{hb1, b.dono, projetoA, agora}},
+		  VALUES ($1, $2, $3, 'Cron Pagamentos', $4, 3600, 300, true, $5, $5, '', false)`,
+			[]any{hb1, b.dono, projetoA, hashDe("hb1"), agora}},
 		{`INSERT INTO heartbeats (id, user_id, project_id, name, ping_token_hash, period_sec, grace_sec, enabled, created_at, deadline_at, description, ping_resumes)
-		  VALUES ($1, $2, $3, 'Cron Outro', '\x040506', 3600, 300, true, $4, $4, '', false)`,
-			[]any{hb2, b.dono, projetoA, agora}},
+		  VALUES ($1, $2, $3, 'Cron Outro', $4, 3600, 300, true, $5, $5, '', false)`,
+			[]any{hb2, b.dono, projetoA, hashDe("hb2"), agora}},
 		{`INSERT INTO heartbeats (id, user_id, project_id, name, ping_token_hash, period_sec, grace_sec, enabled, created_at, deadline_at, description, ping_resumes)
-		  VALUES ($1, $2, $3, 'Cron B', '\x070809', 3600, 300, true, $4, $4, '', false)`,
-			[]any{hbB, b.outro, projetoB, agora}},
+		  VALUES ($1, $2, $3, 'Cron B', $4, 3600, 300, true, $5, $5, '', false)`,
+			[]any{hbB, b.outro, projetoB, hashDe("hbB"), agora}},
 		{`INSERT INTO heartbeat_tags (heartbeat_id, tag) VALUES ($1, 'critico')`, []any{hb2}},
 	} {
 		if _, err := admin.Exec(ctx, q.sql, q.args...); err != nil {
@@ -336,4 +337,9 @@ func criarCanalDiscordTeste(t *testing.T, b *bancadaCanais, userID, projectID uu
 		t.Fatalf("criar canal: %v", err)
 	}
 	return c.ID
+}
+
+func hashDe(s string) []byte {
+	h := sha256.Sum256([]byte(s))
+	return h[:]
 }

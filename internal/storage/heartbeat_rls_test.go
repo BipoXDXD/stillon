@@ -428,8 +428,9 @@ func comTagDoHeartbeat(t *testing.T, pool *pgxpool.Pool, dono, hb uuid.UUID) {
 	}
 }
 
-// As tags são do dono: nem B, nem o escopo do ping, que enxerga a linha do
-// heartbeat, nem o avaliador, nem o escopo público as leem.
+// As tags são do dono (escrita e gestão); desde a 00064, o avaliador (prober)
+// apenas lê heartbeat_tags para roteamento seletivo, e nem B, nem o escopo do
+// ping nem o escopo público as leem.
 // Para B, no escopo do projeto dele, vermelho sem a comparação de projeto em
 // heartbeat_tags_do_projeto, heartbeats_do_projeto e
 // heartbeats_so_projeto_do_escopo.
@@ -480,6 +481,8 @@ func TestHeartbeatTagsAreSeenOnlyByTheOwner(t *testing.T) {
 	if noPing != 0 {
 		t.Errorf("o escopo do ping leu %d tags", noPing)
 	}
+	// A partir da migration 00064, o avaliador lê heartbeat_tags apenas para
+	// roteamento seletivo de alertas; escrita e remoção continuam bloqueadas.
 	err = storage.InProberTx(ctx, pool, func(q *db.Queries) error {
 		var err error
 		noProber, err = contar(q)
@@ -488,8 +491,24 @@ func TestHeartbeatTagsAreSeenOnlyByTheOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if noProber != 0 {
-		t.Errorf("o avaliador leu %d tags", noProber)
+	if noProber != 1 {
+		t.Errorf("o avaliador leu %d tags; queria 1 para roteamento", noProber)
+	}
+	err = emEscopo(t, pool, "app.scope", "prober", func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO heartbeat_tags (heartbeat_id, tag) VALUES ($1, 'sondador')`, id)
+		return err
+	})
+	if codigoPG(err) != "42501" {
+		t.Errorf("o avaliador gravando tag deu %v, queria 42501", err)
+	}
+	var apagadas int64
+	err = emEscopo(t, pool, "app.scope", "prober", func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM heartbeat_tags WHERE heartbeat_id = $1`, id)
+		apagadas = tag.RowsAffected()
+		return err
+	})
+	if err != nil || apagadas != 0 {
+		t.Errorf("o avaliador apagou %d tags (erro %v)", apagadas, err)
 	}
 }
 

@@ -97,10 +97,15 @@ func TestChannelRoutingAndDeliveriesIntegration(t *testing.T) {
 	// Histórico de entregas: semear 3 notificações e validar paginação + filtros + ausência de segredos.
 	admin := testdb.Admin(t)
 	ctx := context.Background()
-	incID := uuid.Must(uuid.NewV7())
+	inc1 := uuid.Must(uuid.NewV7())
+	inc2 := uuid.Must(uuid.NewV7())
 	agora := a.clk.Now()
+	if _, err := admin.Exec(ctx, `INSERT INTO incidents (id, target_id, started_at, resolved_at, cause) VALUES ($1, $2, $3, $4, 'timeout')`,
+		inc1, uuid.MustParse(alvoA), agora.Add(-3*time.Minute), agora.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := admin.Exec(ctx, `INSERT INTO incidents (id, target_id, started_at, cause) VALUES ($1, $2, $3, 'timeout')`,
-		incID, uuid.MustParse(alvoA), agora); err != nil {
+		inc2, uuid.MustParse(alvoA), agora.Add(-2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	n1 := uuid.MustParse("01900000-0000-7000-8000-000000000011")
@@ -108,18 +113,19 @@ func TestChannelRoutingAndDeliveriesIntegration(t *testing.T) {
 	n3 := uuid.MustParse("01900000-0000-7000-8000-000000000013")
 	for _, item := range []struct {
 		id     uuid.UUID
+		inc    uuid.UUID
 		ev, st string
 		at     time.Time
 		sentAt *time.Time
 	}{
-		{n1, "opened", "sent", agora.Add(-3 * time.Minute), &agora},
-		{n2, "opened", "failed", agora.Add(-2 * time.Minute), nil},
-		{n3, "resolved", "sent", agora.Add(-time.Minute), &agora},
+		{n1, inc1, "opened", "sent", agora.Add(-3 * time.Minute), &agora},
+		{n2, inc2, "opened", "failed", agora.Add(-2 * time.Minute), nil},
+		{n3, inc1, "resolved", "sent", agora.Add(-time.Minute), &agora},
 	} {
 		if _, err := admin.Exec(ctx, `
 			INSERT INTO notifications (id, incident_id, channel_id, event, status, attempts, next_attempt_at, created_at, sent_at, target_name)
 			VALUES ($1, $2, $3, $4, $5, 1, $6, $6, $7, 'API Prod')`,
-			item.id, incID, uuid.MustParse(canalA), item.ev, item.st, item.at, item.sentAt); err != nil {
+			item.id, item.inc, uuid.MustParse(canalA), item.ev, item.st, item.at, item.sentAt); err != nil {
 			t.Fatal(err)
 		}
 	}

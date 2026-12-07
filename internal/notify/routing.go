@@ -262,37 +262,8 @@ func (s *ChannelService) UpdateRouting(ctx context.Context, scope tenancy.Projec
 			return fmt.Errorf("atualizar roteamento do canal: %w", err)
 		}
 
-		if err := q.DeleteChannelTags(ctx, db.DeleteChannelTagsParams{ProjectID: atual.ProjectID, ChannelID: id}); err != nil {
-			return fmt.Errorf("limpar tags do canal: %w", err)
-		}
-		if len(routing.Tags) > 0 {
-			if err := q.InsertChannelTags(ctx, db.InsertChannelTagsParams{
-				ProjectID: atual.ProjectID, ChannelID: id, Tags: routing.Tags,
-			}); err != nil {
-				return fmt.Errorf("gravar tags do canal: %w", err)
-			}
-		}
-
-		if err := q.DeleteChannelTargets(ctx, db.DeleteChannelTargetsParams{ProjectID: atual.ProjectID, ChannelID: id}); err != nil {
-			return fmt.Errorf("limpar alvos do canal: %w", err)
-		}
-		if len(routing.TargetIDs) > 0 {
-			if err := q.InsertChannelTargets(ctx, db.InsertChannelTargetsParams{
-				ProjectID: atual.ProjectID, ChannelID: id, TargetIds: routing.TargetIDs,
-			}); err != nil {
-				return fmt.Errorf("gravar alvos do canal: %w", err)
-			}
-		}
-
-		if err := q.DeleteChannelHeartbeats(ctx, db.DeleteChannelHeartbeatsParams{ProjectID: atual.ProjectID, ChannelID: id}); err != nil {
-			return fmt.Errorf("limpar heartbeats do canal: %w", err)
-		}
-		if len(routing.HeartbeatIDs) > 0 {
-			if err := q.InsertChannelHeartbeats(ctx, db.InsertChannelHeartbeatsParams{
-				ProjectID: atual.ProjectID, ChannelID: id, HeartbeatIds: routing.HeartbeatIDs,
-			}); err != nil {
-				return fmt.Errorf("gravar heartbeats do canal: %w", err)
-			}
+		if err := substituirFiltrosDoCanal(ctx, q, atual.ProjectID, id, routing); err != nil {
+			return err
 		}
 
 		var auditUserID *uuid.UUID
@@ -314,10 +285,52 @@ func (s *ChannelService) UpdateRouting(ctx context.Context, scope tenancy.Projec
 		if err != nil {
 			return fmt.Errorf("ler canal atualizado: %w", err)
 		}
-		out = s.toChannel(db.ListChannelsRow(r), routing)
+		// Relê os filtros efetivamente persistidos (INSERT ... JOIN omite alvos/
+		// heartbeats removidos concorrentemente) para evitar eco defasado.
+		gravado, err := s.lerRoteamentoDoCanal(ctx, q, atual.ProjectID, id, r.RouteScope, r.RouteEvents)
+		if err != nil {
+			return err
+		}
+		out = s.toChannel(db.ListChannelsRow(r), gravado)
 		return nil
 	})
 	return out, err
+}
+
+func substituirFiltrosDoCanal(ctx context.Context, q *db.Queries, projectID, channelID uuid.UUID, routing ChannelRouting) error {
+	if err := q.DeleteChannelTags(ctx, db.DeleteChannelTagsParams{ProjectID: projectID, ChannelID: channelID}); err != nil {
+		return fmt.Errorf("limpar tags do canal: %w", err)
+	}
+	if len(routing.Tags) > 0 {
+		if err := q.InsertChannelTags(ctx, db.InsertChannelTagsParams{
+			ProjectID: projectID, ChannelID: channelID, Tags: routing.Tags,
+		}); err != nil {
+			return fmt.Errorf("gravar tags do canal: %w", err)
+		}
+	}
+
+	if err := q.DeleteChannelTargets(ctx, db.DeleteChannelTargetsParams{ProjectID: projectID, ChannelID: channelID}); err != nil {
+		return fmt.Errorf("limpar alvos do canal: %w", err)
+	}
+	if len(routing.TargetIDs) > 0 {
+		if err := q.InsertChannelTargets(ctx, db.InsertChannelTargetsParams{
+			ProjectID: projectID, ChannelID: channelID, TargetIds: routing.TargetIDs,
+		}); err != nil {
+			return fmt.Errorf("gravar alvos do canal: %w", err)
+		}
+	}
+
+	if err := q.DeleteChannelHeartbeats(ctx, db.DeleteChannelHeartbeatsParams{ProjectID: projectID, ChannelID: channelID}); err != nil {
+		return fmt.Errorf("limpar heartbeats do canal: %w", err)
+	}
+	if len(routing.HeartbeatIDs) > 0 {
+		if err := q.InsertChannelHeartbeats(ctx, db.InsertChannelHeartbeatsParams{
+			ProjectID: projectID, ChannelID: channelID, HeartbeatIds: routing.HeartbeatIDs,
+		}); err != nil {
+			return fmt.Errorf("gravar heartbeats do canal: %w", err)
+		}
+	}
+	return nil
 }
 
 func conferirAlvosDoProjeto(ctx context.Context, q *db.Queries, projectID uuid.UUID, ids []uuid.UUID) error {
