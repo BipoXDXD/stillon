@@ -60,6 +60,10 @@ func TestResultHasNoRoomForTheBody(t *testing.T) {
 		"StatusCode int",
 		"ErrorKind prober.ErrorKind",
 		"CertNotAfter time.Time",
+		"DNSMS *int32",
+		"TCPMS *int32",
+		"TLSMS *int32",
+		"TTFBMS *int32",
 	}
 	if !slices.Equal(campos, quer) {
 		t.Errorf("campos de Result = %v, queria %v", campos, quer)

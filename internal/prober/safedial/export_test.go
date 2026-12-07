@@ -13,3 +13,9 @@ import (
 func NewClientAllowingBlocking(timeout time.Duration, hospedagem []netip.Prefix, allowed ...netip.AddrPort) *http.Client {
 	return newClient(timeout, normalizarLiberados(allowed), hospedagem)
 }
+
+// NewDialerAllowingBlocking junta a exceção de loopback e as faixas da
+// hospedagem no discador TCP, só para testes.
+func NewDialerAllowingBlocking(hospedagem []netip.Prefix, allowed ...netip.AddrPort) *Dialer {
+	return newSafeDialer(normalizarLiberados(allowed), hospedagem)
+}

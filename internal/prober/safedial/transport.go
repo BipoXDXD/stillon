@@ -63,12 +63,10 @@ var errSemEndereco = errors.New("nenhum endereço para discar")
 // única para o IP literal.
 func NewTransport() *http.Transport { return transportPara(nil, nil) }
 
-// transportPara monta o transporte que só alcança os endereços públicos fora
-// das faixas de hospedagem e as exceções exatas de allowed.
-func transportPara(allowed []netip.AddrPort, hospedagem []netip.Prefix) *http.Transport {
+func permitirDe(allowed []netip.AddrPort, hospedagem []netip.Prefix) func(address string) error {
 	// A lista da hospedagem vem antes da exceção de teste: o IP da própria
 	// máquina nunca é alvo, nem quando um teste o libera pela porta.
-	permitir := func(address string) error {
+	return func(address string) error {
 		if err := recusarHospedagem(address, hospedagem); err != nil {
 			return err
 		}
@@ -77,7 +75,46 @@ func transportPara(allowed []netip.AddrPort, hospedagem []netip.Prefix) *http.Tr
 		}
 		return AllowAddr(address)
 	}
+}
+
+// transportPara monta o transporte que só alcança os endereços públicos fora
+// das faixas de hospedagem e as exceções exatas de allowed.
+func transportPara(allowed []netip.AddrPort, hospedagem []netip.Prefix) *http.Transport {
+	permitir := permitirDe(allowed, hospedagem)
 	return newTransport(permitir, novoDialer(permitir))
+}
+
+// Dialer disca conexões TCP passando pelas mesmas faixas de bloqueio, lista da
+// hospedagem, resolução única e ControlContext do transporte HTTP.
+type Dialer struct {
+	permitir func(address string) error
+	dialer   *net.Dialer
+}
+
+// NewDialer monta o discador TCP de produção, guardando contra endereços
+// internos e faixas da própria hospedagem.
+func NewDialer(hospedagem []netip.Prefix) *Dialer {
+	return newSafeDialer(nil, hospedagem)
+}
+
+// NewDialerAllowing existe para testes em pacotes consumidores: libera apenas os
+// endereços loopback indicados e entra em panic para qualquer endereço que não
+// seja loopback.
+func NewDialerAllowing(allowed ...netip.AddrPort) *Dialer {
+	return newSafeDialer(normalizarLiberados(allowed), nil)
+}
+
+func newSafeDialer(allowed []netip.AddrPort, hospedagem []netip.Prefix) *Dialer {
+	permitir := permitirDe(allowed, hospedagem)
+	return &Dialer{permitir: permitir, dialer: novoDialer(permitir)}
+}
+
+// DialTCP resolve e conecta via TCP aplicando todas as guardas anti-SSRF e
+// anti-DNS-rebinding, respeitando o menor prazo entre ctx e MaxProbeTimeout.
+func (d *Dialer) DialTCP(ctx context.Context, address string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, MaxProbeTimeout)
+	defer cancel()
+	return discarEndereco(ctx, d.dialer, d.permitir, "tcp", address)
 }
 
 // newTransport recebe o dialer pronto para que o teste confira, pelo que o
