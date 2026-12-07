@@ -10,6 +10,8 @@ import { mensagemDe, mensagemDoCampo } from '@/lib/api/mensagens'
 import type { Canal, EventoDeRoteamento } from '@/lib/api/schemas'
 import { MAX_CARACTERES_DA_TAG, ehTagValida, separarTags } from '@/lib/tags'
 
+const MAX_TAGS_DE_ROTEAMENTO = 50
+
 const EVENTOS: { valor: EventoDeRoteamento; rotulo: string }[] = [
   { valor: 'opened', rotulo: 'Abertura de incidente' },
   { valor: 'resolved', rotulo: 'Resolução de incidente' },
@@ -70,6 +72,10 @@ function FormularioDeRoteamento({
         setErroTags('Use letras, números, hífen e sublinhado, separados por vírgula.')
         return
       }
+      if (tags.length > MAX_TAGS_DE_ROTEAMENTO) {
+        setErroTags(mensagemDoCampo('routing_tags', 'out_of_range'))
+        return
+      }
     }
 
     setSalvando(true)
@@ -86,7 +92,7 @@ function FormularioDeRoteamento({
     } catch (err) {
       if (err instanceof ApiError && err.code === 'validation_failed' && err.fields[0]) {
         const f = err.fields[0]
-        if (f.field === 'tags') setErroTags(mensagemDoCampo(f.field, f.reason))
+        if (f.field === 'tags') setErroTags(mensagemDoCampo('routing_tags', f.reason))
         else setErro(mensagemDoCampo(f.field, f.reason))
       } else {
         setErro(mensagemDe(err))
@@ -163,7 +169,12 @@ function FormularioDeRoteamento({
             {alvos.isPending ? (
               <p className="text-sm text-suave">Carregando alvos…</p>
             ) : alvos.isError ? (
-              <p className="text-sm text-perigo">{mensagemDe(alvos.error)}</p>
+              <div className="space-y-2">
+                <p className="text-sm text-perigo">{mensagemDe(alvos.error)}</p>
+                <Botao tipo="secundario" tamanho="pequeno" onClick={() => void alvos.refetch()}>
+                  Tentar novamente
+                </Botao>
+              </div>
             ) : alvos.data.items.length === 0 ? (
               <p className="text-sm text-suave">Nenhum alvo cadastrado.</p>
             ) : (
@@ -185,7 +196,12 @@ function FormularioDeRoteamento({
             {heartbeats.isPending ? (
               <p className="text-sm text-suave">Carregando heartbeats…</p>
             ) : heartbeats.isError ? (
-              <p className="text-sm text-perigo">{mensagemDe(heartbeats.error)}</p>
+              <div className="space-y-2">
+                <p className="text-sm text-perigo">{mensagemDe(heartbeats.error)}</p>
+                <Botao tipo="secundario" tamanho="pequeno" onClick={() => void heartbeats.refetch()}>
+                  Tentar novamente
+                </Botao>
+              </div>
             ) : heartbeats.data.items.length === 0 ? (
               <p className="text-sm text-suave">Nenhum heartbeat cadastrado.</p>
             ) : (

@@ -114,6 +114,11 @@ const porCampo: Record<string, Record<string, string>> = {
     too_long: 'Cada tag tem até 24 caracteres.',
     out_of_range: 'Até 8 tags.',
   },
+  routing_tags: {
+    invalid: 'Use letras, números, hífen e sublinhado, separados por vírgula.',
+    too_long: 'Cada tag tem até 24 caracteres.',
+    out_of_range: 'Até 50 tags.',
+  },
   description: { invalid: `${CARACTERE_INVISIVEL}.`, out_of_range: 'No máximo 10000 caracteres.' },
   period_sec: { out_of_range: 'Entre 1 minuto e 365 dias.' },
   grace_sec: { out_of_range: 'Entre 30 segundos e 365 dias.' },

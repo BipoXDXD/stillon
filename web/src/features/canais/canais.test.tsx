@@ -812,6 +812,33 @@ describe('canais: roteamento seletivo', () => {
     expect(r.falsa.corpos('PATCH /projects/:projectId/channels/:id/routing')).toHaveLength(0)
   })
 
+  it('mostra "Até 50 tags." ao exceder 50 tags no cliente ou na resposta do servidor', async () => {
+    const r = await renderizarPainel('/channels')
+    r.falsa.estado.canais = [canal()]
+    await r.cliente.refetchQueries()
+
+    await r.usuario.click(await screen.findByRole('button', { name: 'Configurar roteamento do canal discord.com/…/abcd' }))
+    const dialogo = await screen.findByRole('dialog', { name: 'Roteamento de alertas' })
+    await r.usuario.click(within(dialogo).getByLabelText('Filtrados'))
+
+    const muitas = Array.from({ length: 51 }, (_, i) => `t${i + 1}`).join(',')
+    await r.usuario.type(within(dialogo).getByLabelText('Tags'), muitas)
+    await r.usuario.click(within(dialogo).getByRole('button', { name: 'Salvar roteamento' }))
+
+    expect(await within(dialogo).findByText('Até 50 tags.')).toBeInTheDocument()
+    expect(r.falsa.corpos('PATCH /projects/:projectId/channels/:id/routing')).toHaveLength(0)
+
+    await r.usuario.clear(within(dialogo).getByLabelText('Tags'))
+    await r.usuario.type(within(dialogo).getByLabelText('Tags'), 'prod')
+    r.falsa.estado.forcar.set('PATCH /projects/:projectId/channels/:id/routing', {
+      status: 400,
+      code: 'validation_failed',
+      fields: [{ field: 'tags', reason: 'out_of_range' }],
+    })
+    await r.usuario.click(within(dialogo).getByRole('button', { name: 'Salvar roteamento' }))
+    expect(await within(dialogo).findByText('Até 50 tags.')).toBeInTheDocument()
+  })
+
   it('viewer não vê botão Roteamento, mas pode abrir histórico de Entregas', async () => {
     await renderizarPainel('/channels', {
       antes: (falsa) => {
