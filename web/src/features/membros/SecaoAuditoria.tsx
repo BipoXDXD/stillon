@@ -42,6 +42,7 @@ const ROTULOS_DE_ACAO: Record<string, string> = {
   'incident.acknowledged': 'Incidente reconhecido',
   'channel.created': 'Canal criado',
   'channel.updated': 'Canal atualizado',
+  'channel.routing.updated': 'Roteamento de canal atualizado',
   'channel.deleted': 'Canal excluído',
   'channel.verification_resent': 'Verificação de canal reenviada',
   'notification.failed': 'Falha na notificação',
@@ -210,46 +211,46 @@ export function SecaoAuditoria() {
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="overflow-x-auto">
-            <table aria-label="Registros de auditoria do projeto" className="w-full border-collapse text-left text-sm">
-              <thead>
-                <tr className="border-b border-borda text-meta text-suave">
-                  <th scope="col" className="py-2 pr-4 font-semibold">
-                    Quando
-                  </th>
-                  <th scope="col" className="py-2 pr-4 font-semibold">
-                    Ação
-                  </th>
-                  <th scope="col" className="py-2 pr-4 font-semibold">
-                    Entidade
-                  </th>
-                  <th scope="col" className="py-2 font-semibold">
-                    Ator
-                  </th>
+          <table aria-label="Registros de auditoria do projeto" className="w-full table-fixed border-collapse text-left text-sm sm:table-auto">
+            <thead>
+              <tr className="border-b border-borda text-meta text-suave">
+                <th scope="col" className="w-[24%] py-2 pr-2 font-semibold sm:w-auto sm:pr-4">
+                  Quando
+                </th>
+                <th scope="col" className="w-[28%] py-2 pr-2 font-semibold sm:w-auto sm:pr-4">
+                  Ação
+                </th>
+                <th scope="col" className="w-[20%] py-2 pr-2 font-semibold sm:w-auto sm:pr-4">
+                  Entidade
+                </th>
+                <th scope="col" className="w-[28%] py-2 font-semibold sm:w-auto">
+                  Ator
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-borda">
+              {itens.map((item) => (
+                <tr key={item.id} className="align-top">
+                  <td className="py-3 pr-2 tabular-nums text-suave break-words sm:pr-4 sm:whitespace-nowrap">
+                    {dataHora(item.at)}
+                  </td>
+                  <td className="py-3 pr-2 break-words sm:pr-4">
+                    <p className="font-semibold">{ROTULOS_DE_ACAO[item.action] ?? item.action}</p>
+                    <code className="block break-all font-mono text-meta text-suave">{item.action}</code>
+                  </td>
+                  <td className="py-3 pr-2 break-words sm:pr-4">
+                    <p>{textoDaEntidade(item.entity)}</p>
+                    {item.entity_id && (
+                      <code className="block break-all font-mono text-meta text-suave">{item.entity_id.slice(0, 8)}</code>
+                    )}
+                  </td>
+                  <td className="py-3 break-words">
+                    <SeloDeAtor item={item} />
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-borda">
-                {itens.map((item) => (
-                  <tr key={item.id} className="align-top">
-                    <td className="py-3 pr-4 whitespace-nowrap tabular-nums text-suave">{dataHora(item.at)}</td>
-                    <td className="py-3 pr-4">
-                      <p className="font-semibold">{ROTULOS_DE_ACAO[item.action] ?? item.action}</p>
-                      <code className="font-mono text-meta text-suave">{item.action}</code>
-                    </td>
-                    <td className="py-3 pr-4">
-                      <p>{textoDaEntidade(item.entity)}</p>
-                      {item.entity_id && (
-                        <code className="font-mono text-meta text-suave">{item.entity_id.slice(0, 8)}</code>
-                      )}
-                    </td>
-                    <td className="py-3">
-                      <SeloDeAtor item={item} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </table>
 
           {auditoria.hasNextPage && (
             <div className="flex justify-center pt-2">
