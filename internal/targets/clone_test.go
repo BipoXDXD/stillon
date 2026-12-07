@@ -64,7 +64,7 @@ func TestCloneHTTPTargetCopiesConfigResealsHeadersAndStartsFresh(t *testing.T) {
 			return err
 		}
 		if err := q.OpenIncident(ctx, db.OpenIncidentParams{
-			ID: uuid.Must(uuid.NewV7()), TargetID: original.ID, StartedAt: a.clk.Now(), Cause: "http_5xx",
+			ID: uuid.Must(uuid.NewV7()), TargetID: original.ID, StartedAt: a.clk.Now(), Cause: "http_status",
 		}); err != nil {
 			return err
 		}
