@@ -1,10 +1,13 @@
 # StillOn (até 2026-09-25, Vigilume)
 
-Monitor de disponibilidade de serviços HTTP e heartbeats de tarefas agendadas: sonda cada alvo no
-intervalo que você define, recebe pings periódicos, abre e fecha incidentes sozinho, avisa pelo
-Discord, por e-mail e por webhook genérico assinado (HMAC-SHA256), e publica uma página de status
-sem JavaScript com janelas de manutenção e badges SVG. Um binário Go com o painel React embutido e
-um Postgres. Ao vivo e com cadastro gratuito em <https://stillon.tech>.
+Monitor de disponibilidade de serviços **HTTP, TCP e DNS** e **heartbeats** de tarefas agendadas:
+sonda cada alvo no intervalo que você define, recebe pings periódicos, abre e fecha incidentes
+sozinho, avisa pelo **Discord**, pelo **Slack**, por **e-mail** e por **webhook genérico assinado
+(HMAC-SHA256)** com roteamento seletivo e histórico de entregas, e publica uma **página de status
+sem JavaScript** (com grupos, feed Atom, resumo JSON, assinatura por e-mail, janelas de manutenção
+e badges SVG), além de **API Keys por projeto**, **OpenAPI 3.1 (`/api/docs`)** e **Audit Log**. Um
+binário Go com o painel React embutido e um Postgres. Ao vivo e com cadastro gratuito em
+<https://stillon.tech>.
 
 [![ci](https://github.com/BipoXDXD/stillon/actions/workflows/ci.yml/badge.svg)](https://github.com/BipoXDXD/stillon/actions/workflows/ci.yml)
 ![Go 1.26](https://img.shields.io/badge/Go-1.26-00ADD8)
@@ -63,6 +66,11 @@ independente do e-mail usado para entrar na conta.
   Ao cadastrar, o StillOn manda uma mensagem de teste; só marca **Verificado** se o
   Discord aceitar a entrega. O webhook precisa ser de um canal de texto, não de fórum.
   A URL fica no formulário do painel; não publique essa URL no chat ou no Git.
+- **Slack:** escolha Slack e cole a URL do Incoming Webhook (`https://hooks.slack.com/services/T.../B.../...`).
+  Ao cadastrar, o StillOn valida o host literal `hooks.slack.com` (via `safedial`, sem
+  redirecionamentos) e envia uma mensagem de teste; só marca **Verificado** se o Slack
+  aceitar a entrega. A URL fica cifrada no banco e o painel exibe apenas um resumo sem o
+  token; não publique essa URL no chat ou no Git.
 - **E-mail:** escolha E-mail e informe o endereço que receberá os avisos. Abra o link
   recebido e clique em **Confirmar**. O link vale por 24 horas; abrir a página sozinho
   não confirma o canal. Se vencer, use **Reenviar verificação** no painel.
@@ -113,6 +121,10 @@ para repassá-los ao contêiner. [Cadastro público no runbook](docs/deploy/vps.
 - **Landing page pública** em `/`: apresenta os recursos, uma prévia do painel e as cotas do
   plano gratuito, com atalhos para entrar ou criar conta quando o cadastro público está ligado.
 - **Sonda** alvos **HTTP** (`GET`, `HEAD` ou `POST`), **TCP** (`tcp://host:porta`) e **DNS** (`dns://hostname` com tipos `A`, `AAAA`, `CNAME`, `TXT`, `MX` e verificação opcional de valor esperado `dns_mismatch`) de 30 s a 24 h (piso de 5 min no plano gratuito), com `safedial` anti-SSRF/anti-DNS-rebinding, breakdown de latência por fase (`dns_ms`, `tcp_ms`, `tls_ms`, `ttfb_ms`), headers cifrados, status esperado, limite de latência para "degradado" e até 8 tags para agrupar e filtrar.
+  Um alvo existente pode ser duplicado pelo botão **Duplicar** ou via `POST /api/v1/projects/{projectID}/targets/{id}/clone`:
+  a cópia recebe o sufixo `" (cópia)"`, preserva tags, configuração e headers cifrados (re-selados com o
+  novo ID como AAD), nasce limpa sem checks nem incidentes, respeita as cotas da conta e o limite
+  `CONTENT_RULES_PER_HOST`, e gera o evento `target.cloned` na auditoria.
   Opcionalmente em alvos HTTP, uma **regra de conteúdo** (`content_rule`) julga os primeiros 64 KiB do corpo:
   `contains` e `not_contains` procuram um texto, e `json_equals` compara o escalar apontado por um
   ponteiro JSON (RFC 6901, como `/status`) com um valor. O `json_equals` compara o texto do
@@ -130,14 +142,15 @@ para repassá-los ao contêiner. [Cadastro público no runbook](docs/deploy/vps.
   `true`), e `tls_warn_days` configura a antecedência do aviso em `7`, `14` (padrão) ou `30` dias.
 - **Incidentes** abrem depois de falhas seguidas e fecham depois de sucessos seguidos, com
   histórico por alvo.
-- **Notificações** pelo Discord, por e-mail (Resend) e por webhook genérico assinado (HMAC-SHA256),
+- **Notificações** pelo Discord, pelo Slack (Incoming Webhook), por e-mail (Resend) e por webhook genérico assinado (HMAC-SHA256),
   com entrega confiável: saem de uma fila no próprio Postgres e sobrevivem a um restart. A entrega é
   pelo menos uma vez: um timeout depois do envio pode duplicar o aviso, porque perder um alerta é
   pior que receber dois. As retentativas têm teto (6) e espera crescente; no e-mail, a
-  `Idempotency-Key` faz o Resend descartar a repetição, e no Discord e no webhook o aviso pode
-  chegar em dobro. Enquanto o incidente segue aberto e sem reconhecimento, Discord e e-mail recebem
-  lembretes (Discord a cada 30 min e e-mail a cada 2 h nas primeiras 6 h; depois, a cada 6 h e
-  24 h; webhooks não recebem lembretes repetidos). Reconhecer no painel interrompe os lembretes; o
+  `Idempotency-Key` faz o Resend descartar a repetição, e no Discord, no Slack e no webhook o aviso pode
+  chegar em dobro. Enquanto o incidente segue aberto e sem reconhecimento, Discord, Slack e e-mail recebem
+  lembretes (Discord e Slack a cada 30 min e e-mail a cada 2 h nas primeiras 6 h; depois, a cada 6 h e
+  24 h; webhooks não recebem lembretes repetidos). No Slack, o texto escapa marcações especiais (`<!channel>`,
+  `<!here>`, `<!everyone>`, `<!subteam^...>` e `<url|label>`) e desliga unfurling automático. Reconhecer no painel interrompe os lembretes; o
   aviso de que o alvo voltou sai do mesmo jeito.
   Cada canal suporta **roteamento seletivo** (`PATCH /api/v1/projects/{projectID}/channels/{id}/routing`,
   `all` ou `filtered` por eventos, tags, alvos e heartbeats) e **histórico paginado de entregas**
@@ -244,7 +257,7 @@ flowchart LR
   sond -- "SELECT … FOR UPDATE SKIP LOCKED" --> pg
   sond --> det --> pg
   disp -- "fila de notificações" --> pg
-  disp --> ext["Discord / Resend / Webhook"]
+  disp --> ext["Discord / Slack / Resend / Webhook"]
   man --> pg
 ```
 
@@ -258,6 +271,7 @@ Kafka, porque o volume de um monitor destes cabe com folga no banco que já exis
 | Decisão | Código | Teste que prova |
 |---|---|---|
 | SSRF: o IP é validado **na hora de conectar** (`ControlContext`), não só no cadastro, o que fecha o DNS rebinding; redirect revalidado a cada salto | [`safedial`](internal/prober/safedial/safedial.go), [`transport.go`](internal/prober/safedial/transport.go) | [`transport_test.go`](internal/prober/safedial/transport_test.go) (`TestRedirectToAnotherInternalAddressIsBlockedAtTheHop`) |
+| Canal Slack (Incoming Webhook): aceita apenas `https` no host literal `hooks.slack.com` (sem porta, credencial, query ou fragmento), via `safedial` sem seguir redirecionamentos; escapa `&`, `<`, `>` neutralizando `<!channel>`, `<!here>` e `<!everyone>`, e omite o token no `hint` (`slack …`) e na exportação LGPD | [`slack.go`](internal/notify/slack.go), [`config.go`](internal/notify/config.go) | [`slack_test.go`](internal/notify/slack_test.go), [`exportacao_test.go`](internal/exportacao/exportacao_test.go) |
 | IPs da própria hospedagem: a VPS é dividida com outros projetos, e o IP público dela não é privado para a lista fixa. `PROBE_BLOCKED_CIDRS` (IPs ou CIDRs v4 e v6, separados só por vírgula; no v6, a /64 roteada para a VPS, e não só o endereço) soma essas faixas ao bloqueio, conferidas no `ControlContext` depois do DNS e a cada salto de redirect, com o v4 mapeado normalizado para v4. Item inválido (vazio, com espaço em volta, ilegível ou /0) derruba o boot. Em produção, nos papéis que sondam (`all`, `prober`), o boot recusa a lista ausente ou vazia; os manifestos exigem `${PROBE_BLOCKED_CIDRS:?}`; em dev (localhost) ela é opcional, e o boot registra um WARN com `var=PROBE_BLOCKED_CIDRS` e deixa o gauge `probe_blocked_cidrs` em 0 | [`transport.go`](internal/prober/safedial/transport.go), [`config.go`](internal/config/config.go) | [`hospedagem_test.go`](internal/prober/safedial/hospedagem_test.go) (`TestProbeToTheServersOwnPublicIPIsBlocked`, `TestRedirectParaOIPDaHospedagemERecusado`), [`hospedagem_test.go`](internal/config/hospedagem_test.go) (`TestProducaoQueSondaExigeAListaDaHospedagem`, `TestListaDaHospedagemOpcionalForaDaProducaoQueSonda`), [`compose_test.go`](internal/config/compose_test.go) (`TestManifestosExigemAListaDaHospedagem`, `TestComposeProdRecusaSubirSemAListaDaHospedagem`), [`hospedagem_test.go`](internal/prober/hospedagem_test.go) (`TestListaDaHospedagemVaziaAvisaUmaVez`, `TestGaugeDaListaDaHospedagem`) |
 | Redirect para outro host/porta ou downgrade remove todos os headers personalizados, inclusive User-Agent; a identificação pública é recolocada e a cadeia que volta à origem permanece limpa. PATCH e redirect compartilham canonicalização IDNA | [`host.go`](internal/prober/safedial/host.go), [`transport.go`](internal/prober/safedial/transport.go) | [`probe_test.go`](internal/prober/probe_test.go) (`TestProbeRedirectDropsCustomUserAgentThroughoutAnUnsafeChain`), [`transport_test.go`](internal/prober/safedial/transport_test.go) |
 | Isolamento por usuário com **RLS e `FORCE`**; o boot recusa um papel com superusuário ou `BYPASSRLS` | [`00004_targets_checks.sql`](internal/storage/migrations/00004_targets_checks.sql), [`role.go`](internal/storage/role.go) | [`rls_test.go`](internal/storage/rls_test.go) (`TestRLSIsolatesTargetsEvenWithTheWrongFilter`), [`role_test.go`](internal/storage/role_test.go) |
@@ -495,9 +509,9 @@ atual.
 
 ## O que ficou de fora, e por quê
 
-- **Slack e Telegram**: os canais entregues (Discord, e-mail e webhook genérico assinado com
+- **Telegram**: os canais entregues (Discord, Slack, e-mail e webhook genérico assinado com
   HMAC-SHA256) já cobrem avisos humanos e integrações automáticas.
-- **Sondas TCP, ICMP e DNS, e de várias regiões**: HTTP já exercita o pipeline inteiro; várias
+- **Sondas ICMP e de várias regiões**: HTTP, TCP e DNS já exercitam o pipeline inteiro; várias
   regiões exigem infraestrutura distribuída.
 - **SSE ou WebSocket no painel**: o painel consulta de tempos em tempos, e isso basta.
 - **Domínio próprio na status page**: verificação de DNS é escopo próprio.
