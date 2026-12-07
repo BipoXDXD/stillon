@@ -125,7 +125,7 @@ type projeto struct {
 	Incidents     []incidente           `json:"incidents"`
 	Maintenances  []manutencao          `json:"maintenances"`
 	StatusUpdates []atualizacaoDeStatus `json:"status_updates"`
-	APIKeys       []chaveAPI            `json:"api_keys"`
+	ChavesProjeto []chaveProjeto        `json:"api_keys"`
 	// "rollups" fecha o objeto e não mora aqui: escreverProjeto o emite alvo
 	// a alvo, sem guardar o histórico do projeto inteiro na memória.
 }
@@ -228,7 +228,7 @@ type atualizacaoDeStatus struct {
 	CreatedAt     time.Time  `json:"created_at"`
 }
 
-type chaveAPI struct {
+type chaveProjeto struct {
 	ID         uuid.UUID  `json:"id"`
 	Name       string     `json:"name"`
 	Prefix     string     `json:"prefix"`
@@ -535,7 +535,7 @@ func (s *Servico) lerRecursos(ctx context.Context, q *db.Queries, esc tenancy.Pr
 	if p.StatusUpdates, err = lerAtualizacoesDeStatus(ctx, q, id); err != nil {
 		return p, err
 	}
-	if p.APIKeys, err = lerChavesAPI(ctx, q, id); err != nil {
+	if p.ChavesProjeto, err = lerChavesProjeto(ctx, q, id); err != nil {
 		return p, err
 	}
 	return p, nil
@@ -785,14 +785,14 @@ func lerAtualizacoesDeStatus(ctx context.Context, q *db.Queries, projectID uuid.
 	return out, nil
 }
 
-func lerChavesAPI(ctx context.Context, q *db.Queries, projectID uuid.UUID) ([]chaveAPI, error) {
+func lerChavesProjeto(ctx context.Context, q *db.Queries, projectID uuid.UUID) ([]chaveProjeto, error) {
 	linhas, err := q.ListTodasChavesProjeto(ctx, projectID)
 	if err != nil {
-		return nil, fmt.Errorf("listar chaves de API: %w", err)
+		return nil, fmt.Errorf("listar chaves do projeto: %w", err)
 	}
-	out := make([]chaveAPI, 0, len(linhas))
+	out := make([]chaveProjeto, 0, len(linhas))
 	for _, k := range linhas {
-		out = append(out, chaveAPI{
+		out = append(out, chaveProjeto{
 			ID:         k.ID,
 			Name:       k.Name,
 			Prefix:     k.Prefix,
@@ -831,7 +831,7 @@ func (e *escritor) objetoAberto(v any) {
 		return
 	}
 	if len(b) < 2 || b[len(b)-1] != '}' {
-		e.err = fmt.Errorf("objetoAberto: %T não é um objeto JSON", v)
+		e.err = errors.New("objetoAberto: valor não é um objeto JSON")
 		return
 	}
 	_, e.err = e.w.Write(b[:len(b)-1])
