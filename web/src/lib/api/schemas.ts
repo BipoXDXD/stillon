@@ -443,7 +443,7 @@ export const ListaDeIncidentesDeHeartbeat = z.object({ items: z.array(IncidenteD
 
 // Os tipos que esta versão conhece: o teste de contrato exige um caso do Go
 // para cada um.
-export const TiposConhecidosDeCanal = z.enum(['discord', 'email', 'webhook'])
+export const TiposConhecidosDeCanal = z.enum(['discord', 'email', 'webhook', 'slack'])
 
 // Um tipo de canal que uma versão posterior do servidor criou (piso de
 // rollback) vira 'desconhecido', pelo mesmo motivo do `desconhecido` acima: a

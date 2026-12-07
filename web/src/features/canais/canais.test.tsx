@@ -898,3 +898,67 @@ describe('canais: histórico de entregas', () => {
     })
   })
 })
+
+describe('canais: Slack', () => {
+  it('cadastra Slack com placeholder esperado, exibe hint seguro e permite roteamento e entregas', async () => {
+    const r = await renderizarPainel('/channels')
+    r.falsa.estado.alvos = [alvo({ id: 'alvo-1', name: 'API Pagamentos' })]
+    await clicarNovoCanal(r)
+    const dialogo = await screen.findByRole('dialog')
+
+    await r.usuario.click(within(dialogo).getByLabelText('Slack', { selector: 'input[type=radio]' }))
+    const campoURL = within(dialogo).getByLabelText('URL do webhook')
+    expect(campoURL).toHaveAttribute('placeholder', 'https://hooks.slack.com/services/T.../B.../...')
+    expect(within(dialogo).getByText(/hooks\.slack\.com\/services/)).toBeInTheDocument()
+
+    // Erro url/invalid retornado pela API aparece em role="alert".
+    r.falsa.estado.forcar.set('POST /projects/:projectId/channels', {
+      status: 400,
+      code: 'validation_failed',
+      fields: [{ field: 'url', reason: 'invalid' }],
+    })
+    await r.usuario.type(campoURL, 'https://evil.test/services/T1/B1/abcdefghijklmnop')
+    await r.usuario.click(within(dialogo).getByRole('button', { name: 'Cadastrar canal' }))
+    expect(await within(dialogo).findByRole('alert')).toHaveTextContent(
+      'Use a URL do webhook do Slack (https://hooks.slack.com/services/…).',
+    )
+
+    // Cadastro válido.
+    r.falsa.estado.forcar.delete('POST /projects/:projectId/channels')
+    await r.usuario.clear(campoURL)
+    await r.usuario.type(campoURL, 'https://hooks.slack.com/services/T01234567/B89ABCDEF/secretToken123456')
+    await r.usuario.click(within(dialogo).getByRole('button', { name: 'Cadastrar canal' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    expect(r.falsa.corpos('POST /projects/:projectId/channels')[1]).toEqual({
+      kind: 'slack',
+      url: 'https://hooks.slack.com/services/T01234567/B89ABCDEF/secretToken123456',
+    })
+    expect(await screen.findByText('Canal verificado com a mensagem de teste.')).toBeInTheDocument()
+
+    const item = (await screen.findByText('slack …CDEF')).closest('li')
+    if (!item) throw new Error('canal Slack não encontrado na lista')
+    expect(item).toHaveTextContent(/^Slack slack …CDEF/)
+    expect(screen.queryByText(/secretToken123456/)).not.toBeInTheDocument()
+
+    // Roteamento do canal Slack.
+    await r.usuario.click(within(item).getByRole('button', { name: 'Configurar roteamento do canal slack …CDEF' }))
+    const dialogoRoteamento = await screen.findByRole('dialog', { name: 'Roteamento de alertas' })
+    await r.usuario.click(within(dialogoRoteamento).getByLabelText('Filtrados'))
+    await r.usuario.click(within(dialogoRoteamento).getByLabelText('API Pagamentos'))
+    await r.usuario.click(within(dialogoRoteamento).getByRole('button', { name: 'Salvar roteamento' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Roteamento de alertas' })).not.toBeInTheDocument())
+    expect(within(item).getByText('Filtrado (1 alvo) · Abertura, Resolução, TLS')).toBeInTheDocument()
+
+    // Entregas do canal Slack.
+    const canalSlack = r.falsa.estado.canais[0]!
+    r.falsa.estado.entregasPorCanal.set(canalSlack.id, [
+      entregaDeCanal({ id: 'ent-slack-1', target_name: 'API Pagamentos', event: 'opened', status: 'sent' }),
+    ])
+    await r.usuario.click(within(item).getByRole('button', { name: 'Ver histórico de entregas do canal slack …CDEF' }))
+    const dialogoEntregas = await screen.findByRole('dialog', { name: 'Histórico de entregas' })
+    const listaEntregas = within(dialogoEntregas).getByRole('list')
+    expect(await within(listaEntregas).findByText('API Pagamentos')).toBeInTheDocument()
+    expect(within(listaEntregas).getByText('Enviada')).toBeInTheDocument()
+  })
+})
