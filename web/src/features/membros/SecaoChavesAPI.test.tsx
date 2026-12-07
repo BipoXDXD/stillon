@@ -19,6 +19,7 @@ describe('seção de chaves de API por projeto', () => {
 
     const secao = await screen.findByRole('region', { name: 'Chaves de API' })
     expect(within(secao).getByText(PROJETO_PADRAO)).toBeInTheDocument()
+    expect(within(secao).getByRole('link', { name: /Documentação OpenAPI/ })).toHaveAttribute('href', '/api/docs')
 
     await within(secao).findByText('Nenhuma chave de API ativa neste projeto.')
 

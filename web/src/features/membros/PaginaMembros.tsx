@@ -21,6 +21,7 @@ import { ExclusaoDeProjeto } from './ExclusaoDeProjeto'
 import { ListaDeMembros } from './ListaDeMembros'
 import { RenomearProjeto } from './RenomearProjeto'
 import { O_QUE_VOCE_PODE, PAPEIS } from './rotulos'
+import { SecaoAuditoria } from './SecaoAuditoria'
 import { SecaoChavesAPI } from './SecaoChavesAPI'
 import { Titularidade } from './Titularidade'
 
@@ -50,6 +51,7 @@ export function PaginaMembros() {
       </section>
       <RenomearProjeto />
       {pode(papel, 'manage_members') && <SecaoChavesAPI />}
+      {pode(papel, 'view_audit') && <SecaoAuditoria />}
       {pode(papel, 'manage_members') && membros.data && <Titularidade membros={membros.data.items} />}
       {membros.data && <SairDoProjeto membros={membros.data.items} />}
       <ExclusaoDeProjeto />

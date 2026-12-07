@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Copy, Eye, KeyRound, Plus, ShieldCheck } from 'lucide-react'
+import { Copy, ExternalLink, Eye, KeyRound, Plus, ShieldCheck } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import { useApiDoProjeto, useProjeto } from '@/app/projeto'
 import { EstadoDaConsulta, Esqueleto } from '@/components/EstadoDaConsulta'
@@ -83,7 +83,16 @@ export function SecaoChavesAPI() {
             Chaves de API
           </h2>
           <p className="text-sm text-suave">
-            Use um Bearer token para consultar ou gerenciar recursos deste projeto via API, CLI ou Terraform.
+            Use um Bearer token para consultar ou gerenciar recursos deste projeto via API, CLI ou Terraform.{' '}
+            <a
+              href="/api/docs"
+              target="_blank"
+              rel="noreferrer"
+              className="alvo-de-toque inline-flex items-center gap-1 font-semibold text-primaria underline underline-offset-4"
+            >
+              Documentação OpenAPI
+              <ExternalLink aria-hidden="true" className="size-3.5" />
+            </a>
           </p>
         </div>
         <Botao ref={botaoNovaChaveRef} tipo="primario" onClick={() => setCriando(true)}>
@@ -311,12 +320,12 @@ function FormularioNovaChave({
         </legend>
         <Opcao name="scope" value="read" checked={scope === 'read'} onChange={() => setScope('read')}>
           <span>
-            <span className="font-semibold">Somente leitura (read)</span> — lê alvos, heartbeats, incidentes, canais e status page.
+            <span className="font-semibold">Somente leitura (read)</span> — lê alvos, SLA, manutenções, heartbeats, incidentes, canais e status page.
           </span>
         </Opcao>
         <Opcao name="scope" value="write" checked={scope === 'write'} onChange={() => setScope('write')}>
           <span>
-            <span className="font-semibold">Leitura e escrita (write)</span> — lê tudo e cria/edita alvos, heartbeats e incidentes.
+            <span className="font-semibold">Leitura e escrita (write)</span> — lê tudo e gerencia alvos, manutenções, heartbeats, incidentes e atualizações.
           </span>
         </Opcao>
       </fieldset>

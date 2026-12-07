@@ -15,6 +15,7 @@ const EXEMPLOS: Partial<Record<keyof ChavesDoProjeto, unknown[]>> = {
   eventosDoHeartbeat: ['hb-1'],
   incidentesDoHeartbeat: ['hb-1'],
   entregasDoCanal: ['canal-1', 'sent', 'opened'],
+  auditoria: ['target.created', 'target', 20],
 }
 
 // Todas as chaves do projeto, já como arrays (as funções chamadas com o

@@ -547,3 +547,28 @@ export const CadastroTotp = z.object({ otpauth_uri: z.string().startsWith('otpau
 // outro rotate da mesma sessão responde 403, como "sem troca".
 export const InicioDaTroca = CadastroTotp.extend({ rotation: z.string().regex(/^[0-9a-f]{32}$/) })
 export const ConfirmacaoTotp = z.object({ recovery_codes: z.array(z.string()) })
+
+export const TipoDeAtorAuditoria = z
+  .enum(['user', 'api_key', 'system'])
+  .or(z.string().transform(() => 'desconhecido' as const))
+export type TipoDeAtorAuditoria = z.infer<typeof TipoDeAtorAuditoria>
+
+export const RegistroDeAuditoria = z.object({
+  id,
+  action: z.string(),
+  entity: z.string().nullable(),
+  entity_id: z.string().nullable(),
+  actor_type: TipoDeAtorAuditoria,
+  actor_email: z.string().nullable(),
+  api_key_id: z.string().nullable(),
+  api_key_name: z.string().nullable(),
+  api_key_prefix: z.string().nullable(),
+  at: instante,
+})
+export type RegistroDeAuditoria = z.infer<typeof RegistroDeAuditoria>
+
+export const ListaDeAuditoria = z.object({
+  items: z.array(RegistroDeAuditoria),
+  next_cursor: z.string().optional(),
+})
+export type ListaDeAuditoria = z.infer<typeof ListaDeAuditoria>

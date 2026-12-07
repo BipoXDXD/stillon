@@ -19,6 +19,7 @@ import {
   IncidenteDeHeartbeat,
   InicioDaTroca,
   ListaDeAlvos,
+  ListaDeAuditoria,
   ListaDeCanais,
   ListaDeChavesAPI,
   ListaDeConvites,
@@ -163,6 +164,7 @@ export type EstadoDoFiltro = (typeof ESTADOS_DO_FILTRO)[number]
 export type FiltroDoResumo = { tags: readonly string[]; estados: readonly EstadoDoFiltro[] }
 
 export type FiltroIncidentes = { status?: 'open' | 'resolved'; cursor?: string; targetId?: string; limit?: number }
+export type FiltroAuditoria = { action?: string; entity?: string; cursor?: string; limit?: number }
 
 function consulta(p: Record<string, string | number | undefined>) {
   const q = new URLSearchParams()
@@ -306,6 +308,14 @@ function criarApiDoProjeto(get: Get, pedir: Pedir, projeto: string) {
     criarChaveAPI: (e: EntradaChaveAPI) =>
       pedir({ metodo: 'POST', caminho: prefixo + '/api-keys', corpo: e }, ChaveAPICriada),
     revogarChaveAPI: (id: string) => pedir({ metodo: 'DELETE', caminho: prefixo + caminho`/api-keys/${id}` }, null),
+
+    // Trilha de auditoria do projeto (owner e manager em sessão humana).
+    auditoria: (f: FiltroAuditoria = {}, sinal?: AbortSignal) =>
+      get(
+        prefixo + `/audit-logs${consulta({ action: f.action, entity: f.entity, cursor: f.cursor, limit: f.limit })}`,
+        ListaDeAuditoria,
+        sinal,
+      ),
   }
 }
 

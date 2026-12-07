@@ -18,6 +18,7 @@ import type {
   Membro,
   PaginaDeStatus,
   Projeto,
+  RegistroDeAuditoria,
   ResumoDeSLA,
   Sessao,
 } from '@/lib/api/schemas'
@@ -225,6 +226,7 @@ function novosRecursos() {
     paginas: [] as Entrada<typeof PaginaDeStatus>[],
     manutencoes: [] as Entrada<typeof Manutencao>[],
     chavesAPI: [] as Entrada<typeof ChaveAPI>[],
+    auditoria: [] as Entrada<typeof RegistroDeAuditoria>[],
     // Quanto as respostas das rotas deste projeto demoram: a resposta de um
     // projeto que chega depois da troca para outro.
     atrasoMs: 0,
@@ -1383,6 +1385,17 @@ export function criarApiFalsa() {
         if (idx === -1) return erro(404, 'not_found')
         pf.recursos.chavesAPI.splice(idx, 1)
         return new HttpResponse(null, { status: 204 })
+      }))),
+      rotaP('get', '/audit-logs', estrita([], exige('view_audit', ({ pf, request }) => {
+        const q = new URL(request.url).searchParams
+        const action = q.get('action')?.trim() ?? ''
+        const entity = q.get('entity')?.trim() ?? ''
+        const filtrados = pf.recursos.auditoria.filter((it) => {
+          if (action && it.action !== action) return false
+          if (entity && it.entity !== entity) return false
+          return true
+        })
+        return paginar(filtrados, request)
       }))),
     ]
   }

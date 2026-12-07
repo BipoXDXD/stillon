@@ -12,6 +12,7 @@ export type Permissao =
   | 'manage_channels'
   | 'manage_status_page'
   | 'invite_basic'
+  | 'view_audit'
   | 'manage_members'
   | 'manage_project'
 
