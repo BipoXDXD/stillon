@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent } from 'react'
 import { useApiDoProjeto } from '@/app/projeto'
 import { AvisoDeSoLeitura } from '@/components/AvisoDeSoLeitura'
 import { EstadoDaConsulta } from '@/components/EstadoDaConsulta'
@@ -154,11 +154,26 @@ export function SecaoManutencoes({ alvos }: { alvos: readonly Alvo[] }) {
   const [compositorAberto, setCompositorAberto] = useState<string | null>(null)
   const [cancelando, setCancelando] = useState<Manutencao | null>(null)
   const [apagando, setApagando] = useState(false)
+  const tituloRef = useRef<HTMLHeadingElement>(null)
+  const campoTituloRef = useRef<HTMLInputElement>(null)
+  const campoInicioRef = useRef<HTMLInputElement>(null)
+  const campoFimRef = useRef<HTMLInputElement>(null)
+  const campoMensagemRef = useRef<HTMLTextAreaElement>(null)
 
   const nomeDoAlvo = new Map(alvos.map((a) => [a.id, a.name]))
 
   function alternarAlvo(id: string) {
     setTargetIds((atual) => (atual.includes(id) ? atual.filter((x) => x !== id) : [...atual, id]))
+    limparErro('target_ids')
+  }
+
+  function limparErro(campo: string) {
+    setErros((atual) => {
+      if (!atual[campo]) return atual
+      const proximo = { ...atual }
+      delete proximo[campo]
+      return proximo
+    })
   }
 
   async function agendar(e: FormEvent) {
@@ -186,6 +201,10 @@ export function SecaoManutencoes({ alvos }: { alvos: readonly Alvo[] }) {
 
     if (Object.keys(novosErros).length > 0) {
       setErros(novosErros)
+      if (novosErros.title) campoTituloRef.current?.focus()
+      else if (novosErros.starts_at) campoInicioRef.current?.focus()
+      else if (novosErros.ends_at) campoFimRef.current?.focus()
+      else if (novosErros.message) campoMensagemRef.current?.focus()
       return
     }
 
@@ -236,12 +255,12 @@ export function SecaoManutencoes({ alvos }: { alvos: readonly Alvo[] }) {
       avisar('Manutenção cancelada.')
       setCancelando(null)
     } catch (err) {
+      setCancelando(null)
       if (naoEncontrado(err)) {
         await qc.invalidateQueries({ queryKey: chave.manutencoes })
         avisar('Esta manutenção já havia sido cancelada.')
-        setCancelando(null)
       } else {
-        setErroTopo(mensagemDe(err))
+        avisar(mensagemDe(err), 'erro')
       }
     } finally {
       setApagando(false)
@@ -253,7 +272,7 @@ export function SecaoManutencoes({ alvos }: { alvos: readonly Alvo[] }) {
   return (
     <section aria-labelledby={tituloId} className="space-y-6 pt-4">
       <div className="space-y-1">
-        <h2 id={tituloId} className="text-xl">
+        <h2 id={tituloId} ref={tituloRef} tabIndex={-1} className="text-xl outline-none">
           Janelas de manutenção
         </h2>
         <p className="text-sm text-suave">
@@ -268,8 +287,12 @@ export function SecaoManutencoes({ alvos }: { alvos: readonly Alvo[] }) {
             {(a) => (
               <Entrada
                 {...a}
+                ref={campoTituloRef}
                 value={title}
-                onChange={(ev) => setTitle(ev.target.value)}
+                onChange={(ev) => {
+                  setTitle(ev.target.value)
+                  limparErro('title')
+                }}
                 placeholder="Ex.: Atualização do banco de dados"
               />
             )}
@@ -279,9 +302,13 @@ export function SecaoManutencoes({ alvos }: { alvos: readonly Alvo[] }) {
               {(a) => (
                 <Entrada
                   {...a}
+                  ref={campoInicioRef}
                   type="datetime-local"
                   value={startsAt}
-                  onChange={(ev) => setStartsAt(ev.target.value)}
+                  onChange={(ev) => {
+                    setStartsAt(ev.target.value)
+                    limparErro('starts_at')
+                  }}
                 />
               )}
             </Campo>
@@ -289,9 +316,13 @@ export function SecaoManutencoes({ alvos }: { alvos: readonly Alvo[] }) {
               {(a) => (
                 <Entrada
                   {...a}
+                  ref={campoFimRef}
                   type="datetime-local"
                   value={endsAt}
-                  onChange={(ev) => setEndsAt(ev.target.value)}
+                  onChange={(ev) => {
+                    setEndsAt(ev.target.value)
+                    limparErro('ends_at')
+                  }}
                 />
               )}
             </Campo>
@@ -300,9 +331,13 @@ export function SecaoManutencoes({ alvos }: { alvos: readonly Alvo[] }) {
             {(a) => (
               <AreaDeTexto
                 {...a}
+                ref={campoMensagemRef}
                 rows={2}
                 value={message}
-                onChange={(ev) => setMessage(ev.target.value)}
+                onChange={(ev) => {
+                  setMessage(ev.target.value)
+                  limparErro('message')
+                }}
                 placeholder="Detalhes visíveis na status page durante a janela."
               />
             )}
@@ -366,19 +401,20 @@ export function SecaoManutencoes({ alvos }: { alvos: readonly Alvo[] }) {
               {d.items.map((m) => {
                 const situacao = situacaoDaManutencao(m, agora)
                 const nomes = m.target_ids.map((id) => nomeDoAlvo.get(id) ?? 'Alvo removido').join(', ')
+                const tituloItemId = `manutencao-${m.id}`
                 return (
                   <li key={m.id} className={cn(estiloDeCartao, 'space-y-3')}>
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-base">{m.title}</h3>
+                          <h3 id={tituloItemId} className="text-base">{m.title}</h3>
                           <span className={cn('rounded-full px-2 py-1 text-xs font-semibold', situacao.classe)}>
                             {situacao.texto}
                           </span>
                         </div>
                         <p className="text-sm text-suave">
                           {dataHora(m.starts_at)} a {dataHora(m.ends_at)} ·{' '}
-                          {m.scope === 'all' ? 'Todos os alvos' : `Alvos: ${nomes}`}
+                          {m.scope === 'all' ? 'Todos os alvos' : m.target_ids.length > 0 ? `Alvos: ${nomes}` : 'Alvos específicos'}
                         </p>
                       </div>
                       {podeEditar && (
@@ -386,11 +422,17 @@ export function SecaoManutencoes({ alvos }: { alvos: readonly Alvo[] }) {
                           <Botao
                             tipo="secundario"
                             tamanho="pequeno"
+                            aria-describedby={tituloItemId}
                             onClick={() => setCompositorAberto((atual) => (atual === m.id ? null : m.id))}
                           >
                             Publicar atualização
                           </Botao>
-                          <Botao tipo="terciario" tamanho="pequeno" onClick={() => setCancelando(m)}>
+                          <Botao
+                            tipo="terciario"
+                            tamanho="pequeno"
+                            aria-describedby={tituloItemId}
+                            onClick={() => setCancelando(m)}
+                          >
                             Cancelar manutenção
                           </Botao>
                         </div>
@@ -435,6 +477,7 @@ export function SecaoManutencoes({ alvos }: { alvos: readonly Alvo[] }) {
         }
         acao="Cancelar manutenção"
         ocupado={apagando}
+        reserva={tituloRef}
         aoConfirmar={() => void confirmarCancelamento()}
       />
     </section>

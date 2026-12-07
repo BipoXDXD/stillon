@@ -47,13 +47,14 @@ function OnboardingDoProjetoInterno({
   const canais = useCanais()
   const paginas = usePaginas()
 
-  if (dispensado) return null
+  if (dispensado || canais.isPending || paginas.isPending) return null
 
   const passo1 = totalMonitores > 0
   const itensCanais = canais.data?.items ?? []
-  const passo2 = itensCanais.some((c) => c.status === 'verified') || itensCanais.length > 0
+  const passo2 = itensCanais.some((c) => c.status === 'verified')
   const passo3 = paginas.data?.items.some((p) => p.published) ?? false
   const concluidos = [passo1, passo2, passo3].filter(Boolean).length
+  const comFalhaNaConsulta = canais.isError || paginas.isError
 
   const dispensar = () => {
     gravarDispensado(projetoId)
@@ -67,9 +68,11 @@ function OnboardingDoProjetoInterno({
     >
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
-          <h3 className="text-lg font-semibold text-texto">Primeiros passos</h3>
+          <h2 className="text-lg font-semibold text-texto">Primeiros passos</h2>
           <p className="text-sm text-suave">
-            Configure o básico do projeto ({concluidos} de 3 concluídos).
+            {comFalhaNaConsulta
+              ? 'Configure o básico do projeto.'
+              : `Configure o básico do projeto (${concluidos} de 3 concluídos).`}
           </p>
         </div>
         <BotaoQueSome tipo="terciario" tamanho="pequeno" reserva={TITULO_DA_TELA} onClick={dispensar}>
@@ -101,7 +104,7 @@ function OnboardingDoProjetoInterno({
         />
         <Passo
           numero={2}
-          titulo="Configurar canal de aviso (Discord ou e-mail)"
+          titulo="Configurar canal de aviso (Discord, webhook ou e-mail)"
           concluido={passo2}
           acoes={
             <Link

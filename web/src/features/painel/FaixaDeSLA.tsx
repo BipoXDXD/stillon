@@ -1,4 +1,5 @@
-import { useResumoDeSLA } from '@/lib/api/consultas'
+import { Esqueleto } from '@/components/ui/esqueleto'
+import { useResumoDeSLA, useSemRede } from '@/lib/api/consultas'
 import { milissegundos, porcento } from '@/lib/format'
 
 function formatarUptime(valor: number | null): string {
@@ -24,6 +25,17 @@ function Metrica({ rotulo, valor }: { rotulo: string; valor: string }) {
 // nunca esconder a tabela de monitores.
 export function FaixaDeSLA() {
   const consulta = useResumoDeSLA()
+  const semRede = useSemRede()
+  if (consulta.isPending && !semRede) {
+    return (
+      <div
+        aria-hidden="true"
+        className="rounded-padrao border border-borda bg-superficie p-4 sombra-nivel-1"
+      >
+        <Esqueleto className="h-12" />
+      </div>
+    )
+  }
   const dados = consulta.data
   if (!dados) return null
 
