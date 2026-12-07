@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -615,6 +616,9 @@ func (p Patch) apply(f *fields, enabled *bool) bool {
 // valor nil limpa.
 func (p Patch) aplicarCampos(f *fields) {
 	sobrescrever(&f.Kind, p.Kind)
+	if p.Kind != nil && strings.TrimSpace(string(*p.Kind)) == "" {
+		f.kindExplicitamenteVazio = true
+	}
 	sobrescrever(&f.Name, p.Name)
 	sobrescrever(&f.URL, p.URL)
 	sobrescrever(&f.Method, p.Method)

@@ -141,15 +141,16 @@ func novoAlvoDoBinarioAnterior(t *testing.T, pool *pgxpool.Pool, dono uuid.UUID,
 	return id
 }
 
+// novoCheck grava com SQL cru (sem as colunas de latência da 00066) para
+// funcionar também nos testes de migrations antigas.
 func novoCheck(t *testing.T, pool *pgxpool.Pool, alvo uuid.UUID, em time.Time) {
 	t.Helper()
-	ctx := context.Background()
-	code := int32(200)
-	err := storage.InProberTx(ctx, pool, func(q *db.Queries) error {
-		return q.InsertCheck(ctx, db.InsertCheckParams{
-			ID: uuid.Must(uuid.NewV7()), TargetID: alvo, CheckedAt: em,
-			Status: "up", LatencyMS: 12, StatusCode: &code,
-		})
+	err := emEscopo(t, pool, "app.scope", "prober", func(tx pgx.Tx) error {
+		_, err := tx.Exec(context.Background(), `
+			INSERT INTO checks (id, target_id, checked_at, status, latency_ms, status_code)
+			VALUES ($1, $2, $3, 'up', 12, 200)`,
+			uuid.Must(uuid.NewV7()), alvo, em)
+		return err
 	})
 	if err != nil {
 		t.Fatalf("gravar check: %v", err)

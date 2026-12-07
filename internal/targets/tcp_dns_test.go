@@ -147,6 +147,17 @@ func TestValidateDNSTarget(t *testing.T) {
 			t.Errorf("dns_expected controle: %+v", verr)
 		}
 	})
+
+	t.Run("PATCH com kind explicitamente vazio rejeita kind/invalid sem normalizar para http", func(t *testing.T) {
+		f := camposDoCadastro(Input{Name: "HTTP", Kind: KindHTTP, URL: "https://exemplo.com"})
+		vazio := TargetKind("")
+		p := Patch{Kind: &vazio}
+		p.aplicarCampos(&f)
+		verr := validate(&f)
+		if !temFieldError(verr, "kind", ReasonInvalid) {
+			t.Errorf("esperava kind/invalid, veio %+v", verr)
+		}
+	})
 }
 
 func temFieldError(verr *ValidationError, field, reason string) bool {

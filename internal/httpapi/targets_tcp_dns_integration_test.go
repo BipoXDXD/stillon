@@ -64,6 +64,9 @@ func TestTCPAndDNSTargetsRoundTripAndChecksBreakdown(t *testing.T) {
 	// 3. Checks com breakdown preenchido e check legado (fases nil -> null).
 	tcpID := uuid.MustParse(tcpAlvo["id"].(string))
 	agora := a.clk.Now().UTC()
+	if err := storage.EnsureChecksPartitions(ctx, a.pool, agora); err != nil {
+		t.Fatal(err)
+	}
 	dnsMS, tcpMS := int32(4), int32(15)
 	err := storage.InProberTx(ctx, a.pool, func(q *db.Queries) error {
 		if err := q.InsertCheck(ctx, db.InsertCheckParams{

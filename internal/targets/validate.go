@@ -99,7 +99,8 @@ type fields struct {
 	// urlGravada é a URL que a linha já tem, vazia no cadastro. Um alvo
 	// gravado antes da recusa de HostInstavelNoIDNA continua administrável: o
 	// dono pausa e renomeia, e quem o barra é a sondagem.
-	urlGravada string
+	urlGravada              string
+	kindExplicitamenteVazio bool
 }
 
 var allowedDNSRecordTypes = []string{
@@ -115,7 +116,7 @@ func validate(f *fields) *ValidationError {
 	var v ValidationError
 
 	f.Kind = TargetKind(strings.ToLower(strings.TrimSpace(string(f.Kind))))
-	if f.Kind == "" {
+	if f.Kind == "" && !f.kindExplicitamenteVazio {
 		f.Kind = KindHTTP
 	}
 	kindValido := f.Kind == KindHTTP || f.Kind == KindTCP || f.Kind == KindDNS
