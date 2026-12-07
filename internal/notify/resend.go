@@ -87,16 +87,42 @@ func (r *Resend) SendTOTPLocked(ctx context.Context, email string, permanente bo
 	return false, r.post(ctx, crypto.Secret(email), "[StillOn] Segundo fator bloqueado", corpo, chave)
 }
 
+// SendStatusPageConfirmation envia o link de confirmação double opt-in para
+// um assinante de status page.
+func (r *Resend) SendStatusPageConfirmation(ctx context.Context, to crypto.Secret, pageTitle, confirmLink string) error {
+	corpo := "Você pediu para receber atualizações de status de \"" + pageTitle + "\" no StillOn.\n\n" +
+		"Para confirmar sua inscrição, abra o endereço abaixo e clique em Confirmar (válido por 24 horas):\n" +
+		confirmLink + "\n\n" +
+		"Se não foi você, ignore este e-mail: nenhuma mensagem será enviada sem confirmação.\n"
+	return r.post(ctx, to, "["+pageTitle+"] Confirme sua assinatura", corpo, "")
+}
+
+// SendStatusPageUpdate envia uma notificação de status page para um assinante
+// confirmado com cabeçalhos RFC 8058 One-Click List-Unsubscribe.
+func (r *Resend) SendStatusPageUpdate(ctx context.Context, to crypto.Secret, subject, body, unsubURL, idempotencyKey string) error {
+	corpo := body + "\n\n---\nCancelar assinatura: " + unsubURL + "\n"
+	headers := map[string]string{
+		"List-Unsubscribe":      "<" + unsubURL + ">",
+		"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+	}
+	return r.postComCabecalhos(ctx, to, subject, corpo, idempotencyKey, headers)
+}
+
 type resendPayload struct {
-	From    string   `json:"from"`
-	To      []string `json:"to"`
-	Subject string   `json:"subject"`
-	Text    string   `json:"text"`
+	From    string            `json:"from"`
+	To      []string          `json:"to"`
+	Subject string            `json:"subject"`
+	Text    string            `json:"text"`
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
 func (r *Resend) post(ctx context.Context, dest crypto.Secret, assunto, corpo, chave string) error {
+	return r.postComCabecalhos(ctx, dest, assunto, corpo, chave, nil)
+}
+
+func (r *Resend) postComCabecalhos(ctx context.Context, dest crypto.Secret, assunto, corpo, chave string, headers map[string]string) error {
 	payload, err := json.Marshal(resendPayload{
-		From: r.from, To: []string{string(dest.Reveal())}, Subject: assunto, Text: corpo,
+		From: r.from, To: []string{string(dest.Reveal())}, Subject: assunto, Text: corpo, Headers: headers,
 	})
 	if err != nil {
 		return &SendError{Reason: ReasonUnknown, Permanent: true}

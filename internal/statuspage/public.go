@@ -59,13 +59,20 @@ type Day struct {
 }
 
 type PublicItem struct {
-	Name  string
-	State State
-	Days  [Days]Day // do mais antigo ao de hoje
+	Name      string
+	GroupName string
+	State     State
+	Days      [Days]Day // do mais antigo ao de hoje
 	// Uptime90 é o agregado dos 90 dias; nil sem check nenhum.
 	Uptime90 *float64
 	// LatencyMS é a mediana aproximada das últimas 24h; nil sem sucesso.
 	LatencyMS *int32
+}
+
+// PublicGroup reúne itens com o mesmo group_name mantendo a ordem de position.
+type PublicGroup struct {
+	Name  string
+	Items []PublicItem
 }
 
 type PublicStatusUpdate struct {
@@ -101,12 +108,43 @@ type PublicIncident struct {
 func (i PublicIncident) Duration() time.Duration { return i.ResolvedAt.Sub(i.StartedAt) }
 
 type View struct {
-	Title           string
-	Items           []PublicItem
-	Maintenances    []PublicMaintenance
-	ActiveIncidents []PublicActiveIncident
-	Incidents       []PublicIncident // resolvidos, do mais recente ao mais antigo
-	GeneratedAt     time.Time
+	Title              string
+	AllowSubscriptions bool
+	Items              []PublicItem
+	Groups             []PublicGroup
+	Maintenances       []PublicMaintenance
+	ActiveIncidents    []PublicActiveIncident
+	Incidents          []PublicIncident // resolvidos, do mais recente ao mais antigo
+	GeneratedAt        time.Time
+}
+
+// GroupedItems devolve os itens agrupados por group_name mantendo a ordem de
+// position da primeira aparição de cada grupo.
+func (v View) GroupedItems() []PublicGroup {
+	if len(v.Groups) > 0 {
+		return v.Groups
+	}
+	return GroupItems(v.Items)
+}
+
+// GroupItems agrupa itens por GroupName preservando a ordem da primeira
+// aparição de cada grupo e a ordem relativa dos itens dentro dele.
+func GroupItems(items []PublicItem) []PublicGroup {
+	if len(items) == 0 {
+		return nil
+	}
+	idx := make(map[string]int)
+	var grupos []PublicGroup
+	for _, it := range items {
+		i, ok := idx[it.GroupName]
+		if !ok {
+			i = len(grupos)
+			idx[it.GroupName] = i
+			grupos = append(grupos, PublicGroup{Name: it.GroupName})
+		}
+		grupos[i].Items = append(grupos[i].Items, it)
+	}
+	return grupos
 }
 
 // InvalidateSlugs remove os slugs informados do cache em memória deste processo
@@ -183,6 +221,7 @@ func (s *Service) projetar(ctx context.Context, slug string, agora time.Time) (V
 			return fmt.Errorf("buscar página pública: %w", err)
 		}
 		v.Title = pagina.Title
+		v.AllowSubscriptions = pagina.AllowSubscriptions
 
 		itens, err := q.ListPublicItems(ctx, pagina.ID)
 		if err != nil {
@@ -257,13 +296,14 @@ func (s *Service) projetar(ctx context.Context, slug string, agora time.Time) (V
 		}
 		v.Items = make([]PublicItem, 0, len(itens))
 		for _, it := range itens {
-			pi := PublicItem{Name: it.DisplayName, State: estado(it, agora)}
+			pi := PublicItem{Name: it.DisplayName, GroupName: it.GroupName, State: estado(it, agora)}
 			preencherDias(&pi, desde, porAlvo[it.TargetID])
 			if ms, ok := latencia[it.TargetID]; ok {
 				pi.LatencyMS = &ms
 			}
 			v.Items = append(v.Items, pi)
 		}
+		v.Groups = GroupItems(v.Items)
 
 		servicosPorMW := map[uuid.UUID][]string{}
 		for _, mt := range mwTargets {

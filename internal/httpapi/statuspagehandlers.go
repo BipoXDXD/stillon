@@ -17,39 +17,46 @@ import (
 // plural, como a §9, mas cada projeto tem uma página só (00046): GET devolve
 // uma lista de zero ou um item.
 type StatusPageHandlers struct {
-	svc     *statuspage.Service
-	baseURL string
+	svc          *statuspage.Service
+	baseURL      string
+	emailEnabled bool
 }
 
-func NewStatusPageHandlers(svc *statuspage.Service, publicBaseURL string) *StatusPageHandlers {
-	return &StatusPageHandlers{svc: svc, baseURL: strings.TrimSuffix(publicBaseURL, "/")}
+func NewStatusPageHandlers(svc *statuspage.Service, publicBaseURL string, emailEnabled bool) *StatusPageHandlers {
+	return &StatusPageHandlers{svc: svc, baseURL: strings.TrimSuffix(publicBaseURL, "/"), emailEnabled: emailEnabled}
 }
 
 type statusPageItemJSON struct {
 	TargetID    uuid.UUID `json:"target_id"`
 	DisplayName string    `json:"display_name"`
+	GroupName   string    `json:"group_name"`
 }
 
 type statusPageRequest struct {
-	Slug      string               `json:"slug"`
-	Title     string               `json:"title"`
-	Published bool                 `json:"published"`
-	Items     []statusPageItemJSON `json:"items"`
+	Slug               string               `json:"slug"`
+	Title              string               `json:"title"`
+	Published          bool                 `json:"published"`
+	AllowSubscriptions bool                 `json:"allow_subscriptions"`
+	Items              []statusPageItemJSON `json:"items"`
 }
 
 type statusPagePatchRequest struct {
-	Slug      optional[string]               `json:"slug"`
-	Title     optional[string]               `json:"title"`
-	Published optional[bool]                 `json:"published"`
-	Items     optional[[]statusPageItemJSON] `json:"items"`
+	Slug               optional[string]               `json:"slug"`
+	Title              optional[string]               `json:"title"`
+	Published          optional[bool]                 `json:"published"`
+	AllowSubscriptions optional[bool]                 `json:"allow_subscriptions"`
+	Items              optional[[]statusPageItemJSON] `json:"items"`
 }
 
 type statusPageResponse struct {
-	ID        string               `json:"id"`
-	Slug      string               `json:"slug"`
-	Title     string               `json:"title"`
-	Published bool                 `json:"published"`
-	Items     []statusPageItemJSON `json:"items"`
+	ID                    string               `json:"id"`
+	Slug                  string               `json:"slug"`
+	Title                 string               `json:"title"`
+	Published             bool                 `json:"published"`
+	AllowSubscriptions    bool                 `json:"allow_subscriptions"`
+	ActiveSubscriberCount int64                `json:"active_subscriber_count"`
+	EmailEnabled          bool                 `json:"email_enabled"`
+	Items                 []statusPageItemJSON `json:"items"`
 	// PublicURL é o link que o painel mostra (spec §11.3). Existe mesmo em
 	// rascunho: o dono vê o endereço antes de publicar, e ele dá 404 até lá.
 	PublicURL string    `json:"public_url"`
@@ -59,10 +66,14 @@ type statusPageResponse struct {
 func (h *StatusPageHandlers) toResponse(p statuspage.Page) statusPageResponse {
 	items := make([]statusPageItemJSON, 0, len(p.Items))
 	for _, it := range p.Items {
-		items = append(items, statusPageItemJSON{TargetID: it.TargetID, DisplayName: it.DisplayName})
+		items = append(items, statusPageItemJSON{
+			TargetID: it.TargetID, DisplayName: it.DisplayName, GroupName: it.GroupName,
+		})
 	}
 	return statusPageResponse{
-		ID: p.ID.String(), Slug: p.Slug, Title: p.Title, Published: p.Published, Items: items,
+		ID: p.ID.String(), Slug: p.Slug, Title: p.Title, Published: p.Published,
+		AllowSubscriptions: p.AllowSubscriptions, ActiveSubscriberCount: p.ActiveSubscriberCount,
+		EmailEnabled: h.emailEnabled, Items: items,
 		PublicURL: h.baseURL + "/p/" + p.Slug, CreatedAt: p.CreatedAt,
 	}
 }
@@ -70,7 +81,9 @@ func (h *StatusPageHandlers) toResponse(p statuspage.Page) statusPageResponse {
 func paraItens(in []statusPageItemJSON) []statuspage.Item {
 	out := make([]statuspage.Item, 0, len(in))
 	for _, it := range in {
-		out = append(out, statuspage.Item{TargetID: it.TargetID, DisplayName: it.DisplayName})
+		out = append(out, statuspage.Item{
+			TargetID: it.TargetID, DisplayName: it.DisplayName, GroupName: it.GroupName,
+		})
 	}
 	return out
 }
@@ -102,7 +115,8 @@ func (h *StatusPageHandlers) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := h.svc.Create(r.Context(), sc, statuspage.Input{
-		Slug: req.Slug, Title: req.Title, Published: req.Published, Items: paraItens(req.Items),
+		Slug: req.Slug, Title: req.Title, Published: req.Published,
+		AllowSubscriptions: req.AllowSubscriptions, Items: paraItens(req.Items),
 	})
 	if h.falhou(w, r, "criar status page", err) {
 		return
@@ -121,11 +135,17 @@ func (h *StatusPageHandlers) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	if recusouNulo(w, r, []campoDoPatch{
 		{"slug", req.Slug.Null}, {"title", req.Title.Null},
-		{"published", req.Published.Null}, {"items", req.Items.Null},
+		{"published", req.Published.Null}, {"allow_subscriptions", req.AllowSubscriptions.Null},
+		{"items", req.Items.Null},
 	}) {
 		return
 	}
-	patch := statuspage.Patch{Slug: req.Slug.ponteiro(), Title: req.Title.ponteiro(), Published: req.Published.ponteiro()}
+	patch := statuspage.Patch{
+		Slug:               req.Slug.ponteiro(),
+		Title:              req.Title.ponteiro(),
+		Published:          req.Published.ponteiro(),
+		AllowSubscriptions: req.AllowSubscriptions.ponteiro(),
+	}
 	if req.Items.Set {
 		itens := paraItens(req.Items.Value)
 		patch.Items = &itens

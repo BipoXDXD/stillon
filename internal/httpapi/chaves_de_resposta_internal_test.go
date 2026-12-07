@@ -58,13 +58,14 @@ func TestDTOsDeSaidaTemExatamenteAsChavesDoContrato(t *testing.T) {
 			[]string{"body", "created_at", "id", "incident_id", "status"},
 		},
 		"página de status": {
-			(&StatusPageHandlers{baseURL: "https://exemplo.com"}).toResponse(statuspage.Page{
-				ID: uuid.New(), Slug: "empresa", Title: "T", Published: true, CreatedAt: agora,
-				Items: []statuspage.Item{{TargetID: uuid.New(), DisplayName: "API"}},
+			(&StatusPageHandlers{baseURL: "https://exemplo.com", emailEnabled: true}).toResponse(statuspage.Page{
+				ID: uuid.New(), Slug: "empresa", Title: "T", Published: true, AllowSubscriptions: true,
+				ActiveSubscriberCount: 3, CreatedAt: agora,
+				Items: []statuspage.Item{{TargetID: uuid.New(), DisplayName: "API", GroupName: "Core"}},
 			}),
-			[]string{"created_at", "id", "items", "public_url", "published", "slug", "title"},
+			[]string{"active_subscriber_count", "allow_subscriptions", "created_at", "email_enabled", "id", "items", "public_url", "published", "slug", "title"},
 		},
-		"item da página": {statusPageItemJSON{}, []string{"display_name", "target_id"}},
+		"item da página": {statusPageItemJSON{}, []string{"display_name", "group_name", "target_id"}},
 		"conta":          {meResponse{}, []string{"created_at", "email", "email_verified", "id", "totp_enabled"}},
 		"check":          {checkResponse{}, []string{"checked_at", "error_kind", "latency_ms", "status", "status_code"}},
 		"hora da série":  {rollupResponse{}, []string{"bucket", "max_ms", "ok", "p50_ms", "p95_ms", "p99_ms", "total"}},

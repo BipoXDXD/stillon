@@ -193,17 +193,20 @@ type canal struct {
 }
 
 type paginaDeStatus struct {
-	ID        uuid.UUID      `json:"id"`
-	Slug      string         `json:"slug"`
-	Title     string         `json:"title"`
-	Published bool           `json:"published"`
-	CreatedAt time.Time      `json:"created_at"`
-	Items     []itemDaPagina `json:"items"`
+	ID                    uuid.UUID      `json:"id"`
+	Slug                  string         `json:"slug"`
+	Title                 string         `json:"title"`
+	Published             bool           `json:"published"`
+	AllowSubscriptions    bool           `json:"allow_subscriptions"`
+	ActiveSubscriberCount int64          `json:"active_subscriber_count"`
+	CreatedAt             time.Time      `json:"created_at"`
+	Items                 []itemDaPagina `json:"items"`
 }
 
 type itemDaPagina struct {
 	TargetID    uuid.UUID `json:"target_id"`
 	DisplayName string    `json:"display_name"`
+	GroupName   string    `json:"group_name"`
 	Position    int32     `json:"position"`
 }
 
@@ -726,12 +729,22 @@ func lerPaginas(ctx context.Context, q *db.Queries, projectID uuid.UUID) ([]pagi
 	if err != nil {
 		return nil, fmt.Errorf("listar itens da página de status: %w", err)
 	}
+	ativos, err := q.CountActiveStatusPageSubscribersByProject(ctx, db.CountActiveStatusPageSubscribersByProjectParams{
+		ProjectID: projectID, PageID: pg.ID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("contar assinantes ativos da página de status: %w", err)
+	}
 	out := paginaDeStatus{
-		ID: pg.ID, Slug: pg.Slug, Title: pg.Title, Published: pg.Published, CreatedAt: pg.CreatedAt,
-		Items: make([]itemDaPagina, 0, len(itens)),
+		ID: pg.ID, Slug: pg.Slug, Title: pg.Title, Published: pg.Published,
+		AllowSubscriptions: pg.AllowSubscriptions, ActiveSubscriberCount: ativos,
+		CreatedAt: pg.CreatedAt,
+		Items:     make([]itemDaPagina, 0, len(itens)),
 	}
 	for _, i := range itens {
-		out.Items = append(out.Items, itemDaPagina{TargetID: i.TargetID, DisplayName: i.DisplayName, Position: i.Position})
+		out.Items = append(out.Items, itemDaPagina{
+			TargetID: i.TargetID, DisplayName: i.DisplayName, GroupName: i.GroupName, Position: i.Position,
+		})
 	}
 	return []paginaDeStatus{out}, nil
 }

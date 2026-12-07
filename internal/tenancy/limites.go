@@ -11,6 +11,7 @@ type Limites struct {
 	CanaisPorProjeto            int64
 	ManutencoesAtivasPorProjeto int64
 	APIKeysPorProjeto           int64
+	AssinantesPorStatusPage     int64
 	IntervaloMinimoSec          int32
 }
 
@@ -22,12 +23,14 @@ func LimitesDe(isOperator bool) Limites {
 	case isOperator:
 		return Limites{
 			Projetos: 100, MembrosPorProjeto: 100, Alvos: 100, Heartbeats: 100,
-			CanaisPorProjeto: 10, ManutencoesAtivasPorProjeto: 100, APIKeysPorProjeto: 50, IntervaloMinimoSec: 30,
+			CanaisPorProjeto: 10, ManutencoesAtivasPorProjeto: 100, APIKeysPorProjeto: 50,
+			AssinantesPorStatusPage: 500, IntervaloMinimoSec: 30,
 		}
 	default:
 		return Limites{
 			Projetos: 3, MembrosPorProjeto: 3, Alvos: 20, Heartbeats: 20,
-			CanaisPorProjeto: 5, ManutencoesAtivasPorProjeto: 10, APIKeysPorProjeto: 5, IntervaloMinimoSec: 300,
+			CanaisPorProjeto: 5, ManutencoesAtivasPorProjeto: 10, APIKeysPorProjeto: 5,
+			AssinantesPorStatusPage: 50, IntervaloMinimoSec: 300,
 		}
 	}
 }
