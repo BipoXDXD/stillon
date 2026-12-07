@@ -242,6 +242,10 @@ func (p *Painel) servirArquivo(w http.ResponseWriter, r *http.Request, nome, cac
 	h := w.Header()
 	h.Set("Content-Type", a.tipo)
 	h.Set("Cache-Control", cache)
+	if nome == "og-stillon.png" {
+		// Imagem de Open Graph precisa ser lida por crawlers e previews externos.
+		h.Set("Cross-Origin-Resource-Policy", "cross-origin")
+	}
 	corpo := a.corpo
 	if a.gz != nil {
 		h.Add("Vary", "Accept-Encoding")
