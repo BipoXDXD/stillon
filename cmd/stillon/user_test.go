@@ -78,10 +78,10 @@ func senhaGravadaConfere(t *testing.T, pool *pgxpool.Pool, email, senha string) 
 	return ok
 }
 
-func auditorias(t *testing.T, pool *pgxpool.Pool, acao string) int {
+func auditorias(t *testing.T, _ *pgxpool.Pool, acao string) int {
 	t.Helper()
 	var n int
-	if err := pool.QueryRow(context.Background(),
+	if err := testdb.Admin(t).QueryRow(context.Background(),
 		`SELECT count(*) FROM audit_log WHERE action = $1`, acao).Scan(&n); err != nil {
 		t.Fatal(err)
 	}

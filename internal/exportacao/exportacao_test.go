@@ -194,6 +194,7 @@ func montar(t *testing.T) cenario {
 	hashChaveAtiva := sha256.Sum256([]byte(tokenChaveAtiva))
 	hashChaveRevogada := sha256.Sum256([]byte(tokenChaveRevogada))
 	manutID := novoID(t)
+	chaveAtivaID := novoID(t)
 	revogadaID := novoID(t)
 	paginaID := novoID(t)
 	verificado := agora.Add(-time.Hour)
@@ -282,7 +283,6 @@ func montar(t *testing.T) cenario {
 		}); err != nil {
 			return err
 		}
-		chaveAtivaID := novoID(t)
 		if _, err := q.InsertChaveProjeto(ctx, db.InsertChaveProjetoParams{
 			ID: chaveAtivaID, ProjectID: c.padrao, Name: "Deploy CI", Prefix: tokenChaveAtiva[:apikeys.PrefixLen],
 			KeyHash: hashChaveAtiva[:], Scope: string(apikeys.ScopeWrite), CreatedBy: dona, CreatedAt: agora.Add(-2 * time.Hour),
@@ -300,22 +300,29 @@ func montar(t *testing.T) cenario {
 		}); err != nil {
 			return err
 		}
-		entTarget, entMaint := "target", "maintenance"
-		if err := q.InsertAuditEntry(ctx, db.InsertAuditEntryParams{
+		entTarget := "target"
+		return q.InsertAuditEntry(ctx, db.InsertAuditEntryParams{
 			ID: novoID(t), UserID: &dona, ProjectID: &c.padrao, Action: "target.created",
 			Entity: &entTarget, EntityID: &alvo,
 			IpHash: []byte{9, 9, 9}, At: agora.Add(-20 * time.Minute),
-		}); err != nil {
-			return err
-		}
+		})
+	})
+	if err != nil {
+		t.Fatalf("semear o Projeto padrão: %v", err)
+	}
+	if err := storage.InProjectScopeTx(ctx, pool, tenancy.ProjectScope{
+		ProjectID: c.padrao,
+		APIKeyID:  chaveAtivaID,
+		Role:      tenancy.RoleMember,
+	}, func(q *db.Queries, _ tenancy.ProjectScope) error {
+		entMaint := "maintenance"
 		return q.InsertAuditEntry(ctx, db.InsertAuditEntryParams{
 			ID: novoID(t), ProjectID: &c.padrao, ApiKeyID: &chaveAtivaID, Action: "maintenance.created",
 			Entity: &entMaint, EntityID: &manutID,
 			IpHash: []byte{8, 8, 8}, At: agora.Add(-10 * time.Minute),
 		})
-	})
-	if err != nil {
-		t.Fatalf("semear o Projeto padrão: %v", err)
+	}); err != nil {
+		t.Fatalf("semear auditoria da API Key: %v", err)
 	}
 
 	subAtivoID := novoID(t)
@@ -496,7 +503,7 @@ func TestExportacaoChavesDaVersao1(t *testing.T) {
 	if err := json.Unmarshal(topo["projects"], &projetos); err != nil || len(projetos) == 0 {
 		t.Fatalf("projects = %s (%v): esperado ao menos um projeto", topo["projects"], err)
 	}
-	esperadasProj := []string{"api_keys", "channels", "created_at", "heartbeats", "id", "incidents", "invitations",
+	esperadasProj := []string{"api_keys", "audit_logs", "channels", "created_at", "heartbeats", "id", "incidents", "invitations",
 		"is_default", "maintenances", "members", "name", "rollups", "status_pages", "status_updates", "targets"}
 	if got := chaves(projetos[0]); !slices.Equal(got, esperadasProj) {
 		t.Errorf("chaves de projects[0] = %v, esperado %v", got, esperadasProj)

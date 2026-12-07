@@ -114,7 +114,7 @@ func todosOsEscopos() []escopo {
 				}
 				return func(ctx context.Context, q *db.Queries) error {
 						return q.InsertHeartbeatEvent(ctx, db.InsertHeartbeatEventParams{
-							ID: novoID(), HeartbeatID: hbID, At: agora, Kind: "success",
+							ID: novoID(), HeartbeatID: hbID, At: agora, Kind: "success", Source: "ping",
 						})
 					}, func() int {
 						var n int

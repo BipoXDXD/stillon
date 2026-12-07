@@ -20,10 +20,11 @@ CREATE POLICY audit_log_so_projeto_do_escopo ON audit_log AS RESTRICTIVE FOR SEL
         OR project_id = NULLIF(current_setting('app.project_id', true), '')::uuid
     );
 
--- Leitura da própria conta (exportação LGPD, bloqueio de login/TOTP): somente fora de escopo de projeto.
+-- Leitura da própria conta (exportação LGPD, bloqueio de login/TOTP): somente eventos sem projeto e fora de escopo de projeto.
 CREATE POLICY audit_log_do_usuario_select ON audit_log FOR SELECT
     USING (
-        NULLIF(current_setting('app.project_id', true), '') IS NULL
+        project_id IS NULL
+        AND NULLIF(current_setting('app.project_id', true), '') IS NULL
         AND user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
     );
 

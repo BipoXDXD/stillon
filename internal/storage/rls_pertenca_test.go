@@ -221,6 +221,9 @@ var politicasQueCitamAppUserID = map[string]string{
 	"project_invitations_do_projeto_insert": "restringe: invited_by tem de ser quem age; quem concede é app.project_id",
 	"project_invitations_por_token_update": "restringe: só a conta com o e-mail do convite aceita, e accepted_by é ela; " +
 		"quem concede é o hash do link",
+	"audit_log_do_projeto_insert": "restringe: exige app.project_id e garante que user_id em sessão humana seja o próprio app.user_id (sem falsificar ator ou misturar api_key_id)",
+	"audit_log_do_usuario_insert": "restringe: tabela mista conta/projeto; eventos sem projeto (project_id IS NULL) só podem ser gravados fora de app.project_id pelo próprio app.user_id",
+	"audit_log_do_usuario_select": "restringe: tabela mista conta/projeto; eventos sem projeto (project_id IS NULL) só são visíveis fora de app.project_id para o próprio app.user_id",
 }
 
 // Nenhuma política das tabelas de projeto (nem das partições de checks)
