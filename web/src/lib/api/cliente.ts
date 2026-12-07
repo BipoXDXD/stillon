@@ -208,6 +208,7 @@ function criarApiDoProjeto(get: Get, pedir: Pedir, projeto: string) {
     criarAlvo: (e: EntradaAlvo) => pedir({ metodo: 'POST', caminho: prefixo + '/targets', corpo: e }, Alvo),
     alterarAlvo: (id: string, a: AlteracaoAlvo) =>
       pedir({ metodo: 'PATCH', caminho: prefixo + caminho`/targets/${id}`, corpo: a }, Alvo),
+    clonarAlvo: (id: string) => pedir({ metodo: 'POST', caminho: prefixo + caminho`/targets/${id}/clone` }, Alvo),
     apagarAlvo: (id: string) => pedir({ metodo: 'DELETE', caminho: prefixo + caminho`/targets/${id}` }, null),
     // Só a janela, pelo nome (B6 do Plano 10): o servidor calcula from = to −
     // janela com o relógio dele. O from calculado aqui dependia do relógio
