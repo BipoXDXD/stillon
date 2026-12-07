@@ -31,7 +31,13 @@ func TestDTOsDeSaidaTemExatamenteAsChavesDoContrato(t *testing.T) {
 				ID: uuid.New(), Kind: notify.KindDiscord, Hint: "webhook …6789", Status: notify.StatusFailing,
 				Enabled: true, CreatedAt: agora, LastFailureAt: agora, LastError: notify.Reason("x"),
 			}),
-			[]string{"created_at", "enabled", "hint", "id", "kind", "last_error", "last_failure_at", "status"},
+			[]string{"created_at", "enabled", "hint", "id", "kind", "last_error", "last_failure_at", "routing", "status"},
+		},
+		"entrega do canal": {
+			toChannelDeliveryResponse(notify.Delivery{
+				ID: uuid.New(), TargetName: "api", Event: "opened", Status: "sent", Attempts: 1, CreatedAt: agora,
+			}),
+			[]string{"attempts", "created_at", "event", "id", "incident_id", "last_error", "sent_at", "status", "target_name"},
 		},
 		"incidente": {
 			toIncidentResponse(history.Incident{ID: uuid.New(), TargetID: uuid.New(), TargetName: "api", StartedAt: agora, Cause: "timeout"}),

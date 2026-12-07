@@ -199,9 +199,10 @@ func montar(t *testing.T) cenario {
 		}); err != nil {
 			return err
 		}
+		hbID := novoID(t)
 		periodo := int32(300)
 		if err := q.InsertHeartbeat(ctx, db.InsertHeartbeatParams{
-			ID: novoID(t), UserID: dona, Name: "Backup", PingTokenHash: pingHash, PeriodSec: &periodo,
+			ID: hbID, UserID: dona, Name: "Backup", PingTokenHash: pingHash, PeriodSec: &periodo,
 			GraceSec: 60, Enabled: true, CreatedAt: agora.Add(-time.Hour), DeadlineAt: agora.Add(time.Hour),
 			ProjectID: c.padrao,
 		}); err != nil {
@@ -210,6 +211,27 @@ func montar(t *testing.T) cenario {
 		if err := q.InsertChannel(ctx, db.InsertChannelParams{
 			ID: discord, UserID: dona, Kind: "discord", ConfigEnc: discordEnc, VerifiedAt: &verificado,
 			CreatedAt: agora.Add(-time.Hour), ProjectID: c.padrao,
+		}); err != nil {
+			return err
+		}
+		if _, err := q.UpdateChannelRouting(ctx, db.UpdateChannelRoutingParams{
+			ProjectID: c.padrao, ID: discord, RouteScope: "filtered",
+			RouteEvents: []string{"opened", "resolved"},
+		}); err != nil {
+			return err
+		}
+		if err := q.InsertChannelTags(ctx, db.InsertChannelTagsParams{
+			ProjectID: c.padrao, ChannelID: discord, Tags: []string{"critico"},
+		}); err != nil {
+			return err
+		}
+		if err := q.InsertChannelTargets(ctx, db.InsertChannelTargetsParams{
+			ProjectID: c.padrao, ChannelID: discord, TargetIds: []uuid.UUID{alvo},
+		}); err != nil {
+			return err
+		}
+		if err := q.InsertChannelHeartbeats(ctx, db.InsertChannelHeartbeatsParams{
+			ProjectID: c.padrao, ChannelID: discord, HeartbeatIds: []uuid.UUID{hbID},
 		}); err != nil {
 			return err
 		}
@@ -540,6 +562,16 @@ func TestExportacaoIncluiManutencoesUpdatesEChavesAPI(t *testing.T) {
 			LastUsedAt *time.Time `json:"last_used_at"`
 			RevokedAt  *time.Time `json:"revoked_at"`
 		} `json:"api_keys"`
+		Channels []struct {
+			Kind    string `json:"kind"`
+			Routing *struct {
+				Scope        string      `json:"scope"`
+				Events       []string    `json:"events"`
+				Tags         []string    `json:"tags"`
+				TargetIDs    []uuid.UUID `json:"target_ids"`
+				HeartbeatIDs []uuid.UUID `json:"heartbeat_ids"`
+			} `json:"routing"`
+		} `json:"channels"`
 	}
 	if err := json.Unmarshal(topo["projects"], &projetos); err != nil {
 		t.Fatal(err)
@@ -570,6 +602,23 @@ func TestExportacaoIncluiManutencoesUpdatesEChavesAPI(t *testing.T) {
 		}
 		if ativas != 1 || revogadas != 1 {
 			t.Errorf("esperava 1 chave ativa e 1 revogada, veio ativas=%d revogadas=%d", ativas, revogadas)
+		}
+		var discordVisto bool
+		for _, ch := range p.Channels {
+			if ch.Routing == nil {
+				t.Fatalf("canal %s veio sem routing", ch.Kind)
+			}
+			if ch.Kind == "discord" {
+				discordVisto = true
+				if ch.Routing.Scope != "filtered" || !slices.Equal(ch.Routing.Tags, []string{"critico"}) ||
+					len(ch.Routing.TargetIDs) != 1 || len(ch.Routing.HeartbeatIDs) != 1 ||
+					!slices.Equal(ch.Routing.Events, []string{"opened", "resolved"}) {
+					t.Errorf("routing do discord inesperado: %+v", ch.Routing)
+				}
+			}
+		}
+		if !discordVisto {
+			t.Error("canal discord não encontrado em projects[0].channels")
 		}
 	}
 }

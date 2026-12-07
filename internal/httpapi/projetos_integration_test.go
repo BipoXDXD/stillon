@@ -206,6 +206,7 @@ var corpoDaGemea = map[string]any{
 	"POST /api/v1/projects/{projectID}/heartbeats/{id}/incidents/{incident_id}/ack": nil,
 	"POST /api/v1/projects/{projectID}/channels":                                    map[string]any{"kind": "discord", "url": webhookDeTeste},
 	"PATCH /api/v1/projects/{projectID}/channels/{id}":                              map[string]any{"enabled": false},
+	"PATCH /api/v1/projects/{projectID}/channels/{id}/routing":                      map[string]any{"scope": "all", "events": []string{"opened", "resolved"}},
 	"DELETE /api/v1/projects/{projectID}/channels/{id}":                             nil,
 	"POST /api/v1/projects/{projectID}/channels/{id}/verify/resend":                 nil,
 	"POST /api/v1/projects/{projectID}/status-pages":                                map[string]any{"slug": "pagina-nova", "title": "Nova"},

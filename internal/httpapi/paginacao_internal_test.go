@@ -19,10 +19,11 @@ import (
 // disso. Os handlers não têm serviço: pedido aceito entra em panic, e
 // enviarHostil o conta como chegou == true.
 func TestPaginacaoDasListagens(t *testing.T) {
-	alvos, batidas, incidentes := &TargetHandlers{clk: clock.NewFake(time.Now())}, &HeartbeatHandlers{}, &IncidentHandlers{}
+	alvos, batidas, incidentes, canais := &TargetHandlers{clk: clock.NewFake(time.Now())}, &HeartbeatHandlers{}, &IncidentHandlers{}, &ChannelHandlers{}
 	rotas := map[string]http.HandlerFunc{
 		"targets": noProjetoCaminho(alvos.List), "incidents": noProjetoCaminho(incidentes.List), "heartbeats": noProjetoCaminho(batidas.List),
 		"heartbeats events": noProjetoCaminho(batidas.Events), "heartbeats incidents": noProjetoCaminho(batidas.Incidents),
+		"channels deliveries": noProjetoCaminho(canais.Deliveries),
 	}
 	cursor := uuid.NewString()
 	const (

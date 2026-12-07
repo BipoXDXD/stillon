@@ -175,12 +175,21 @@ type heartbeat struct {
 	Tags        []string   `json:"tags"`
 }
 
+type roteamentoCanal struct {
+	Scope        string      `json:"scope"`
+	Events       []string    `json:"events"`
+	Tags         []string    `json:"tags"`
+	TargetIDs    []uuid.UUID `json:"target_ids"`
+	HeartbeatIDs []uuid.UUID `json:"heartbeat_ids"`
+}
+
 type canal struct {
-	ID      uuid.UUID `json:"id"`
-	Kind    string    `json:"kind"`
-	Hint    string    `json:"hint"`
-	Email   *string   `json:"email"`
-	Enabled bool      `json:"enabled"`
+	ID      uuid.UUID       `json:"id"`
+	Kind    string          `json:"kind"`
+	Hint    string          `json:"hint"`
+	Email   *string         `json:"email"`
+	Enabled bool            `json:"enabled"`
+	Routing roteamentoCanal `json:"routing"`
 }
 
 type paginaDeStatus struct {
@@ -635,9 +644,61 @@ func (s *Servico) lerCanais(ctx context.Context, q *db.Queries, projectID uuid.U
 	if err != nil {
 		return nil, fmt.Errorf("listar canais: %w", err)
 	}
+	tagRows, err := q.ListProjectChannelTags(ctx, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("listar tags dos canais: %w", err)
+	}
+	tagsPorCanal := make(map[uuid.UUID][]string, len(tagRows))
+	for _, t := range tagRows {
+		tagsPorCanal[t.ChannelID] = append(tagsPorCanal[t.ChannelID], t.Tag)
+	}
+	targetRows, err := q.ListProjectChannelTargets(ctx, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("listar alvos dos canais: %w", err)
+	}
+	targetsPorCanal := make(map[uuid.UUID][]uuid.UUID, len(targetRows))
+	for _, t := range targetRows {
+		targetsPorCanal[t.ChannelID] = append(targetsPorCanal[t.ChannelID], t.TargetID)
+	}
+	hbRows, err := q.ListProjectChannelHeartbeats(ctx, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("listar heartbeats dos canais: %w", err)
+	}
+	hbsPorCanal := make(map[uuid.UUID][]uuid.UUID, len(hbRows))
+	for _, h := range hbRows {
+		hbsPorCanal[h.ChannelID] = append(hbsPorCanal[h.ChannelID], h.HeartbeatID)
+	}
+
 	out := make([]canal, 0, len(linhas))
 	for _, c := range linhas {
-		item := canal{ID: c.ID, Kind: c.Kind, Enabled: c.Enabled}
+		events := append([]string(nil), c.RouteEvents...)
+		if events == nil {
+			events = []string{}
+		}
+		tags := tagsPorCanal[c.ID]
+		if tags == nil {
+			tags = []string{}
+		}
+		targetIDs := targetsPorCanal[c.ID]
+		if targetIDs == nil {
+			targetIDs = []uuid.UUID{}
+		}
+		hbIDs := hbsPorCanal[c.ID]
+		if hbIDs == nil {
+			hbIDs = []uuid.UUID{}
+		}
+		item := canal{
+			ID:      c.ID,
+			Kind:    c.Kind,
+			Enabled: c.Enabled,
+			Routing: roteamentoCanal{
+				Scope:        c.RouteScope,
+				Events:       events,
+				Tags:         tags,
+				TargetIDs:    targetIDs,
+				HeartbeatIDs: hbIDs,
+			},
+		}
 		hint, email, err := notify.DestinoExportavel(s.box, c.ID, c.Kind, c.ConfigEnc)
 		if err != nil {
 			slog.Error("canal com destino ilegível na exportação", "channel_id", c.ID, "erro", err)

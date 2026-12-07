@@ -47,6 +47,8 @@ const (
 	ReasonRequired    = "required"
 	ReasonInvalid     = "invalid"
 	ReasonUnavailable = "unavailable"
+	ReasonOutOfRange  = "out_of_range"
+	ReasonTooLong     = "too_long"
 )
 
 // ValidationError aponta o campo culpado. Field e Reason vêm sempre de
@@ -89,6 +91,7 @@ type Channel struct {
 	// SigningSecret só é preenchido uma única vez no retorno de Create para
 	// KindWebhook; nunca é listado nem persistido em claro.
 	SigningSecret crypto.Secret
+	Routing       ChannelRouting
 }
 
 type ChannelStatus string
@@ -189,7 +192,7 @@ func (s *ChannelService) Create(ctx context.Context, scope tenancy.ProjectScope,
 	}
 	now := s.clk.Now()
 	p := db.InsertChannelParams{ID: id, Kind: string(in.Kind), ConfigEnc: sealed, CreatedAt: now}
-	out := Channel{ID: id, Kind: in.Kind, Hint: hint(in.Kind, crypto.Secret(dest)), Enabled: true, CreatedAt: now}
+	out := Channel{ID: id, Kind: in.Kind, Hint: hint(in.Kind, crypto.Secret(dest)), Enabled: true, CreatedAt: now, Routing: DefaultRouting()}
 
 	envio, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
@@ -347,17 +350,22 @@ func (s *ChannelService) List(ctx context.Context, scope tenancy.ProjectScope) (
 		if err != nil {
 			return fmt.Errorf("listar canais: %w", err)
 		}
+		tags, targets, heartbeats, err := s.lerRoteamentoDoProjeto(ctx, q, atual.ProjectID)
+		if err != nil {
+			return err
+		}
 		out = make([]Channel, 0, len(rows))
 		for _, r := range rows {
-			out = append(out, s.toChannel(r))
+			routing := normalizeRouting(r.RouteScope, r.RouteEvents, tags[r.ID], targets[r.ID], heartbeats[r.ID])
+			out = append(out, s.toChannel(r, routing))
 		}
 		return nil
 	})
 	return out, err
 }
 
-func (s *ChannelService) toChannel(r db.ListChannelsRow) Channel {
-	c := Channel{ID: r.ID, Kind: Kind(r.Kind), Enabled: r.Enabled, CreatedAt: r.CreatedAt}
+func (s *ChannelService) toChannel(r db.ListChannelsRow, routing ChannelRouting) Channel {
+	c := Channel{ID: r.ID, Kind: Kind(r.Kind), Enabled: r.Enabled, CreatedAt: r.CreatedAt, Routing: routing}
 	if dest, err := openConfig(s.box, r.ID, r.ConfigEnc); err == nil {
 		c.Hint = hint(c.Kind, dest)
 	} else {
@@ -432,7 +440,11 @@ func (s *ChannelService) SetEnabled(ctx context.Context, scope tenancy.ProjectSc
 		if err != nil {
 			return fmt.Errorf("ler canal: %w", err)
 		}
-		out = s.toChannel(db.ListChannelsRow(r))
+		routing, err := s.lerRoteamentoDoCanal(ctx, q, atual.ProjectID, id, r.RouteScope, r.RouteEvents)
+		if err != nil {
+			return err
+		}
+		out = s.toChannel(db.ListChannelsRow(r), routing)
 		return nil
 	})
 	return out, err

@@ -485,6 +485,8 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	// Pausar e retomar não manda mensagem para fora: fica no
 	// limitador comum, e não no balde de envio.
 	mux.Handle("PATCH /api/v1/projects/{projectID}/channels/{id}", noProjetoRecurso(ch.SetEnabled))
+	mux.Handle("PATCH /api/v1/projects/{projectID}/channels/{id}/routing", noProjetoRecurso(ch.UpdateRouting))
+	mux.Handle("GET /api/v1/projects/{projectID}/channels/{id}/deliveries", noProjetoRecurso(ch.Deliveries))
 	mux.Handle("POST /api/v1/projects/{projectID}/channels/{id}/verify/resend", comEnvioNoProjeto(ch.Resend))
 
 	mux.Handle("GET /api/v1/projects/{projectID}/status-pages", noProjetoRecurso(sp.List))

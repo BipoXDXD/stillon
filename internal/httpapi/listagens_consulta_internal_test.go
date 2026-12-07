@@ -35,7 +35,7 @@ var consultasRecusadasEmToda = []string{
 // Os handlers não têm serviço: pedido que passe da validação entra em panic,
 // e o teste o conta como consulta aceita, sem precisar de banco.
 func TestListingsRejectQueryOutsideTheAllowlist(t *testing.T) {
-	alvos, incidentes, heartbeats := &TargetHandlers{}, &IncidentHandlers{}, &HeartbeatHandlers{}
+	alvos, incidentes, heartbeats, canais := &TargetHandlers{}, &IncidentHandlers{}, &HeartbeatHandlers{}, &ChannelHandlers{}
 	for _, rota := range []struct {
 		nome    string
 		handler http.HandlerFunc
@@ -47,6 +47,7 @@ func TestListingsRejectQueryOutsideTheAllowlist(t *testing.T) {
 		{"GET /heartbeats", noProjetoCaminho(heartbeats.List), "status=open"},
 		{"GET /heartbeats/{id}/events", noProjetoCaminho(heartbeats.Events), "status=open"},
 		{"GET /heartbeats/{id}/incidents", noProjetoCaminho(heartbeats.Incidents), "target_id=1"},
+		{"GET /channels/{id}/deliveries", noProjetoCaminho(canais.Deliveries), "target_id=1"},
 	} {
 		for _, consulta := range append(slices.Clone(consultasRecusadasEmToda), rota.deOutraRota) {
 			t.Run(rota.nome+"?"+consulta, func(t *testing.T) {
