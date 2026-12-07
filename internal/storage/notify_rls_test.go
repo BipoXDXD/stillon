@@ -94,7 +94,10 @@ func TestChannelsAreIsolatedAndProberOnlyReads(t *testing.T) {
 	// O canal cria o Projeto padrão de A antes do alvo: o gatilho põe o alvo nele.
 	incidenteA := novoIncidente(t, pool, novoAlvo(t, pool, a, agora))
 	err := storage.InProberTx(ctx, pool, func(q *db.Queries) error {
-		ids, err := q.ListDeliverableChannelsForIncident(ctx, incidenteA)
+		ids, err := q.ListDeliverableChannelsForIncident(ctx, db.ListDeliverableChannelsForIncidentParams{
+			IncidentID: incidenteA,
+			Event:      "opened",
+		})
 		if err != nil {
 			return err
 		}

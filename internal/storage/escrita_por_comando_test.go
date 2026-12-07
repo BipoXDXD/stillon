@@ -194,8 +194,13 @@ func TestTagsDoAlvoSaoSoDoDono(t *testing.T) {
 	if err != nil || apagadas != 0 {
 		t.Errorf("sondador apagou %d tags (erro %v)", apagadas, err)
 	}
-	if n := contarEmEscopo(t, pool, "app.scope", "prober", "target_tags"); n != 0 {
-		t.Errorf("sondador viu %d tags", n)
+	// A partir da migration 00064, o sondador lê tags apenas para roteamento
+	// seletivo de alertas; escrita e outros escopos seguem bloqueados.
+	if n := contarEmEscopo(t, pool, "app.scope", "prober", "target_tags"); n != 1 {
+		t.Errorf("sondador viu %d tags; queria 1 para roteamento", n)
+	}
+	if n := contarEmEscopo(t, pool, "app.scope", "public", "target_tags"); n != 0 {
+		t.Errorf("escopo público viu %d tags", n)
 	}
 	if n := contarNoProjeto(t, pool, dono, "target_tags"); n != 1 {
 		t.Errorf("o dono vê %d tags; queria 1", n)

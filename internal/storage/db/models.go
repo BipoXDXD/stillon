@@ -193,6 +193,23 @@ type NotifChannel struct {
 	CreatedAt        time.Time
 	ProjectID        uuid.UUID
 	SigningSecretEnc []byte
+	RouteScope       string
+	RouteEvents      []string
+}
+
+type NotifChannelHeartbeat struct {
+	ChannelID   uuid.UUID
+	HeartbeatID uuid.UUID
+}
+
+type NotifChannelTag struct {
+	ChannelID uuid.UUID
+	Tag       string
+}
+
+type NotifChannelTarget struct {
+	ChannelID uuid.UUID
+	TargetID  uuid.UUID
 }
 
 type Notification struct {

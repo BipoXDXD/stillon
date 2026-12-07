@@ -221,7 +221,10 @@ func TestSuspendedTitularNotificationWaitsUntilUnsuspend(t *testing.T) {
 	var canaisU []uuid.UUID
 	if err := storage.InProberTx(ctx, pool, func(q *db.Queries) error {
 		var err error
-		if canaisU, err = q.ListDeliverableChannelsForIncident(ctx, incidenteU); err != nil {
+		if canaisU, err = q.ListDeliverableChannelsForIncident(ctx, db.ListDeliverableChannelsForIncidentParams{
+			IncidentID: incidenteU,
+			Event:      "opened",
+		}); err != nil {
 			return err
 		}
 		for _, c := range canaisU {

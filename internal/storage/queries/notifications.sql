@@ -129,3 +129,63 @@ VALUES (sqlc.arg(id), sqlc.arg(incident_id), sqlc.arg(channel_id), 'reminder', s
            LEFT JOIN heartbeats h ON h.id = i.heartbeat_id
           WHERE i.id = sqlc.arg(incident_id)))
 ON CONFLICT (incident_id, channel_id, event, seq) DO NOTHING;
+
+-- Canais entregáveis para avisos de certificado TLS prestes a vencer: roda sob
+-- InProberTx e respeita route_events ('tls_expiring') e route_scope (lógica
+-- OR entre alvos e tags).
+-- name: ListDeliverableChannelsForTLS :many
+SELECT c.id
+  FROM targets t
+  JOIN notif_channels c ON c.project_id = t.project_id
+ WHERE t.id = sqlc.arg(target_id)::uuid
+   AND c.enabled
+   AND c.verified_at IS NOT NULL
+   AND 'tls_expiring' = ANY(c.route_events)
+   AND (
+       c.route_scope = 'all'
+       OR (
+           c.route_scope = 'filtered'
+           AND (
+               EXISTS (
+                   SELECT 1 FROM notif_channel_targets nct
+                    WHERE nct.channel_id = c.id AND nct.target_id = t.id
+               )
+               OR EXISTS (
+                   SELECT 1 FROM notif_channel_tags nctag
+                     JOIN target_tags tt ON tt.tag = nctag.tag
+                    WHERE nctag.channel_id = c.id AND tt.target_id = t.id
+               )
+           )
+       )
+   )
+ ORDER BY c.id;
+
+-- Histórico de entregas do canal (GET /projects/{projectID}/channels/{id}/deliveries).
+-- Roda sob InProjectScopeTx e filtra por project_id além da RLS.
+-- name: GetChannelDeliveryCursor :one
+SELECT n.created_at
+  FROM notifications n
+  JOIN notif_channels c ON c.id = n.channel_id
+ WHERE c.project_id = sqlc.arg(project_id)::uuid
+   AND n.channel_id = sqlc.arg(channel_id)::uuid
+   AND n.id = sqlc.arg(id)::uuid;
+
+-- name: ListChannelDeliveries :many
+SELECT n.id, n.incident_id,
+       COALESCE(n.target_name, t.name, h.name, '')::text AS target_name,
+       n.event, n.status, n.attempts, n.last_error, n.created_at, n.sent_at
+  FROM notifications n
+  JOIN notif_channels c ON c.id = n.channel_id
+  LEFT JOIN incidents i ON i.id = n.incident_id
+  LEFT JOIN targets t ON t.id = i.target_id
+  LEFT JOIN heartbeats h ON h.id = i.heartbeat_id
+ WHERE c.project_id = sqlc.arg(project_id)::uuid
+   AND n.channel_id = sqlc.arg(channel_id)::uuid
+   AND (sqlc.narg(status)::text IS NULL OR n.status = sqlc.narg(status)::text)
+   AND (sqlc.narg(event)::text IS NULL OR n.event = sqlc.narg(event)::text)
+   AND (
+       sqlc.narg(before_created_at)::timestamptz IS NULL
+       OR (n.created_at, n.id) < (sqlc.narg(before_created_at)::timestamptz, sqlc.narg(before_id)::uuid)
+   )
+ ORDER BY n.created_at DESC, n.id DESC
+ LIMIT sqlc.arg(max_rows)::int;
