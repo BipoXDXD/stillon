@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
@@ -84,6 +85,28 @@ func TestOAppDesteCommitSobeComOManifestoDaArvore(t *testing.T) {
 	}
 	if err := carregarComOManifesto(manifesto, variaveisDoRecurso()); err != nil {
 		t.Fatalf("o app não sobe com o %s desta árvore:\n%v", manifestoNoRepo, err)
+	}
+}
+
+// Antes do Passo 4 da ativação guiada, as seis variáveis DISCORD_* ainda não
+// existem no .env do recurso do Coolify. O app.json precisa tratá-las como
+// opcionais com default vazio (${DISCORD_*:-}) para a produção subir saudável
+// com a vinculação desligada.
+func TestManifestoDaArvoreSobeComDiscordDesligado(t *testing.T) {
+	manifesto, err := os.ReadFile("../../" + manifestoNoRepo)
+	if err != nil {
+		t.Fatalf("lendo %s: %v", manifestoNoRepo, err)
+	}
+	semDiscord := maps.Clone(variaveisDoRecurso())
+	for _, nome := range discordNomes {
+		delete(semDiscord, nome)
+	}
+	cfg, err := carregarConfigComOManifesto(manifesto, semDiscord)
+	if err != nil {
+		t.Fatalf("o app não sobe com o %s sem variáveis Discord no recurso:\n%v", manifestoNoRepo, err)
+	}
+	if cfg.DiscordEnabled() {
+		t.Fatal("DiscordEnabled() = true sem variáveis Discord no recurso")
 	}
 }
 
@@ -201,6 +224,11 @@ func lerManifestoDoCommit(t *testing.T, sha string) []byte {
 // carregarComOManifesto monta o ambiente que o app.json entregaria ao
 // contêiner do app, com o papel do command, e chama o Load deste commit.
 func carregarComOManifesto(manifesto []byte, recurso map[string]string) error {
+	_, err := carregarConfigComOManifesto(manifesto, recurso)
+	return err
+}
+
+func carregarConfigComOManifesto(manifesto []byte, recurso map[string]string) (*Config, error) {
 	var m struct {
 		Services map[string]struct {
 			Command     []string          `json:"command"`
@@ -208,31 +236,30 @@ func carregarComOManifesto(manifesto []byte, recurso map[string]string) error {
 		} `json:"services"`
 	}
 	if err := json.Unmarshal(manifesto, &m); err != nil {
-		return fmt.Errorf("app.json inválido: %w", err)
+		return nil, fmt.Errorf("app.json inválido: %w", err)
 	}
 	app, ok := m.Services[servicoDoApp]
 	if !ok {
-		return fmt.Errorf("app.json sem o serviço %q", servicoDoApp)
+		return nil, fmt.Errorf("app.json sem o serviço %q", servicoDoApp)
 	}
 
 	ambiente := make(map[string]string, len(app.Environment)+1)
 	for nome, bruto := range app.Environment {
 		valor, err := interpolar(bruto, recurso)
 		if err != nil {
-			return fmt.Errorf("o manifesto não renderiza %s: %w", nome, err)
+			return nil, fmt.Errorf("o manifesto não renderiza %s: %w", nome, err)
 		}
 		ambiente[nome] = valor
 	}
 	papel, err := papelDoComando(app.Command)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if papel != "" {
 		ambiente["ROLE"] = papel // o --role sobrepõe ROLE, como no main
 	}
 
-	_, err = Load(func(nome string) string { return ambiente[nome] })
-	return err
+	return Load(func(nome string) string { return ambiente[nome] })
 }
 
 // interpolacao cobre a sintaxe do Compose que o app.json usa: $$, ${X},
