@@ -465,6 +465,7 @@ func Routes(ctx context.Context, cfg *config.Config, d Deps) http.Handler {
 	mux.Handle("GET /api/v1/projects/{projectID}/targets/{id}", noProjetoRecurso(th.Get))
 	mux.Handle("PATCH /api/v1/projects/{projectID}/targets/{id}", noProjetoRecurso(th.Update))
 	mux.Handle("DELETE /api/v1/projects/{projectID}/targets/{id}", noProjetoRecurso(th.Delete))
+	mux.Handle("POST /api/v1/projects/{projectID}/targets/{id}/clone", noProjetoRecurso(criacao(th.Clone)))
 	mux.Handle("GET /api/v1/projects/{projectID}/targets/{id}/checks", noProjetoRecurso(th.Checks))
 
 	mux.Handle("GET /api/v1/projects/{projectID}/incidents", noProjetoRecurso(ih.List))

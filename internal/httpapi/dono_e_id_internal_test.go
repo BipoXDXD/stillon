@@ -48,6 +48,7 @@ func rotasComDonoEId() []rotaComDonoEId {
 		{"GET /targets/{id}", noProjetoCaminho(alvos.Get)},
 		{"PATCH /targets/{id}", noProjetoCaminho(alvos.Update)},
 		{"DELETE /targets/{id}", noProjetoCaminho(alvos.Delete)},
+		{"POST /targets/{id}/clone", noProjetoCaminho(alvos.Clone)},
 		{"GET /targets/{id}/checks", noProjetoCaminho(alvos.Checks)},
 		{"POST /incidents/{id}/ack", noProjetoCaminho(incidentes.Ack)},
 		{"DELETE /channels/{id}", noProjetoCaminho(canais.Delete)},

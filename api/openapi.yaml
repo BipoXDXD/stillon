@@ -711,6 +711,27 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         "204": { description: Alvo removido }
+  /api/v1/projects/{projectID}/targets/{id}/clone:
+    post:
+      tags: [Alvos e SLA]
+      summary: Clonar alvo
+      security: [{ BearerJWT: [] }, { ProjectAPIKey: [] }]
+      parameters:
+        - name: projectID
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "201": { description: Cópia criada }
+        "400": { description: Intervalo do original abaixo do mínimo do plano }
+        "401": { description: Não autenticado }
+        "403": { description: Sem permissão ou e-mail não confirmado }
+        "404": { description: Alvo ou projeto não encontrado }
+        "409": { description: Limite de alvos ou de regras de conteúdo por host atingido }
   /api/v1/projects/{projectID}/targets/{id}/checks:
     get:
       tags: [Alvos e SLA]

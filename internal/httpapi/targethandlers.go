@@ -372,6 +372,20 @@ func (h *TargetHandlers) Delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// Clone é POST /targets/{id}/clone. Como a rotação e o clone de heartbeat,
+// ignora o corpo: nada que o cliente mande muda o que a cópia leva.
+func (h *TargetHandlers) Clone(w http.ResponseWriter, r *http.Request) {
+	sc, id, ok := escopoEID(w, r)
+	if !ok {
+		return
+	}
+	copia, err := h.svc.Clone(r.Context(), sc, id)
+	if h.falhou(w, r, "duplicar alvo", err) {
+		return
+	}
+	apierr.WriteJSON(w, http.StatusCreated, toTargetResponse(copia))
+}
+
 // janelasDaSerie são as janelas que GET /targets/{id}/checks aceita em
 // ?window=: as do gráfico do painel, e só elas.
 var janelasDaSerie = map[string]time.Duration{

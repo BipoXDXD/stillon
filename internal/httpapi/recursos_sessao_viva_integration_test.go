@@ -166,6 +166,7 @@ func TestEveryResourceRouteRejectsRevokedFamily(t *testing.T) {
 		{"GET /api/v1/projects/{projectID}/targets/{id}", noProjeto + "/targets/" + alvo, nil},
 		{"PATCH /api/v1/projects/{projectID}/targets/{id}", noProjeto + "/targets/" + alvo, map[string]string{"name": "alterado sem sessão"}},
 		{"DELETE /api/v1/projects/{projectID}/targets/{id}", noProjeto + "/targets/" + alvo, nil},
+		{"POST /api/v1/projects/{projectID}/targets/{id}/clone", noProjeto + "/targets/" + alvo + "/clone", nil},
 		{"GET /api/v1/projects/{projectID}/targets/{id}/checks", noProjeto + "/targets/" + alvo + "/checks", nil},
 		{"GET /api/v1/projects/{projectID}/incidents", noProjeto + "/incidents", nil},
 		{"POST /api/v1/projects/{projectID}/incidents/{id}/ack", noProjeto + "/incidents/" + incidentes[0] + "/ack", nil},
