@@ -362,7 +362,7 @@ const TELAS: Tela[] = [
     preparar: (page) =>
       page.route('**/api/v1/projects/*/status-pages', (r) => r.fulfill({ status: 200, json: { items: [paginaDeExemplo] } })),
     conferir: async (page) => {
-      await expect(page.getByText(URL_DA_PAGINA_DE_EXEMPLO)).toBeVisible()
+      await expect(page.getByText(URL_DA_PAGINA_DE_EXEMPLO, { exact: true })).toBeVisible()
       await expect(page.getByText('localhost')).toHaveCount(0)
     },
   },

@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
   title: StillOn API
-  version: 3.0.0
+  version: 4.0.0
   description: |
-    API HTTP multi-tenant do StillOn para monitoramento HTTP, heartbeats, incidentes, janelas de manutenção,
-    canais de aviso, status pages públicas e trilha de auditoria por projeto.
+    API HTTP multi-tenant do StillOn para monitoramento HTTP/TCP/DNS, heartbeats, incidentes, janelas de manutenção,
+    canais de aviso (Discord, Slack, e-mail e webhook HMAC), status pages públicas e trilha de auditoria por projeto.
 
     Autenticação:
     - Sessão humana: header `Authorization: Bearer <jwt>` + header anti-CSRF `X-Requested-With` em mutações quando houver cookie de refresh.
@@ -66,7 +66,9 @@ components:
       required: [id, action, actor_type, at]
       properties:
         id: { type: string, format: uuid }
-        action: { type: string }
+        action:
+          type: string
+          description: "Ação auditada (inclui target.created, target.updated, target.deleted, target.cloned, channel.created, channel.routing_updated, heartbeat.created, heartbeat.cloned, heartbeat.events_cleared, maintenance.created, api_key.created, etc.)."
         entity: { type: [string, "null"] }
         entity_id: { type: [string, "null"], format: uuid }
         actor_type: { type: string, enum: [user, api_key, system] }
@@ -129,6 +131,33 @@ components:
         tags: { type: array, items: { type: string } }
         target_ids: { type: array, items: { type: string, format: uuid } }
         heartbeat_ids: { type: array, items: { type: string, format: uuid } }
+    ChannelCreateRequest:
+      type: object
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [discord, email, webhook, slack] }
+        url:
+          type: string
+          description: "URL do webhook para discord, webhook (HMAC) ou slack (ex.: https://hooks.slack.com/services/T000/B000/XXXXXXXXXXXXXXXX)."
+        email:
+          type: string
+          format: email
+          description: "Endereço de destino para kind=email."
+    Channel:
+      type: object
+      required: [id, kind, hint, status, enabled, created_at, routing]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [discord, email, webhook, slack] }
+        hint:
+          type: string
+          description: "Resumo mascarado do destino sem vazar segredos (ex.: webhook …1234, slack …B123, d***@exemplo.com)."
+        status: { type: string, enum: [verified, pending, expired, failing] }
+        enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        last_error: { type: [string, "null"] }
+        last_failure_at: { type: [string, "null"], format: date-time }
+        routing: { $ref: "#/components/schemas/ChannelRouting" }
     ChannelDelivery:
       type: object
       required: [id, target_name, event, status, attempts, created_at]
@@ -714,7 +743,11 @@ paths:
   /api/v1/projects/{projectID}/targets/{id}/clone:
     post:
       tags: [Alvos e SLA]
-      summary: Clonar alvo
+      summary: Clonar alvo monitorado
+      description: |
+        Cria uma cópia limpa do alvo com o sufixo `" (cópia)"`, preservando tags, configuração e headers cifrados
+        re-selados com o novo ID como AAD, sem checks, incidentes nem leitura TLS prévia. Exige permissão de edição
+        (sessão humana com papel adequado ou API Key com escopo `write`; chaves `read` recebem `403`).
       security: [{ BearerJWT: [] }, { ProjectAPIKey: [] }]
       parameters:
         - name: projectID
@@ -726,12 +759,20 @@ paths:
           required: true
           schema: { type: string, format: uuid }
       responses:
-        "201": { description: Cópia criada }
-        "400": { description: Intervalo do original abaixo do mínimo do plano }
+        "201":
+          description: Cópia do alvo criada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Target" }
+        "400":
+          description: Intervalo do alvo original abaixo do mínimo do plano atual
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorEnvelope" }
         "401": { description: Não autenticado }
-        "403": { description: Sem permissão ou e-mail não confirmado }
+        "403": { description: Papel sem permissão, e-mail não confirmado ou API Key somente leitura }
         "404": { description: Alvo ou projeto não encontrado }
-        "409": { description: Limite de alvos ou de regras de conteúdo por host atingido }
+        "409": { description: Cota de alvos da conta ou limite de regras de conteúdo por host atingido }
   /api/v1/projects/{projectID}/targets/{id}/checks:
     get:
       tags: [Alvos e SLA]
@@ -1073,18 +1114,37 @@ paths:
           required: true
           schema: { type: string, format: uuid }
       responses:
-        "200": { description: Lista de canais }
+        "200":
+          description: Lista de canais
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Channel" }
     post:
       tags: [Canais]
-      summary: Criar canal de notificação (Discord, e-mail ou webhook HMAC)
+      summary: Criar canal de notificação (Discord, Slack, e-mail ou webhook HMAC)
       security: [{ BearerJWT: [] }]
       parameters:
         - name: projectID
           in: path
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChannelCreateRequest" }
       responses:
-        "201": { description: Canal criado }
+        "201":
+          description: Canal criado (para webhook HMAC inclui signing_secret uma única vez)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Channel" }
   /api/v1/projects/{projectID}/channels/{id}:
     patch:
       tags: [Canais]
@@ -1100,7 +1160,11 @@ paths:
           required: true
           schema: { type: string, format: uuid }
       responses:
-        "200": { description: Canal atualizado }
+        "200":
+          description: Canal atualizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Channel" }
     delete:
       tags: [Canais]
       summary: Excluir canal de notificação
