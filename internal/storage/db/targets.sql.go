@@ -79,7 +79,7 @@ const getTarget = `-- name: GetTarget :one
 SELECT id, user_id, name, url, method, interval_sec, timeout_ms,
        expected_status, headers_enc, degraded_threshold_ms, enabled, next_run_at,
        created_at, tls_warn, content_mode, content_value, content_json_pointer,
-       project_id, tls_warn_days
+       project_id, tls_warn_days, kind, dns_record_type, dns_expected
   FROM targets WHERE project_id = $1::uuid AND id = $2
 `
 
@@ -111,6 +111,9 @@ func (q *Queries) GetTarget(ctx context.Context, arg GetTargetParams) (Target, e
 		&i.ContentJsonPointer,
 		&i.ProjectID,
 		&i.TlsWarnDays,
+		&i.Kind,
+		&i.DnsRecordType,
+		&i.DnsExpected,
 	)
 	return i, err
 }
@@ -119,7 +122,7 @@ const getTargetForUpdate = `-- name: GetTargetForUpdate :one
 SELECT id, user_id, name, url, method, interval_sec, timeout_ms,
        expected_status, headers_enc, degraded_threshold_ms, enabled, next_run_at,
        created_at, tls_warn, content_mode, content_value, content_json_pointer,
-       project_id, tls_warn_days
+       project_id, tls_warn_days, kind, dns_record_type, dns_expected
   FROM targets WHERE project_id = $1::uuid AND id = $2 FOR UPDATE
 `
 
@@ -154,6 +157,9 @@ func (q *Queries) GetTargetForUpdate(ctx context.Context, arg GetTargetForUpdate
 		&i.ContentJsonPointer,
 		&i.ProjectID,
 		&i.TlsWarnDays,
+		&i.Kind,
+		&i.DnsRecordType,
+		&i.DnsExpected,
 	)
 	return i, err
 }
@@ -191,13 +197,14 @@ const insertTarget = `-- name: InsertTarget :exec
 INSERT INTO targets (id, user_id, name, url, method, interval_sec, timeout_ms,
                      expected_status, headers_enc, degraded_threshold_ms, enabled,
                      next_run_at, created_at, tls_warn, tls_warn_days, content_mode, content_value,
-                     content_json_pointer, project_id)
+                     content_json_pointer, project_id, kind, dns_record_type, dns_expected)
 VALUES ($1, NULLIF($2::uuid, '00000000-0000-0000-0000-000000000000'::uuid), $3, $4, $5,
         $6, $7, $8,
         $9, $10, $11,
         $12, $13, $14,
         COALESCE(NULLIF($15::smallint, 0), 14), $16,
-        $17, $18, $19::uuid)
+        $17, $18, $19::uuid,
+        COALESCE(NULLIF($20::text, ''), 'http'), $21, $22)
 `
 
 type InsertTargetParams struct {
@@ -220,6 +227,9 @@ type InsertTargetParams struct {
 	ContentValue        *string
 	ContentJsonPointer  *string
 	ProjectID           uuid.UUID
+	Kind                string
+	DnsRecordType       *string
+	DnsExpected         *string
 }
 
 // Toda query de posse daqui filtra por project_id E roda sob a RLS de
@@ -252,6 +262,9 @@ func (q *Queries) InsertTarget(ctx context.Context, arg InsertTargetParams) erro
 		arg.ContentValue,
 		arg.ContentJsonPointer,
 		arg.ProjectID,
+		arg.Kind,
+		arg.DnsRecordType,
+		arg.DnsExpected,
 	)
 	return err
 }
@@ -304,7 +317,8 @@ func (q *Queries) LatestProjectRollupBucket(ctx context.Context, arg LatestProje
 }
 
 const listChecks = `-- name: ListChecks :many
-SELECT c.checked_at, c.status, c.latency_ms, c.status_code, c.error_kind
+SELECT c.checked_at, c.status, c.latency_ms, c.status_code, c.error_kind,
+       c.dns_ms, c.tcp_ms, c.tls_ms, c.ttfb_ms
   FROM checks c
   JOIN targets t ON t.id = c.target_id
  WHERE t.project_id = $1::uuid
@@ -327,6 +341,10 @@ type ListChecksRow struct {
 	LatencyMS  int32
 	StatusCode *int32
 	ErrorKind  *string
+	DnsMS      *int32
+	TcpMS      *int32
+	TlsMS      *int32
+	TtfbMS     *int32
 }
 
 func (q *Queries) ListChecks(ctx context.Context, arg ListChecksParams) ([]ListChecksRow, error) {
@@ -349,6 +367,10 @@ func (q *Queries) ListChecks(ctx context.Context, arg ListChecksParams) ([]ListC
 			&i.LatencyMS,
 			&i.StatusCode,
 			&i.ErrorKind,
+			&i.DnsMS,
+			&i.TcpMS,
+			&i.TlsMS,
+			&i.TtfbMS,
 		); err != nil {
 			return nil, err
 		}
@@ -563,7 +585,7 @@ func (q *Queries) ListSummaryRollups(ctx context.Context, arg ListSummaryRollups
 
 const listTargetSummaries = `-- name: ListTargetSummaries :many
 
-SELECT t.id, t.name, t.enabled, t.interval_sec,
+SELECT t.id, t.name, t.enabled, t.interval_sec, t.kind,
        coalesce(lc.status, '')::text AS last_status,
        coalesce(lc.checked_at, 'epoch'::timestamptz)::timestamptz AS last_checked_at,
        coalesce(lc.latency_ms, 0)::int AS last_latency_ms,
@@ -583,6 +605,7 @@ type ListTargetSummariesRow struct {
 	Name           string
 	Enabled        bool
 	IntervalSec    int32
+	Kind           string
 	LastStatus     string
 	LastCheckedAt  time.Time
 	LastLatencyMS  int32
@@ -609,6 +632,7 @@ func (q *Queries) ListTargetSummaries(ctx context.Context, projectID uuid.UUID) 
 			&i.Name,
 			&i.Enabled,
 			&i.IntervalSec,
+			&i.Kind,
 			&i.LastStatus,
 			&i.LastCheckedAt,
 			&i.LastLatencyMS,
@@ -692,7 +716,7 @@ const listTargets = `-- name: ListTargets :many
 SELECT id, user_id, name, url, method, interval_sec, timeout_ms,
        expected_status, headers_enc, degraded_threshold_ms, enabled, next_run_at,
        created_at, tls_warn, content_mode, content_value, content_json_pointer,
-       project_id, tls_warn_days
+       project_id, tls_warn_days, kind, dns_record_type, dns_expected
   FROM targets
  WHERE project_id = $1::uuid
    AND ($2::uuid IS NULL OR id < $2::uuid)
@@ -737,6 +761,9 @@ func (q *Queries) ListTargets(ctx context.Context, arg ListTargetsParams) ([]Tar
 			&i.ContentJsonPointer,
 			&i.ProjectID,
 			&i.TlsWarnDays,
+			&i.Kind,
+			&i.DnsRecordType,
+			&i.DnsExpected,
 		); err != nil {
 			return nil, err
 		}
@@ -980,8 +1007,11 @@ UPDATE targets
        next_run_at = $10, tls_warn = $11,
        tls_warn_days = COALESCE(NULLIF($12::smallint, 0), tls_warn_days),
        content_mode = $13, content_value = $14,
-       content_json_pointer = $15
- WHERE project_id = $16::uuid AND id = $17
+       content_json_pointer = $15,
+       kind = COALESCE(NULLIF($16::text, ''), kind),
+       dns_record_type = $17,
+       dns_expected = $18
+ WHERE project_id = $19::uuid AND id = $20
 `
 
 type UpdateTargetParams struct {
@@ -1000,6 +1030,9 @@ type UpdateTargetParams struct {
 	ContentMode         *string
 	ContentValue        *string
 	ContentJsonPointer  *string
+	Kind                string
+	DnsRecordType       *string
+	DnsExpected         *string
 	ProjectID           uuid.UUID
 	ID                  uuid.UUID
 }
@@ -1021,6 +1054,9 @@ func (q *Queries) UpdateTarget(ctx context.Context, arg UpdateTargetParams) erro
 		arg.ContentMode,
 		arg.ContentValue,
 		arg.ContentJsonPointer,
+		arg.Kind,
+		arg.DnsRecordType,
+		arg.DnsExpected,
 		arg.ProjectID,
 		arg.ID,
 	)

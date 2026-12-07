@@ -54,7 +54,8 @@ UPDATE targets t
 RETURNING t.id, t.project_id, t.url, t.method, t.timeout_ms, t.expected_status,
           t.headers_enc, t.degraded_threshold_ms, t.interval_sec,
           t.tls_warn, t.tls_warn_days,
-          t.content_mode, t.content_value, t.content_json_pointer;
+          t.content_mode, t.content_value, t.content_json_pointer,
+          t.kind, t.dns_record_type, t.dns_expected;
 
 -- Adiamento pelo teto por host (prober.tetoPorHost): o alvo reivindicado que
 -- não coube no teto volta para quando a ficha do host chega, e não um
@@ -70,8 +71,8 @@ SELECT count(*) FROM targets
    AND NOT projeto_suspenso(project_id);
 
 -- name: InsertCheck :exec
-INSERT INTO checks (id, target_id, checked_at, status, latency_ms, status_code, error_kind)
-VALUES ($1, $2, $3, $4, $5, $6, $7);
+INSERT INTO checks (id, target_id, checked_at, status, latency_ms, status_code, error_kind, dns_ms, tcp_ms, tls_ms, ttfb_ms)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);
 
 -- name: EnsureChecksPartition :exec
 SELECT ensure_checks_partition(sqlc.arg(month)::date);
@@ -88,7 +89,8 @@ SELECT ensure_checks_partition(sqlc.arg(month)::date);
 -- reivindicação. Sem linha: o alvo foi apagado. O enabled vem no SELECT, e não
 -- no WHERE, porque sem linha a pausa se confundiria com o alvo apagado.
 -- name: LockTargetProbeSpec :one
-SELECT url, method, enabled, content_mode, content_value, content_json_pointer
+SELECT url, method, enabled, content_mode, content_value, content_json_pointer,
+       kind, dns_record_type, dns_expected
   FROM targets WHERE id = $1 FOR KEY SHARE;
 
 -- Validade guardada do pior certificado visto no alvo (spec §5.2). Sem linha:
