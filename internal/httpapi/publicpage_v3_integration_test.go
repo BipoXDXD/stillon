@@ -242,10 +242,10 @@ func TestPublicPageV3GroupsAtomAndSummaryJSON(t *testing.T) {
 		t.Errorf("summary.json vazou ID ou URL interna: %s", jsonBody)
 	}
 	var sum struct {
-		Page struct {
-			Title string `json:"title"`
-		} `json:"page"`
-		Groups []struct {
+		Title        string `json:"title"`
+		Slug         string `json:"slug"`
+		Status       string `json:"status"`
+		Groups       []struct {
 			Name string `json:"name"`
 		} `json:"groups"`
 		Maintenances []struct {
@@ -255,7 +255,7 @@ func TestPublicPageV3GroupsAtomAndSummaryJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(jsonBody), &sum); err != nil {
 		t.Fatalf("summary.json inválido: %v", err)
 	}
-	if sum.Page.Title != "Acme Status" || len(sum.Groups) != 2 || len(sum.Maintenances) != 1 {
+	if sum.Title != "Acme Status" || sum.Slug != "acme" || len(sum.Groups) != 2 || len(sum.Maintenances) != 1 {
 		t.Errorf("summary.json inesperado: %+v", sum)
 	}
 
@@ -317,7 +317,7 @@ func TestPublicPageSubscriptionDoubleOptInQuotaAndDelivery(t *testing.T) {
 
 	// GET /confirm/{token} NUNCA confirma: apenas exibe formulário POST.
 	rGetConfirm, bodyGetConfirm := getPublico(t, a, u1.Path)
-	if rGetConfirm.StatusCode != http.StatusOK || !strings.Contains(bodyGetConfirm, `<form method=post`) {
+	if rGetConfirm.StatusCode != http.StatusOK || !strings.Contains(bodyGetConfirm, `<form method="post"`) {
 		t.Fatalf("GET %s = %d, queria formulário POST: %s", u1.Path, rGetConfirm.StatusCode, bodyGetConfirm)
 	}
 	var countAfterGet int

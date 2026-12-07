@@ -156,7 +156,8 @@ func semearProjeto(t *testing.T, dono, projeto uuid.UUID, nome, slug string) rec
 				sql  string
 				args []any
 			}{`INSERT INTO status_page_subscribers (id, status_page_id, email_enc, email_hash, confirmed_at, confirm_token_hash, confirm_expires_at, unsub_token_hash, unsub_token_enc, created_at)
-			   VALUES ($1, $2, '\x010203', decode(md5($1::text) || md5($2::text), 'hex'), $3, decode(md5($2::text) || md5($1::text), 'hex'), $4, decode(md5('u' || $1::text) || md5($2::text), 'hex'), '\x040506', $3)`, []any{assinante, pagina, agora, agora.Add(24 * time.Hour)}},
+			   VALUES ($1, $2, '\x010203', $3, $4, $5, $6, $7, '\x040506', $4)`,
+				[]any{assinante, pagina, hashDe("email-" + assinante.String()), agora, hashDe("confirm-" + assinante.String()), agora.Add(24 * time.Hour), hashDe("unsub-" + assinante.String())}},
 			struct {
 				sql  string
 				args []any
@@ -166,7 +167,8 @@ func semearProjeto(t *testing.T, dono, projeto uuid.UUID, nome, slug string) rec
 				sql  string
 				args []any
 			}{`INSERT INTO status_page_subscriber_deliveries (id, status_page_id, subscriber_id, incident_id, event_kind, subject, body, next_attempt_at, created_at)
-			   VALUES ($1, $2, $3, (SELECT id FROM incidents WHERE project_id = $4 LIMIT 1), 'incident_opened', 'Incidente aberto', 'Detalhes', $5, $5)`, []any{entrega, pagina, assinante, projeto, agora}},
+			   VALUES ($1, $2, $3, $4, 'incident_opened', 'Incidente aberto', 'Detalhes', $5, $5)`,
+				[]any{entrega, pagina, assinante, r.incAlvo, agora}},
 		)
 	}
 	for _, p := range passos {
@@ -227,7 +229,7 @@ func TestProjectScopeSeesNothingOfOtherProjectOfSameUser(t *testing.T) {
 		switch tabela {
 		case "incidents":
 			querA, querB = 2, 2 // um do alvo e um do heartbeat
-		case "status_pages", "status_page_items":
+		case "status_pages", "status_page_items", "status_page_subscribers", "status_page_subscriber_daily", "status_page_subscriber_deliveries":
 			querB = 0
 		}
 		for _, caso := range []struct {
