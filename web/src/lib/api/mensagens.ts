@@ -171,6 +171,17 @@ export function mensagemDoCampo(campo: string, motivo: string): string {
   return porCampo[raiz]?.[motivo] ?? porMotivo[motivo] ?? 'Valor inválido.'
 }
 
+const urlInvalidaPorTipo: Record<'http' | 'tcp' | 'dns', string> = {
+  http: 'Use uma URL http:// ou https:// completa.',
+  tcp: 'Use um endereço tcp://host:porta válido (porta de 1 a 65535).',
+  dns: 'Use um domínio dns://dominio válido, com ponto e sem porta ou caminho.',
+}
+
+export function mensagemDoCampoDoAlvo(kind: 'http' | 'tcp' | 'dns', campo: string, motivo: string): string {
+  if (campo === 'url' && motivo === 'invalid') return urlInvalidaPorTipo[kind]
+  return mensagemDoCampo(campo, motivo)
+}
+
 export function mensagemDaLinhaDaDescricao(linha: number): string {
   return `${CARACTERE_INVISIVEL} na linha ${linha}.`
 }

@@ -123,5 +123,24 @@ func TestTCPAndDNSTargetsRoundTripAndChecksBreakdown(t *testing.T) {
 	if porID[tcpID.String()] != "tcp" || porID[dnsAlvo["id"].(string)] != "dns" {
 		t.Errorf("kinds no resumo = %v", porID)
 	}
+
+	// 5. PATCH com kind vazio recusa com 400 validation_failed (kind/invalid).
+	resp = chamar(t, a, http.MethodPatch, rotaNoPadrao(t, a.userID, "/targets/")+tcpID.String(), tok, map[string]any{
+		"kind": "",
+	})
+	var erroPatch struct {
+		Error struct {
+			Code   string `json:"code"`
+			Fields []struct {
+				Field  string `json:"field"`
+				Reason string `json:"reason"`
+			} `json:"fields"`
+		} `json:"error"`
+	}
+	cru = lerCorpo(t, resp, &erroPatch)
+	if resp.StatusCode != http.StatusBadRequest || erroPatch.Error.Code != "validation_failed" ||
+		len(erroPatch.Error.Fields) != 1 || erroPatch.Error.Fields[0].Field != "kind" || erroPatch.Error.Fields[0].Reason != "invalid" {
+		t.Errorf("PATCH kind vazio deu %d: %s", resp.StatusCode, cru)
+	}
 	_ = json.RawMessage{}
 }

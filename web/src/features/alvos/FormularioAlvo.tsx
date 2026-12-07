@@ -9,7 +9,7 @@ import { CaixaDeMarcar, Campo, Entrada, ErroDoFormulario, Opcao, Selecao } from 
 import { ControleSegmentado } from '@/components/ui/controle-segmentado'
 import { errosDosCampos } from '@/lib/api/erros-de-campo'
 import { ApiError } from '@/lib/api/http'
-import { mensagemDe, mensagemDoCampo } from '@/lib/api/mensagens'
+import { mensagemDe, mensagemDoCampoDoAlvo } from '@/lib/api/mensagens'
 import {
   avancadoPersonalizado,
   campoDoServidor,
@@ -153,7 +153,7 @@ export function FormularioAlvo({
       // O 400 com fields vai para o campo certo; o resto, para o topo.
       const erros = errosDosCampos(err, (fe) => {
         const campo = campoDoErro(fe.field)
-        return campo && { campo, mensagem: mensagemDoCampo(fe.field, fe.reason) }
+        return campo && { campo, mensagem: mensagemDoCampoDoAlvo(v.kind, fe.field, fe.reason) }
       })
       const primeiro = erros[0]?.campo
       if (primeiro) {

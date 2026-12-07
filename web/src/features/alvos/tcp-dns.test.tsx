@@ -82,6 +82,35 @@ describe('formulário com protocolo HTTP / TCP / DNS', () => {
       dns_expected: 'v=spf1 -all',
     })
   })
+
+  it.each([
+    {
+      protocolo: 'TCP',
+      rotulo: 'Endereço TCP',
+      valor: 'tcp://db.exemplo.com:5432',
+      mensagem: 'Use um endereço tcp://host:porta válido (porta de 1 a 65535).',
+    },
+    {
+      protocolo: 'DNS',
+      rotulo: 'Domínio DNS',
+      valor: 'dns://exemplo.com',
+      mensagem: 'Use um domínio dns://dominio válido, com ponto e sem porta ou caminho.',
+    },
+  ])('erro 400 url/invalid exibe mensagem contextual para $protocolo', async ({ protocolo, rotulo, valor, mensagem }) => {
+    const r = await renderizarPainel('/targets/new')
+    r.falsa.estado.forcar.set('POST /projects/:projectId/targets', {
+      status: 400,
+      code: 'validation_failed',
+      fields: [{ field: 'url', reason: 'invalid' }],
+    })
+    await r.usuario.click(await screen.findByRole('radio', { name: protocolo }))
+    await r.usuario.type(screen.getByLabelText('Nome'), `Alvo ${protocolo}`)
+    await r.usuario.type(screen.getByLabelText(rotulo), valor)
+    await r.usuario.click(screen.getByRole('button', { name: 'Cadastrar' }))
+
+    expect(await screen.findByText(mensagem)).toBeInTheDocument()
+    expect(screen.queryByText('Use uma URL http:// ou https:// completa.')).not.toBeInTheDocument()
+  })
 })
 
 describe('selo discreto na tabela e breakdown de latência no detalhe', () => {
@@ -104,7 +133,7 @@ describe('selo discreto na tabela e breakdown de latência no detalhe', () => {
     expect(within(linhaDNS).getByText('dns')).toBeInTheDocument()
   })
 
-  it('exibe breakdown DNS · TCP · TLS · TTFB omitindo fases nulas e ocultando em checks legados', async () => {
+  it('exibe breakdown DNS · TCP · TLS · TTFB apenas para o check mais recente com fases', async () => {
     const r = await renderizarPainel('/targets/alvo-1')
     r.falsa.estado.alvos = [alvo()]
     r.falsa.estado.serie = {
@@ -128,16 +157,27 @@ describe('selo discreto na tabela e breakdown de latência no detalhe', () => {
     const breakdown = await screen.findByLabelText('Breakdown de latência')
     expect(breakdown).toHaveTextContent('DNS 5 ms · TCP 12 ms · TLS 28 ms · TTFB 50 ms')
 
-    // Check legado sem breakdown não exibe a faixa.
+    // Quando o check mais recente falhou sem fases, não reaproveita fases antigas.
     r.falsa.estado.serie = {
       resolution: 'raw',
       items: [
         {
-          checked_at: '2026-09-24T11:01:00Z',
+          checked_at: '2026-09-24T11:00:00Z',
           status: 'up',
-          latency_ms: 40,
+          latency_ms: 95,
           status_code: 200,
           error_kind: null,
+          dns_ms: 5,
+          tcp_ms: 12,
+          tls_ms: 28,
+          ttfb_ms: 50,
+        },
+        {
+          checked_at: '2026-09-24T11:01:00Z',
+          status: 'down',
+          latency_ms: 40,
+          status_code: null,
+          error_kind: 'timeout',
         },
       ],
     }

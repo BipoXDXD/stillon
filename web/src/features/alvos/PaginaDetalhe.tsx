@@ -43,8 +43,7 @@ function subtituloDoAlvo(a: Alvo): string {
 
 function BreakdownDeLatencia({ serie }: { serie: Serie }) {
   if (serie.resolution !== 'raw') return null
-  const ultimoComFases = [...serie.items].reverse().find((c) => fasesDeLatencia(c).length > 0)
-  const fases = fasesDeLatencia(ultimoComFases)
+  const fases = fasesDeLatencia(serie.items.at(-1))
   if (fases.length === 0) return null
   return (
     <div aria-label="Breakdown de latência" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-suave">
@@ -246,7 +245,7 @@ function DetalheDoAlvo({ id }: { id: string }) {
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="min-w-0 space-y-1">
                 <Titulo aba={a.name}>{a.name}</Titulo>
-                <p className="text-meta break-all text-apagado">{subtituloDoAlvo(a)}</p>
+                <p className="text-meta break-all text-apagado tabular-nums">{subtituloDoAlvo(a)}</p>
                 <ListaDeTags tags={a.tags} />
               </div>
               {podeEditar && (

@@ -23,8 +23,8 @@ func TestTargetCreateRejectsNullOrEmptyKindAndValidatesTCPDNSBodies(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	chamar := func(h http.HandlerFunc, corpo string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(corpo))
+	chamar := func(metodo string, h http.HandlerFunc, corpo string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(metodo, "/", strings.NewReader(corpo))
 		req.SetPathValue("projectID", uuid.NewString())
 		req.SetPathValue("id", uuid.NewString())
 		req.Header.Set("Authorization", "Bearer "+tok)
@@ -35,14 +35,17 @@ func TestTargetCreateRejectsNullOrEmptyKindAndValidatesTCPDNSBodies(t *testing.T
 
 	for _, caso := range []struct {
 		nome   string
+		metodo string
+		h      http.HandlerFunc
 		corpo  string
 		reason string
 	}{
-		{"kind null", `{"name":"db","kind":null,"url":"tcp://db.exemplo.com:5432"}`, targets.ReasonRequired},
-		{"kind vazio", `{"name":"db","kind":"","url":"tcp://db.exemplo.com:5432"}`, targets.ReasonInvalid},
+		{"create kind null", http.MethodPost, alvos.Create, `{"name":"db","kind":null,"url":"tcp://db.exemplo.com:5432"}`, targets.ReasonRequired},
+		{"create kind vazio", http.MethodPost, alvos.Create, `{"name":"db","kind":"","url":"tcp://db.exemplo.com:5432"}`, targets.ReasonInvalid},
+		{"update kind null", http.MethodPatch, alvos.Update, `{"kind":null}`, targets.ReasonRequired},
 	} {
 		t.Run(caso.nome, func(t *testing.T) {
-			rec := chamar(alvos.Create, caso.corpo)
+			rec := chamar(caso.metodo, caso.h, caso.corpo)
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("status = %d (%s), queria 400", rec.Code, rec.Body)
 			}
