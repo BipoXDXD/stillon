@@ -3,6 +3,7 @@ package exportacao_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -17,9 +18,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/BipoXDXD/stillon/internal/apikeys"
 	"github.com/BipoXDXD/stillon/internal/clock"
 	"github.com/BipoXDXD/stillon/internal/crypto"
 	"github.com/BipoXDXD/stillon/internal/exportacao"
+	"github.com/BipoXDXD/stillon/internal/maintenance"
 	"github.com/BipoXDXD/stillon/internal/storage"
 	"github.com/BipoXDXD/stillon/internal/storage/db"
 	"github.com/BipoXDXD/stillon/internal/storage/testdb"
@@ -43,8 +46,16 @@ const (
 	tokenDePing         = "ping-token-segredo-abc"
 	segredoTOTP         = "JBSWY3DPEHPK3PXP-segredo-totp"
 	codigoDeRecuperacao = "rec-code-segredo-9f8e"
-	hashDaSenha         = "$argon2id$v=19$m=65536,t=3,p=2$c2FsdHNlZ3JlZG8$hashsegredodasenha"
-	nomeAlheio          = "Projeto-Alheio"
+	hashDaSenha            = "$argon2id$v=19$m=65536,t=3,p=2$c2FsdHNlZ3JlZG8$hashsegredodasenha"
+	nomeAlheio             = "Projeto-Alheio"
+	urlWebhookGenerico     = "https://hooks.exemplo.com/notify/tok-webhook-secreto"
+	segredoWebhook         = "whsec_segredo_hmac_exportacao_teste_12345"
+	tokenChaveAtiva        = "stillon_pk_ativa_segredo_nao_pode_vazar_0001"
+	tokenChaveRevogada     = "stillon_pk_revogada_segredo_nao_pode_vazar_0002"
+	tituloManutencaoAlheia = "Manutencao-Alheia"
+	corpoUpdateAlheio      = "Update-Alheio-Sigiloso"
+	nomeChaveAlheia        = "Chave-Alheia"
+	segredoWebhookAlheio   = "whsec_alheio_segredo_9999"
 
 	// O vínculo Discord da dona e o de outra conta. Saem o DiscordID e o nome
 	// dela; o servidor, o cargo, a falha e o vínculo alheio, nunca.
@@ -165,6 +176,20 @@ func montar(t *testing.T) cenario {
 	if err != nil {
 		t.Fatal(err)
 	}
+	webhookID := novoID(t)
+	webhookEnc, err := box.Seal([]byte(urlWebhookGenerico), crypto.AAD("notif_channels", "config_enc", webhookID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	webhookAAD := append(crypto.AAD("notif_channels", "signing_secret_enc", webhookID), c.padrao[:]...)
+	webhookSecEnc, err := box.Seal([]byte(segredoWebhook), webhookAAD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hashChaveAtiva := sha256.Sum256([]byte(tokenChaveAtiva))
+	hashChaveRevogada := sha256.Sum256([]byte(tokenChaveRevogada))
+	manutID := novoID(t)
+	revogadaID := novoID(t)
 	verificado := agora.Add(-time.Hour)
 	err = storage.InProjectTx(ctx, pool, dona, c.padrao, func(q *db.Queries, _ tenancy.ProjectScope) error {
 		if err := q.InsertTarget(ctx, db.InsertTargetParams{
@@ -188,13 +213,97 @@ func montar(t *testing.T) cenario {
 		}); err != nil {
 			return err
 		}
-		return q.InsertChannel(ctx, db.InsertChannelParams{
+		if err := q.InsertChannel(ctx, db.InsertChannelParams{
 			ID: email, UserID: dona, Kind: "email", ConfigEnc: emailEnc, VerifiedAt: &verificado,
 			CreatedAt: agora.Add(-time.Hour), ProjectID: c.padrao,
+		}); err != nil {
+			return err
+		}
+		if err := q.InsertChannel(ctx, db.InsertChannelParams{
+			ID: webhookID, UserID: dona, Kind: "webhook", ConfigEnc: webhookEnc, SigningSecretEnc: webhookSecEnc,
+			VerifiedAt: &verificado, CreatedAt: agora.Add(-time.Hour), ProjectID: c.padrao,
+		}); err != nil {
+			return err
+		}
+		if err := q.InsertMaintenanceWindow(ctx, db.InsertMaintenanceWindowParams{
+			ID: manutID, ProjectID: c.padrao, Title: "Manutencao Banco", Message: "Troca de disco",
+			StartsAt: agora.Add(time.Hour), EndsAt: agora.Add(2 * time.Hour), Scope: maintenance.ScopeTargets,
+			CreatedBy: dona, CreatedAt: agora.Add(-time.Hour),
+		}); err != nil {
+			return err
+		}
+		if err := q.InsertMaintenanceWindowTarget(ctx, db.InsertMaintenanceWindowTargetParams{
+			MaintenanceID: manutID, TargetID: alvo,
+		}); err != nil {
+			return err
+		}
+		if _, err := q.InsertStatusUpdate(ctx, db.InsertStatusUpdateParams{
+			ID: novoID(t), ProjectID: c.padrao, MaintenanceID: &manutID, Status: "scheduled",
+			Body: "Janela agendada para madrugada.", CreatedBy: dona, CreatedAt: agora.Add(-30 * time.Minute),
+		}); err != nil {
+			return err
+		}
+		if _, err := q.InsertChaveProjeto(ctx, db.InsertChaveProjetoParams{
+			ID: novoID(t), ProjectID: c.padrao, Name: "Deploy CI", Prefix: tokenChaveAtiva[:apikeys.PrefixLen],
+			KeyHash: hashChaveAtiva[:], Scope: string(apikeys.ScopeWrite), CreatedBy: dona, CreatedAt: agora.Add(-2 * time.Hour),
+		}); err != nil {
+			return err
+		}
+		if _, err := q.InsertChaveProjeto(ctx, db.InsertChaveProjetoParams{
+			ID: revogadaID, ProjectID: c.padrao, Name: "Chave Antiga", Prefix: tokenChaveRevogada[:apikeys.PrefixLen],
+			KeyHash: hashChaveRevogada[:], Scope: string(apikeys.ScopeRead), CreatedBy: dona, CreatedAt: agora.Add(-3 * time.Hour),
+		}); err != nil {
+			return err
+		}
+		_, err := q.RevokeChaveProjeto(ctx, db.RevokeChaveProjetoParams{
+			Now: agora.Add(-time.Hour), ProjectID: c.padrao, ID: revogadaID,
 		})
+		return err
 	})
 	if err != nil {
 		t.Fatalf("semear o Projeto padrão: %v", err)
+	}
+
+	// Recursos em projeto alheio: nunca podem vazar para a exportação da dona.
+	webhookAlheioID := novoID(t)
+	webhookAlheioEnc, err := box.Seal([]byte("https://alheio.exemplo.com/hook"), crypto.AAD("notif_channels", "config_enc", webhookAlheioID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	webhookAlheioSecEnc, err := box.Seal([]byte(segredoWebhookAlheio), append(crypto.AAD("notif_channels", "signing_secret_enc", webhookAlheioID), c.alheio[:]...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manutAlheiaID := novoID(t)
+	hashAlheia := sha256.Sum256([]byte("stillon_pk_alheia_segredo_0003"))
+	err = storage.InProjectTx(ctx, pool, outro, c.alheio, func(q *db.Queries, _ tenancy.ProjectScope) error {
+		if err := q.InsertChannel(ctx, db.InsertChannelParams{
+			ID: webhookAlheioID, UserID: outro, Kind: "webhook", ConfigEnc: webhookAlheioEnc, SigningSecretEnc: webhookAlheioSecEnc,
+			VerifiedAt: &verificado, CreatedAt: agora.Add(-time.Hour), ProjectID: c.alheio,
+		}); err != nil {
+			return err
+		}
+		if err := q.InsertMaintenanceWindow(ctx, db.InsertMaintenanceWindowParams{
+			ID: manutAlheiaID, ProjectID: c.alheio, Title: tituloManutencaoAlheia, Message: "Alheia",
+			StartsAt: agora.Add(time.Hour), EndsAt: agora.Add(2 * time.Hour), Scope: maintenance.ScopeAll,
+			CreatedBy: outro, CreatedAt: agora.Add(-time.Hour),
+		}); err != nil {
+			return err
+		}
+		if _, err := q.InsertStatusUpdate(ctx, db.InsertStatusUpdateParams{
+			ID: novoID(t), ProjectID: c.alheio, MaintenanceID: &manutAlheiaID, Status: "scheduled",
+			Body: corpoUpdateAlheio, CreatedBy: outro, CreatedAt: agora.Add(-30 * time.Minute),
+		}); err != nil {
+			return err
+		}
+		_, err := q.InsertChaveProjeto(ctx, db.InsertChaveProjetoParams{
+			ID: novoID(t), ProjectID: c.alheio, Name: nomeChaveAlheia, Prefix: "stillon_pk_alh",
+			KeyHash: hashAlheia[:], Scope: string(apikeys.ScopeRead), CreatedBy: outro, CreatedAt: agora.Add(-time.Hour),
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatalf("semear projeto alheio: %v", err)
 	}
 
 	// Vínculos Discord, por fora da RLS: o da dona com cargo confirmado e uma
@@ -213,12 +322,18 @@ func montar(t *testing.T) cenario {
 		"segredo TOTP cifrado": totpEnc, "hash do código de recuperação": hashRec, "ip_hash": ipHash,
 		"hash do token de sessão": tokenHash, "hash do token de ping": pingHash,
 		"URL do webhook cifrada": discordEnc, "headers cifrados": headersEnc,
+		"URL do webhook genérico cifrada": webhookEnc, "segredo do webhook cifrado": webhookSecEnc,
+		"hash da chave ativa": hashChaveAtiva[:], "hash da chave revogada": hashChaveRevogada[:],
 	} {
 		c.proibidos[nome+" (hex)"] = hex.EncodeToString(b)
 		c.proibidos[nome+" (base64)"] = base64.StdEncoding.EncodeToString(b)
 	}
 	for nome, s := range map[string]string{
 		"URL do webhook": urlDoWebhook, "token do webhook": "segredo", "valor do header": valorDoHeader,
+		"URL do webhook genérico": urlWebhookGenerico, "token do webhook genérico": "tok-webhook-secreto",
+		"segredo HMAC do webhook": segredoWebhook, "token da chave ativa": tokenChaveAtiva, "token da chave revogada": tokenChaveRevogada,
+		"manutenção alheia": tituloManutencaoAlheia, "update alheio": corpoUpdateAlheio, "chave alheia": nomeChaveAlheia,
+		"segredo webhook alheio": segredoWebhookAlheio,
 		"token de ping": tokenDePing, "segredo TOTP": segredoTOTP, "código de recuperação": codigoDeRecuperacao,
 		"hash da senha": hashDaSenha, "projeto alheio": nomeAlheio,
 		"servidor do Discord": servidorDaDona, "cargo do Discord": cargoDaDona, "falha do vínculo": falhaDoVinculo,
@@ -296,8 +411,8 @@ func TestExportacaoChavesDaVersao1(t *testing.T) {
 	if err := json.Unmarshal(topo["projects"], &projetos); err != nil || len(projetos) == 0 {
 		t.Fatalf("projects = %s (%v): esperado ao menos um projeto", topo["projects"], err)
 	}
-	esperadasProj := []string{"channels", "created_at", "heartbeats", "id", "incidents", "invitations",
-		"is_default", "members", "name", "rollups", "status_pages", "targets"}
+	esperadasProj := []string{"api_keys", "channels", "created_at", "heartbeats", "id", "incidents", "invitations",
+		"is_default", "maintenances", "members", "name", "rollups", "status_pages", "status_updates", "targets"}
 	if got := chaves(projetos[0]); !slices.Equal(got, esperadasProj) {
 		t.Errorf("chaves de projects[0] = %v, esperado %v", got, esperadasProj)
 	}
@@ -386,9 +501,75 @@ func TestExportacaoNaoVazaSegredoNemProjetoAlheio(t *testing.T) {
 	}
 	// Prova de que a exportação leu os recursos semeados: sem o hint do
 	// webhook e o nome do header, a ausência dos segredos não provaria nada.
-	for _, esperado := range []string{"webhook …123", "Authorization", "[omitido]", "avisos@exemplo.com", "Backup", snowflakeDaDona, nomeNoDiscord} {
+	for _, esperado := range []string{
+		"webhook …123", "hooks.exemplo.com/…", "Authorization", "[omitido]", "avisos@exemplo.com", "Backup",
+		snowflakeDaDona, nomeNoDiscord,
+		"Manutencao Banco", "Janela agendada para madrugada.", "Deploy CI", "Chave Antiga",
+		tokenChaveAtiva[:apikeys.PrefixLen], tokenChaveRevogada[:apikeys.PrefixLen],
+	} {
 		if !strings.Contains(string(saida), esperado) {
 			t.Errorf("a exportação não contém %q: o recurso semeado não foi lido", esperado)
+		}
+	}
+}
+
+func TestExportacaoIncluiManutencoesUpdatesEChavesAPI(t *testing.T) {
+	c := montar(t)
+	topo := decodificar(t, exportar(t, c))
+	var projetos []struct {
+		ID           uuid.UUID `json:"id"`
+		Maintenances []struct {
+			ID        uuid.UUID   `json:"id"`
+			Title     string      `json:"title"`
+			Message   string      `json:"message"`
+			Scope     string      `json:"scope"`
+			TargetIDs []uuid.UUID `json:"target_ids"`
+		} `json:"maintenances"`
+		StatusUpdates []struct {
+			ID            uuid.UUID  `json:"id"`
+			IncidentID    *uuid.UUID `json:"incident_id"`
+			MaintenanceID *uuid.UUID `json:"maintenance_id"`
+			Status        string     `json:"status"`
+			Body          string     `json:"body"`
+		} `json:"status_updates"`
+		APIKeys []struct {
+			ID         uuid.UUID  `json:"id"`
+			Name       string     `json:"name"`
+			Prefix     string     `json:"prefix"`
+			Scope      string     `json:"scope"`
+			LastUsedAt *time.Time `json:"last_used_at"`
+			RevokedAt  *time.Time `json:"revoked_at"`
+		} `json:"api_keys"`
+	}
+	if err := json.Unmarshal(topo["projects"], &projetos); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range projetos {
+		if p.Maintenances == nil || p.StatusUpdates == nil || p.APIKeys == nil {
+			t.Fatalf("slices nil no projeto %s: maint=%v updates=%v keys=%v", p.ID, p.Maintenances == nil, p.StatusUpdates == nil, p.APIKeys == nil)
+		}
+		if p.ID != c.padrao {
+			continue
+		}
+		if len(p.Maintenances) != 1 || p.Maintenances[0].Title != "Manutencao Banco" || len(p.Maintenances[0].TargetIDs) != 1 {
+			t.Errorf("maintenances inesperadas: %+v", p.Maintenances)
+		}
+		if len(p.StatusUpdates) != 1 || p.StatusUpdates[0].Body != "Janela agendada para madrugada." || p.StatusUpdates[0].MaintenanceID == nil {
+			t.Errorf("status_updates inesperados: %+v", p.StatusUpdates)
+		}
+		if len(p.APIKeys) != 2 {
+			t.Fatalf("api_keys = %d, queria 2 (ativa + revogada)", len(p.APIKeys))
+		}
+		var ativas, revogadas int
+		for _, k := range p.APIKeys {
+			if k.RevokedAt != nil {
+				revogadas++
+			} else {
+				ativas++
+			}
+		}
+		if ativas != 1 || revogadas != 1 {
+			t.Errorf("esperava 1 chave ativa e 1 revogada, veio ativas=%d revogadas=%d", ativas, revogadas)
 		}
 	}
 }

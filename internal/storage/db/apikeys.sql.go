@@ -161,6 +161,56 @@ func (q *Queries) ListChavesProjeto(ctx context.Context, projectID uuid.UUID) ([
 	return items, nil
 }
 
+const listTodasChavesProjeto = `-- name: ListTodasChavesProjeto :many
+SELECT id, project_id, name, prefix, scope, created_by, last_used_at, revoked_at, created_at
+  FROM project_api_keys
+ WHERE project_id = $1::uuid
+ ORDER BY created_at DESC, id DESC
+`
+
+type ListTodasChavesProjetoRow struct {
+	ID         uuid.UUID
+	ProjectID  uuid.UUID
+	Name       string
+	Prefix     string
+	Scope      string
+	CreatedBy  *uuid.UUID
+	LastUsedAt *time.Time
+	RevokedAt  *time.Time
+	CreatedAt  time.Time
+}
+
+// Exportação LGPD: inclui ativas e revogadas; nunca seleciona key_hash.
+func (q *Queries) ListTodasChavesProjeto(ctx context.Context, projectID uuid.UUID) ([]ListTodasChavesProjetoRow, error) {
+	rows, err := q.db.Query(ctx, listTodasChavesProjeto, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTodasChavesProjetoRow
+	for rows.Next() {
+		var i ListTodasChavesProjetoRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Name,
+			&i.Prefix,
+			&i.Scope,
+			&i.CreatedBy,
+			&i.LastUsedAt,
+			&i.RevokedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockChavesProjeto = `-- name: LockChavesProjeto :exec
 
 SELECT pg_advisory_xact_lock(hashtextextended('stillon.apikeys:' || $1::uuid::text, 0))
