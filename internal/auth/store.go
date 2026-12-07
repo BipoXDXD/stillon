@@ -75,6 +75,9 @@ type PGStore struct{ pool *pgxpool.Pool }
 
 func NewPGStore(pool *pgxpool.Pool) *PGStore { return &PGStore{pool: pool} }
 
+// Pool expõe o pool subjacente para leitores auxiliares no mesmo processo.
+func (s *PGStore) Pool() *pgxpool.Pool { return s.pool }
+
 func (s *PGStore) InTx(ctx context.Context, fn func(context.Context, Tx) error) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {

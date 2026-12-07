@@ -583,8 +583,9 @@ func (d *Dispatcher) persistir(gravacoes context.Context, n db.ClaimDueNotificat
 				return err
 			}
 			entidade := "notif_channel"
+			projID := n.ProjectID
 			return q.InsertAudit(ctx, db.InsertAuditParams{
-				ID: id, UserID: n.UserID, Action: "notification.failed",
+				ID: id, UserID: n.UserID, ProjectID: &projID, Action: "notification.failed",
 				Entity: &entidade, EntityID: &n.ChannelID, At: d.clk.Now(),
 			})
 		default:

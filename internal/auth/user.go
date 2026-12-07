@@ -329,6 +329,9 @@ func (s *PGStore) ReserveAttempt(ctx context.Context, userID uuid.UUID, ipHash [
 		if !travou {
 			return nil
 		}
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.user_id', $1, true)`, userID.String()); err != nil {
+			return err
+		}
 		return insertLockAudit(ctx, tx, userID, ipHash, at, acaoContaBloqueada, LockDuration)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -136,7 +136,7 @@ const insertMaintenanceWindow = `-- name: InsertMaintenanceWindow :exec
 INSERT INTO maintenance_windows (id, project_id, title, message, starts_at, ends_at, scope, created_by, created_at)
 VALUES ($1, $2::uuid, $3, $4,
         $5, $6, $7,
-        $8::uuid, $9)
+        NULLIF($8::uuid, '00000000-0000-0000-0000-000000000000'::uuid), $9)
 `
 
 type InsertMaintenanceWindowParams struct {
@@ -184,7 +184,8 @@ func (q *Queries) InsertMaintenanceWindowTarget(ctx context.Context, arg InsertM
 const insertStatusUpdate = `-- name: InsertStatusUpdate :one
 INSERT INTO status_updates (id, project_id, incident_id, maintenance_id, status, body, created_by, created_at)
 VALUES ($1, $2::uuid, $3, $4,
-        $5, $6, $7::uuid, $8)
+        $5, $6,
+        NULLIF($7::uuid, '00000000-0000-0000-0000-000000000000'::uuid), $8)
 RETURNING id, project_id, incident_id, maintenance_id, status, body, created_by, created_at
 `
 

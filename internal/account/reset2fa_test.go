@@ -63,10 +63,10 @@ func familiasVivas(t *testing.T, pool *pgxpool.Pool, user uuid.UUID) int {
 	return n
 }
 
-func eventos(t *testing.T, pool *pgxpool.Pool, user uuid.UUID, acao string) int {
+func eventos(t *testing.T, _ *pgxpool.Pool, user uuid.UUID, acao string) int {
 	t.Helper()
 	var n int
-	if err := pool.QueryRow(context.Background(),
+	if err := testdb.Admin(t).QueryRow(context.Background(),
 		`SELECT count(*) FROM audit_log WHERE user_id = $1 AND action = $2`, user, acao).Scan(&n); err != nil {
 		t.Fatal(err)
 	}

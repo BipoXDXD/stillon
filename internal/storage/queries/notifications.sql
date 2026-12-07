@@ -74,10 +74,10 @@ UPDATE notifications
 UPDATE notifications SET status = sqlc.arg(status), last_error = sqlc.narg(last_error)
  WHERE id = sqlc.arg(id) AND status = 'pending' AND xmin::text = sqlc.arg(lease_token)::text;
 
--- Falha definitiva vai para a trilha de auditoria (spec §8). audit_log não
--- tem RLS.
+-- Falha definitiva vai para a trilha de auditoria (spec §8), sob InProberTx.
 -- name: InsertAudit :exec
-INSERT INTO audit_log (id, user_id, action, entity, entity_id, at) VALUES ($1, $2, $3, $4, $5, $6);
+INSERT INTO audit_log (id, user_id, project_id, action, entity, entity_id, at)
+VALUES (sqlc.arg(id), sqlc.narg(user_id), sqlc.narg(project_id), sqlc.arg(action), sqlc.narg(entity), sqlc.narg(entity_id), sqlc.arg(at));
 
 -- Saúde do canal: o último sucesso e a última falha definitiva.
 -- name: MarkChannelSuccess :exec

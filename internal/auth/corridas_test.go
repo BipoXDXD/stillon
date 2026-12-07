@@ -125,7 +125,7 @@ func TestSessaoRemovidaEntreAsDuasLeiturasEhSessaoInexistente(t *testing.T) {
 				espectador.FamilyID).Scan(&vivasDoEspectador); err != nil {
 				t.Fatal(err)
 			}
-			if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE user_id = $1`, userID).Scan(&auditorias); err != nil {
+			if err := testdb.Admin(t).QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE user_id = $1`, userID).Scan(&auditorias); err != nil {
 				t.Fatal(err)
 			}
 			if total != 1 {
@@ -208,10 +208,10 @@ func contarCodigos(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID) int {
 	return n
 }
 
-func contarAuditoria(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID, acao string) int {
+func contarAuditoria(t *testing.T, _ *pgxpool.Pool, userID uuid.UUID, acao string) int {
 	t.Helper()
 	var n int
-	if err := pool.QueryRow(context.Background(),
+	if err := testdb.Admin(t).QueryRow(context.Background(),
 		`SELECT count(*) FROM audit_log WHERE user_id = $1 AND action = $2`, userID, acao).Scan(&n); err != nil {
 		t.Fatal(err)
 	}

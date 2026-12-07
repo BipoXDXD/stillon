@@ -191,7 +191,7 @@ func (b *bancada) estado(t *testing.T, id uuid.UUID) linha {
 func (b *bancada) auditorias(t *testing.T) int {
 	t.Helper()
 	var n int
-	err := b.pool.QueryRow(context.Background(),
+	err := testdb.Admin(t).QueryRow(context.Background(),
 		`SELECT count(*) FROM audit_log WHERE action = 'notification.failed' AND entity = 'notif_channel' AND entity_id = $1 AND user_id = $2`,
 		b.canalID, b.dono).Scan(&n)
 	if err != nil {

@@ -230,24 +230,26 @@ func (q *Queries) GetChannelDeliveryCursor(ctx context.Context, arg GetChannelDe
 }
 
 const insertAudit = `-- name: InsertAudit :exec
-INSERT INTO audit_log (id, user_id, action, entity, entity_id, at) VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO audit_log (id, user_id, project_id, action, entity, entity_id, at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 `
 
 type InsertAuditParams struct {
-	ID       uuid.UUID
-	UserID   *uuid.UUID
-	Action   string
-	Entity   *string
-	EntityID *uuid.UUID
-	At       time.Time
+	ID        uuid.UUID
+	UserID    *uuid.UUID
+	ProjectID *uuid.UUID
+	Action    string
+	Entity    *string
+	EntityID  *uuid.UUID
+	At        time.Time
 }
 
-// Falha definitiva vai para a trilha de auditoria (spec §8). audit_log não
-// tem RLS.
+// Falha definitiva vai para a trilha de auditoria (spec §8), sob InProberTx.
 func (q *Queries) InsertAudit(ctx context.Context, arg InsertAuditParams) error {
 	_, err := q.db.Exec(ctx, insertAudit,
 		arg.ID,
 		arg.UserID,
+		arg.ProjectID,
 		arg.Action,
 		arg.Entity,
 		arg.EntityID,

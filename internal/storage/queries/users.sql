@@ -53,11 +53,12 @@ UPDATE users SET password_hash = $2, failed_attempts = 0, locked_until = NULL,
        totp_pending_secret_enc = NULL, totp_pending_family_id = NULL
  WHERE id = $1;
 
--- O registro de auditoria com entidade. O insertAudit do auth (sem entidade)
--- continua escrito à mão em internal/auth/store.go.
+-- O registro de auditoria com entidade e vínculo opcional com projeto/API Key.
+-- O insertAudit do auth (sem entidade/projeto) continua escrito à mão em internal/auth/store.go.
 -- name: InsertAuditEntry :exec
-INSERT INTO audit_log (id, user_id, action, entity, entity_id, ip_hash, at)
-VALUES ($1, $2, $3, $4, $5, $6, $7);
+INSERT INTO audit_log (id, user_id, project_id, api_key_id, action, entity, entity_id, ip_hash, at)
+VALUES (sqlc.arg(id), sqlc.narg(user_id), sqlc.narg(project_id), sqlc.narg(api_key_id),
+        sqlc.arg(action), sqlc.narg(entity), sqlc.narg(entity_id), sqlc.narg(ip_hash), sqlc.arg(at));
 
 -- GET /me. totp_enabled é o segundo fator CONFIRMADO: um cadastro iniciado e
 -- abandonado não conta (o mesmo critério de auth.TOTP.IsEnabled).
@@ -70,7 +71,7 @@ SELECT id, email, (totp_confirmed_at IS NOT NULL)::bool AS totp_enabled, created
   FROM users WHERE id = $1;
 
 -- A exportação da conta: o registro de auditoria da pessoa, sem ip_hash.
--- audit_log não tem RLS; o filtro por user_id é a barreira.
+-- A RLS de audit_log limita à própria conta quando app.project_id está vazio.
 -- name: ListAuditOfUser :many
 SELECT action, entity, entity_id, at
   FROM audit_log

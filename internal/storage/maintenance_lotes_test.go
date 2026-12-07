@@ -43,7 +43,7 @@ func semearVencidos(t *testing.T, pool *pgxpool.Pool, hoje time.Time, n int) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := pool.Exec(ctx, `INSERT INTO audit_log (id, user_id, action, at) VALUES ($1, $2, 'x', $3)`,
+		if _, err := testdb.Admin(t).Exec(ctx, `INSERT INTO audit_log (id, user_id, action, at) VALUES ($1, $2, 'x', $3)`,
 			novoID(), dono, hoje.AddDate(0, -13, 0)); err != nil {
 			t.Fatal(err)
 		}
@@ -187,7 +187,7 @@ func semearVivos(t *testing.T, pool *pgxpool.Pool, hoje time.Time) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO audit_log (id, user_id, action, at) VALUES ($1, $2, 'x', $3)`,
+	if _, err := testdb.Admin(t).Exec(ctx, `INSERT INTO audit_log (id, user_id, action, at) VALUES ($1, $2, 'x', $3)`,
 		novoID(), dono, recente); err != nil {
 		t.Fatal(err)
 	}

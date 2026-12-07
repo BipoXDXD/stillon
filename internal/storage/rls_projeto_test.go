@@ -30,7 +30,7 @@ var tabelasDoProjeto = []string{
 	"status_pages", "status_page_items",
 	"status_page_subscribers", "status_page_subscriber_daily", "status_page_subscriber_deliveries",
 	"maintenance_windows", "maintenance_window_targets", "status_updates",
-	"project_invitations", "project_api_keys",
+	"project_invitations", "project_api_keys", "audit_log",
 }
 
 // tabelasForaDoProjeto são as tabelas com RLS que não pertencem a projeto, cada
@@ -136,6 +136,9 @@ func semearProjeto(t *testing.T, dono, projeto uuid.UUID, nome, slug string) rec
 		{`INSERT INTO project_api_keys (id, project_id, name, prefix, key_hash, scope, created_by, created_at)
 		  VALUES ($1, $2, $3, 'stillon_pk_test', $4, 'read', $5, $6)`,
 			[]any{novoID(), projeto, "chave-" + nome, hashDe("chave-" + nome), dono, agora}},
+		{`INSERT INTO audit_log (id, user_id, project_id, action, entity, entity_id, at)
+		  VALUES ($1, $2, $3, 'target.created', 'target', $4, $5)`,
+			[]any{novoID(), dono, projeto, r.alvo, agora}},
 	}
 	if slug != "" {
 		pagina := novoID()
@@ -326,6 +329,20 @@ func TestProjectScopeRefusesWritingIntoAnotherProject(t *testing.T) {
 		}
 		if afetadas != 0 {
 			t.Errorf("UPDATE do alvo de B no escopo de A afetou %d linhas; queria 0", afetadas)
+		}
+	})
+
+	t.Run("INSERT de audit_log com project_id de B", func(t *testing.T) {
+		err := emEscopoDeProjeto(t, pool, u, a, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `
+				INSERT INTO audit_log (id, user_id, project_id, action, at)
+				VALUES ($1, $2, $3, 'intruso.audit', $4)`,
+				novoID(), u, b, agora)
+			return err
+		})
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+			t.Errorf("INSERT de audit_log no escopo de A com project_id de B: %v; queria 42501", err)
 		}
 	})
 }
