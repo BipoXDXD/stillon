@@ -1,8 +1,6 @@
 # Vinculação da conta StillOn ao Discord
 
-Estado: especificação aprovada pelo dono em 2026-10-05 e emendada em 2026-11-07 com as
-decisões D1, D2 e D3 ([plano](../plans/2026-10-05-vinculacao-discord.md)), conferida contra a
-`main` em `42715ac`. Implementação ainda pendente.
+Estado: especificação aprovada em 2026-10-05, emendada em 2026-11-07 (`D1`–`D3`) e em 2026-11-28 (`R1`–`R9`, [plano](../plans/2026-10-05-vinculacao-discord.md)), implementada (`D.1`–`D.4`, [PR #523](https://github.com/BipoXDXD/stillon/pull/523) e [PR #527](https://github.com/BipoXDXD/stillon/pull/527)) e **ativada em produção em 2026-12-07** (`5212b29f`, [relatório de ativação](../reports/2026-12-07-ativacao-discord.md)).
 
 ## Objetivo e decisões do dono
 
@@ -244,6 +242,20 @@ operador, recusa de um verifier errado, vínculo exibido e cargo observado no Di
 depois, desvinculação com remoção comprovada. Enquanto isso não ocorrer, relatar implementação testada em
 bancada, sem afirmar ativação real. Nenhuma etapa desta proposta está implementada
 apenas por este documento existir.
+
+## Emendas R1–R9 (2026-11-28 / 2026-12-07)
+
+As decisões abaixo ajustaram o desenho original de 2026-10-05 à arquitetura multi-projeto, RLS, exportação LGPD e exclusão pública de conta da `main` vigente:
+
+- **R1 — Escopo de conta (`app.user_id`):** `discord_links` e `discord_oauth_attempts` vivem fora do modelo de projeto, sob `InUserTx` e RLS por `app.user_id`, sem `project_id`, papéis de projeto nem cota por projeto (`UNIQUE (user_id)` já limita a um vínculo por conta).
+- **R2 — E-mail confirmado para iniciar:** `POST /api/v1/me/discord/authorize` exige e-mail confirmado (`403 email_not_verified` para contas públicas não confirmadas); `POST /api/v1/me/discord/check` permanece liberado porque apenas reconfere vínculo existente.
+- **R3 — Exclusão de conta (`InAccountDeletionTx`):** a exclusão pública é bloqueada com `409 discord_link_active` enquanto houver vínculo vivo ou remoção pendente (`LinkService.HasLink` prévio e tradução de `23503` em `discord_links_user_id_fkey`), evitando concessão órfã sem linha para reversão.
+- **R4 — Exportação LGPD v1:** `stillon-export` (`version: 1`) inclui a chave de topo `discord` (objeto com `discord_id`, `display_name`, `linked_at`, `role_confirmed_at`, `removal_pending`, ou `null`), omitindo `guild_id`, `role_id`, falhas e contadores.
+- **R5 — Variáveis em produção no D.4:** as seis chaves `DISCORD_*` foram pré-adicionadas com `:-` em `compose.prod.yaml` e `.env.exemplo`, entrando em `deploy/coolify/app.json` apenas no sub-PR D.4 ([#523](https://github.com/BipoXDXD/stillon/pull/523)) antes do Passo 7.
+- **R6 — Rate limit compartilhado no banco:** `baldeUsuario("discord", 10s, rajada 3)` para `authorize`/`check` e `RateLimitIPCompartilhado("discord_callback", 20/min, rajada 10)` para o callback, somando corretamente entre réplicas.
+- **R7 — Suspensão de conta:** suspender a conta encerra sessões e impede novos callbacks (família morta), mas não remove o cargo automaticamente nem acopla o worker de reconciliação a `users`.
+- **R8 — Caminhos da API sob `/api/v1/me/discord`:** `GET` e `DELETE /api/v1/me/discord`, `POST /api/v1/me/discord/authorize` e `POST /api/v1/me/discord/check`; o callback OAuth permanece em `GET /api/v1/oauth/discord/callback`.
+- **R9 — Escopo de callback em transação única (`InDiscordCallbackTx`):** liga as GUCs dos hashes de `state` e navegador, localiza o titular via política `FOR SELECT` de callback e eleva `app.user_id` na mesma transação para conferir `FamilyIsLive` antes de consumir a tentativa.
 
 ## Referências
 
